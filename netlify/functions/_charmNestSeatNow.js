@@ -41,7 +41,7 @@ async function seat(o) {
   if (still.size === fresh.length) return { poses: [...still.values()] };
   // what stays: nearest first, drawn while there is time; no room beside the circles of the farther ones: those are drawn too and it is looked at once more
   const reach = Math.max(...fresh.map(c => Math.hypot(num(c.widthPt), num(c.heightPt)))), stay = (rec.charms || []).filter(c => c && !c.excluded && !mine(c) && poseOf.has(String(c.id))).map(c => { const p = poseOf.get(String(c.id)); return { c, p, r: Math.hypot(num(c.widthPt) || num(p.wPt), num(c.heightPt) || num(p.hPt)) / 2, d: Math.hypot(num(p.cxPt) - home.x, num(p.cyPt) - home.y) }; }).sort((a, b) => a.d - b.d), drawn = [], round = [];
-  for (const s of stay) { if ((o.all || s.d < s.r + 1.5 * reach) && Date.now() - t0 < (o.all ? 6 : 1) * DRAW_MS) { try { drawn.push(Object.assign(s, { q: await Pieces.charmOf(s.c, rowsOf.get(String(s.c.poolId)), rec) })); await new Promise(r => setImmediate(r)); continue; } catch (_) { /* it stands as its circle */ } } round.push(s); }
+  for (const s of stay) { if ((o.all || s.d < s.r + 1.5 * reach) && Date.now() - t0 < (o.all || o.inPlace ? 6 : 1) * DRAW_MS) { try { drawn.push(Object.assign(s, { q: await Pieces.charmOf(s.c, rowsOf.get(String(s.c.poolId)), rec) })); await new Promise(r => setImmediate(r)); continue; } catch (_) { /* it stands as its circle */ } } round.push(s); }
   for (const s of drawn) s.q.pinned = { cxPt: s.p.cxPt, cyPt: s.p.cyPt, angle: s.p.angle };
   const saved = drawn.map(s => ({ id: String(s.c.id), angle: num(s.p.angle), cxPt: +s.p.cxPt, cyPt: +s.p.cyPt, wPt: num(s.p.wPt), hPt: num(s.p.hPt), scale: num(s.p.scale) || NestPlan.CHARM_SCALE }));
   const view = Object.assign({ metal: rec.metal, runId: rec.runId, sheetId: rec.id, charms: drawn.map(s => s.q).concat(fresh), placements: saved, rejects: [], topup: null, roseCutAt: null, roseProtected: null, nestFlow: "standard", nestInitial: saved, appendOnly: true, intakeAppend: true, runSeed: 1 }, plate);
@@ -85,6 +85,39 @@ async function seat(o) {
       why = "the free room does not pass the sheet's check"; bad.push(...off.map(p => at.get(p.id)).filter(Boolean));
     }
     return { why };
+  }
+  /* INPLACE (Paul, 28 Nov 2026: "when we update the charm inside the charm editor and change it size it gets updated everywhere, but there is no check for overlapping with the other charms around it on the same sheet
+     ... If a given charm doesn't fit in its current place due to the enlargement, then only enlarge it as much as the available space where the charm is allows. If there's overlap with any other charm, then shrink it down
+     to the biggest possible size that can fill a given space on the sheet ... I don't want you moving charms off sheets just because the user enlarged the same charm"; the Update Repository button the same; SKU updates
+     keep their own process): o.inPlace: every new piece stays exactly on its old one's place (its centre, its turn) at the largest size, up to the one it is drawn at, that the sheet's own check passes (no overlap with
+     any piece, its own order's included, inside the sheet's edge and corners, inside its green line). Never another place, never another sheet. */
+  async function atSize(size) {
+    const at1 = p => (size < 1 ? Object.assign({}, p, { scale: p.scale / size, areaPt2: num(p.areaPt2) * size * size }) : p), J1 = size < 1 ? Object.assign({}, job, { pieces: job.pieces.map(p => (own.has(String((fresh.find(c => String(c.id) === String(p.id)) || {}).poolId)) ? at1(p) : p)) }) : job;
+    const vOf = (c, angle) => { const q = at1(pieceOf.get(String(c.id))); return Sv.prepareVariant({ bits: q.bits, w: q.w, h: q.h, scale: q.scale }, angle, clear, RES); }, poses = [], grid = base.clone();
+    // (the sheet's grid first, as every seat search places a piece: the pieces around it drawn in with the shop's clearance; its own place, to the cell, never another)
+    if (L.inside) for (let y = 0; y < grid.H; y++) for (let x = 0; x < grid.W; x++) if (!within(L.line, x / RES, y / RES, 1 / RES, .25)) grid.set(x, y);
+    for (const c of fresh) {
+      if (size === 1 && still.has(String(c.id))) { poses.push(still.get(String(c.id))); continue; }
+      const p = spotOf(c).p, a = num(p.angle), v = vOf(c, turns(a)); if (!v) return null;
+      { const x = Math.round(num(p.cxPt) * RES - v.solid.cx), y = Math.round(num(p.cyPt) * RES - v.solid.cy); grid.buildSAT(); if (x < 0 || y < 0 || x + v.fine.w > grid.W || y + v.fine.h > grid.H || !grid.fits(v.fine.pm, x, y)) return null; grid.stamp(v.fine.bits, v.fine.w, v.fine.h, x, y); }
+      const rr = Math.hypot(num(c.widthPt), num(c.heightPt)) * size / 2; if (round.some(q => Math.hypot(num(q.p.cxPt) - num(p.cxPt), num(q.p.cyPt) - num(p.cyPt)) < q.r + rr)) return null;   // (a neighbour not drawn in time stands as its circle)
+      poses.push(Object.assign({ poolId: String(c.poolId), id: String(c.id), cxPt: +p.cxPt, cyPt: +p.cyPt, angle: a, wPt: v.solid.w / RES, hPt: v.solid.h / RES, scale: +(NestPlan.CHARM_SCALE * NestPlan.manualSize(c) * size).toFixed(5), here: true }, size < 1 ? { size } : {}));
+    }
+    const v = Sv.verify(Object.assign({}, J1, { lockedPlacements: saved }), saved.concat(poses), vres), edge = id => { const e = Sv.verify(Object.assign({}, J1, { lockedPlacements: null }), poses.filter(p => p.id === id), vres, null, { noGap: true }); return e.outsidePx || e.removedPx; };
+    if (L.inside) for (const s of require("../../charm-nest-rose.js").shapes(fresh, poses)) poses.find(p => p.id === s.id).shape = s;
+    const off = poses.filter(p => (v.overlappingPairs || []).flat().map(String).includes(p.id) || (v.cornerIds || []).map(String).includes(p.id) || edge(p.id) || (p.shape && !p.shape.paths.every(x => pathWithin(L.line, x, -.1))));
+    return off.length ? null : poses;
+  }
+  if (o.inPlace && !fresh.some(c => c.frozen)) {   // (a frozen design is never shrunk, 28 Oct: it keeps the search below)
+    let poses = await atSize(1), size = 1;
+    if (!poses) {
+      let lo = 0, hi = 1, best = null;
+      for (let i = 0; i < 12; i++) { const mid = (lo + hi) / 2, got = await atSize(mid); if (got) { lo = mid; best = got; } else hi = mid; await new Promise(r => setImmediate(r)); }
+      size = Math.floor(lo * 1000) / 1000; poses = size > 0 ? (await atSize(size)) || best : best;
+    }
+    if (!poses) return { why: "it does not fit in its place on this sheet" };
+    if (o.say) o.say(`[seat] ${rec.fileBase || rec.id}: ${poses.length} piece(s) kept in place${size < 1 ? ` at ${Math.round(size * 1000) / 10}% (as large as its place allows)` : ""} beside ${drawn.length} drawn and ${round.length} kept clear of, in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    return { poses };
   }
   const sizes = fresh.some(c => c.frozen) ? [1] : Array.from({ length: 11 }, (_, i) => (100 - i) / 100); let got = null;
   const tries = o.all ? sizes.map(z => [false, z]) : sizes.map(z => [true, z]).concat(round.length ? [[false, 1]] : sizes.map(z => [false, z]));

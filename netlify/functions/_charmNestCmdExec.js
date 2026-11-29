@@ -454,7 +454,7 @@ async function again(x, keys, label) {
       const s = t ? await sheetRec(ctx, homes[0].id) : homes[0]; if (!s) return { error: "its sheet is gone", status: 404, gone: true };
       const charms = (await describe(ctx, rows)).filter(c => !c.metal || c.metal === s.metal); if (charms.length !== rows.length) return { error: "its metal changed", status: 409, gone: true };
       say(`Seating on ${nameOf(s)}…`);   // (STEPSAID)
-      const got = await require("./_charmNestSeatNow").seat({ db: ctx.db, rec: s, lineKey: k, charms, rows, say: ctx.say }).catch(e => ({ broke: str((e && e.message) || e, 160) }));
+      const got = await require("./_charmNestSeatNow").seat({ db: ctx.db, rec: s, lineKey: k, charms, rows, say: ctx.say, ...(x.inPlace ? { inPlace: true } : {}) }).catch(e => ({ broke: str((e && e.message) || e, 160) }));   // (INPLACE: the repository's update, as the Charm Editor's Save)
       if (got.broke) return { error: `its new piece could not be drawn (${got.broke})`, status: 500 };
       if (!got.poses && !got.open) { for (const h of homes) notOn.add(h.id); return { error: got.why, status: 409, gone: true, noRoom: nameOf(s) }; }
       for (const o of t ? [] : homes.slice(1)) { await swap(k, o, { pools: [], charms: [] }, `off|${num(o.contentRev)}`); touched.add(o.id); }
@@ -626,7 +626,7 @@ async function remake(x) {
   }
   const tail = [kept ? `${kept} on a sheet marked laser cut stay as they are` : "", held ? `${held} on hold are made again when released` : "", own ? `${own} with their own Charm Editor change keep it` : "", ...why.slice(0, 4)].filter(Boolean).join("; ");
   if (!todo.length) return n ? ok(`${n} order line(s) made again${names.size ? " on " + and([...names]) : ""}${tail ? " · " + tail : ""}`) : kept || held || own || why.length ? (why.length ? no(tail) : ok(`Nothing to make again now: ${tail}`)) : ok("Nothing to make again: every open piece already holds the drawing the library has now");
-  const now = todo.slice(0, BATCH), res = await again(Object.assign({}, x, { work: { at: 1 }, bare: from, quiet: true }), now, "Making the orders again"), r = (res.done || {}); n += num(r.n); for (const z of r.names || []) names.add(z); why.push(...(r.why || []), ...(r.waits || []));   // (STEPSAID: the sweep says its own progress each turn; TRUEDONE: pieces still to be placed are said)
+  const now = todo.slice(0, BATCH), res = await again(Object.assign({}, x, { work: { at: 1 }, bare: from, quiet: true, inPlace: true }), now, "Making the orders again")   /* (INPLACE, Paul 28 Nov 2026: "the update repository button and the blue button should follow the same pipeline": each open piece stays in its place, as large as the place allows) */, r = (res.done || {}); n += num(r.n); for (const z of r.names || []) names.add(z); why.push(...(r.why || []), ...(r.waits || []));   // (STEPSAID: the sweep says its own progress each turn; TRUEDONE: pieces still to be placed are said)
   return wait(`Making the open orders again… ${did + now.length} of ${did + todo.length}`, { stage: "all", todo: todo.slice(BATCH), did: did + now.length, n, names: [...names].slice(0, 60), why: why.slice(0, 20), kept, held, own, round }, Math.min(99, Math.round((did + now.length) / (did + todo.length) * 100)));
 }
 async function skuonce(x) {

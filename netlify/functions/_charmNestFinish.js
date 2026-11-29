@@ -294,7 +294,7 @@ async function seatChanged(X, rec) {
     let view = Object.assign({}, rec, { charms: (rec.charms || []).map(c => (c && keys.includes(lineOf(c)) && checked[String(c.poolId)] != null ? P.fullSize(Object.assign({}, c, c.manual && c.manual.fit === "inplace" ? { pinned: null } : {})) : c)) });
     for (const lineKey of keys) {
       const all = view.charms.filter(c => lineOf(c) === lineKey), charms = all.filter(c => !c.excluded && poseOf.has(String(c.id)));
-      const got = await Seat.seat({ db: X.db, bucket: X.bucket, rec: view, lineKey, charms, rows: [], changed: new Set(Object.keys(checked)), say: X.log });
+      const got = await Seat.seat({ db: X.db, bucket: X.bucket, rec: view, lineKey, charms, rows: [], changed: new Set(Object.keys(checked)), say: X.log, inPlace: true });   // (INPLACE, Paul 28 Nov 2026: a Charm Editor change stays in its place, as large as the place allows)
       const by = (rec.cutCheck[(charms.find(c => checked[String(c.poolId)] != null) || {}).poolId] || {}).by || "a person", at = Math.max(...charms.map(c => checked[String(c.poolId)] || 0));
       if (got.poses) { const at2 = new Map(got.poses.map(p => [String(p.id), p])), off2 = got.poses.filter(p => checked[String(p.poolId)] != null || !same(p, poseOf.get(String(p.id)))); seats.push(...off2); view = Object.assign({}, view, { placements: view.placements.map(p => (at2.has(String(p.id)) ? Object.assign({}, p, at2.get(String(p.id))) : p)) });
         said.push({ lineKey, by, at, size: Math.min(1, ...got.poses.map(p => num(p.size) || 1)), here: off2.every(p => { const w = poseOf.get(String(p.id)); return Math.hypot(p.cxPt - w.cxPt, p.cyPt - w.cyPt) < 0.01; }) }); }
