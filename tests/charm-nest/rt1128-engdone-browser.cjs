@@ -32,8 +32,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const openTab = tab => page.evaluate(tab => { CN.setMode('engrave'); Engrave.restoreView({ tab, list: true, chosen: true, focus: null, pin: null, openDone: null, q: '' }); Engrave.render(); }, tab);
     const chips = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#engraveView .ordBar .egTab[data-tab]')].map(b => [b.dataset.tab, +((b.querySelector('b') || {}).textContent || 0)])));
     const rows = () => page.evaluate(() => [...document.querySelectorAll('#egQueue .egPlacementList .placementRow')].map(r => {
-      const b = r.querySelector(':scope > .egDoneCell [data-eg-done]'), rb = r.getBoundingClientRect(), bb = b && b.getBoundingClientRect(), others = [...r.children].filter(c => !c.classList.contains('egDoneCell')).map(c => c.getBoundingClientRect().right);
-      return { rid: r.dataset.rid, text: r.innerText.replace(/\s+/g, ' ').trim(), btn: b ? { text: b.textContent.trim(), disabled: b.disabled, title: b.title, right: Math.round(bb.right), left: Math.round(bb.left), rowRight: Math.round(rb.right), othersRight: Math.round(Math.max(...others)) } : null, seal: (r.querySelector('.egDoneSeal') || {}).innerText || '' };
+      const b = r.querySelector(':scope > .egDoneCell [data-eg-done]'), rb = r.getBoundingClientRect(), bb = b && b.getBoundingClientRect(), hit = (p, q) => p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1, overlaps = bb ? [...r.querySelectorAll('.engravingIdentity > *, .purchaseSummary, .egPlacementSeals > *, .comparePair')].filter(n => n.getClientRects().length && hit(bb, n.getBoundingClientRect())).map(n => n.className || n.tagName) : [];
+      return { rid: r.dataset.rid, text: r.innerText.replace(/\s+/g, ' ').trim(), btn: b ? { text: b.textContent.trim(), disabled: b.disabled, title: b.title, right: Math.round(bb.right), left: Math.round(bb.left), rowRight: Math.round(rb.right), overlaps } : null, seal: (r.querySelector('.egDoneSeal') || {}).innerText || '' };
     }));
     await openTab('place'); await page.waitForSelector('#egQueue .egPlacementList .placementRow', { timeout: 30000 }); await sleep(1200);
     const all = [rid('back'), rid('refAnna'), rid('refMarck')];
@@ -41,7 +41,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     let rs = await rows(), c0 = await chips();
     check(all.every(r => rs.some(x => x.rid === r)), '1 Placements lists the three orders: ' + rs.map(x => x.rid).join(','));
     check(rs.length > 0 && rs.every(x => x.btn && x.btn.text === 'Complete Engraving' && !x.btn.disabled), '1 every card has "Complete Engraving", enabled: ' + JSON.stringify(rs.map(x => x.btn && [x.btn.text, x.btn.disabled])));
-    check(rs.every(x => x.btn && x.btn.left >= x.btn.othersRight - 1 && x.btn.right <= x.btn.rowRight), '1 the button stands at the right of its card: ' + JSON.stringify(rs.map(x => x.btn && [x.btn.left, x.btn.othersRight, x.btn.right, x.btn.rowRight])));
+    check(rs.every(x => x.btn && !x.btn.overlaps.length && x.btn.right <= x.btn.rowRight && x.btn.right >= x.btn.rowRight - 40), '1 the button stands at the right of its card, over nothing else: ' + JSON.stringify(rs.map(x => x.btn && [x.btn.right, x.btn.rowRight, x.btn.overlaps])));
+    { await page.setViewportSize({ width: 1000, height: 800 }); await sleep(900);
+      const narrow = await page.evaluate(() => [...document.querySelectorAll('#egQueue .egPlacementList .placementRow')].map(r => { const id = () => Math.round(r.querySelector('.engravingIdentity').getBoundingClientRect().width), c = r.querySelector(':scope > .egDoneCell'), w1 = id(); c.style.display = 'none'; const w0 = id(); c.style.display = ''; return [w1, w0]; }));
+      check(narrow.length && narrow.every(([w1, w0]) => w1 >= w0 - 1), '1 a narrower window (1000 px): the button takes no width from the order and its words (with / without it): ' + JSON.stringify(narrow));
+      await page.setViewportSize({ width: 1440, height: 900 }); await sleep(600); }
     // 2 · completed by hand: skipped at Release Hold (no hold, no pieces), as the live five
     await page.evaluate(r => { for (const row of Orders.rows().filter(x => String(x.order.receiptId) === r)) { row.state = 'skipped'; row.hold = null; row.poolIds = []; row.releasedBy = 'Michelle_R'; } Engrave.render(); }, rid('refAnna'));
     await sleep(800); rs = await rows(); let c1 = await chips();
