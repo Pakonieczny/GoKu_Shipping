@@ -4291,7 +4291,7 @@ const Master = window.Master = (() => {
       say("Writing the charm repository…");
       // (SAMEFILE, 27 Nov 2026: the SKUs that are this very drawing (the same file and charm, one size) are updated with it, so none of them keeps drawing the old file)
       const sibs = size ? [] : [...B.master.entries.values()].filter(e => e && e.sku && rdUpper(e.sku) !== sku && !(e.sizes && Object.keys(e.sizes).length) && !e.pair && was.aiPath && e.aiPath === was.aiPath && String(e.charmHash || "") === String(spec.expect)).map(e => rdUpper(e.sku)).slice(0, 24);
-      const r = await api("charmNestLibrary", { op: "masterEditorPut", repoToken: tok.token, sku, size, by, expect: { charmHash: String(spec.expect) }, piece: String(spec.piece || ""), order: String(spec.order || ""), ...(sibs.length ? { siblings: sibs } : {}),
+      const r = await api("charmNestLibrary", { op: "masterEditorPut", repoToken: tok.token, sku, size, by, expect: { charmHash: String(spec.expect) }, piece: String(spec.piece || ""), order: String(spec.order || ""), ...(sibs.length ? { siblings: sibs } : {}), ...(spec.keepPlaced ? { keepPlaced: true } : {}),   // (REPOKEEP: opened from the repository: the pieces already made keep their drawing, sizeFix.from, so no computer makes them again: redrawNoted's rdFixed)
         entry: { charmHash: back.hash, widthPt: back.widthPt, heightPt: back.heightPt, ...(back.drawnPt ? { drawnPt: back.drawnPt } : {}), areaPt2: back.areaPt2, members: back.members.length, holes: P.cutLinesOf(back).length, aiPath: upAi.path, thumbPath: upPng.path, upAngle, upSource } }, { label: `Updating ${sku}`, quiet: true });
       if (!r || r.ok !== true) return fail((r && r.reason) || "error", (r && r.text) || (r && r.error) || "the repository did not answer", r && r.charmHash ? { charmHash: r.charmHash } : {});
       const now = r.entry && r.entry.sku ? r.entry : null;
@@ -4302,7 +4302,7 @@ const Master = window.Master = (() => {
         try { if (window.Review && Review.redrawNoted) Review.redrawNoted(olds, news); } catch (e) { console.warn("[repoedit] the open pieces were not looked at:", e && e.message); }
         try { render(); } catch (_) { /* the Library tab paints at its next look */ }
         // (REPOALL: every open order of the charm is made again by the cloud, each in its own place; said as it goes, nobody waits for it)
-        if (!B.run && typeof window.CNRelayAsk === "function") window.CNRelayAsk({ type: "keepsync", ids: [...news.keys()], ...(spec.piece ? { sourceId: String(spec.piece) } : {}), label: `${sku} updated in the repository: every open order of it`.slice(0, 150) }, t => say(String(t || "")), 15 * 60000).then(a => { if (hooks.orders) hooks.orders(a || null); if (typeof window.CNFreshNow === "function") window.CNFreshNow({ sku }).catch(() => {}); }, e => { if (hooks.orders) hooks.orders({ ok: false, text: String((e && e.message) || e) }); });
+        if (!spec.keepPlaced && !B.run && typeof window.CNRelayAsk === "function") window.CNRelayAsk({ type: "keepsync", ids: [...news.keys()], ...(spec.piece ? { sourceId: String(spec.piece) } : {}), label: `${sku} updated in the repository: every open order of it`.slice(0, 150) }, t => say(String(t || "")), 15 * 60000).then(a => { if (hooks.orders) hooks.orders(a || null); if (typeof window.CNFreshNow === "function") window.CNFreshNow({ sku }).catch(() => {}); }, e => { if (hooks.orders) hooks.orders({ ok: false, text: String((e && e.message) || e) }); });
       }
       return { ok: true, sku, size: size || null, entry: now || was, was: r.was || String(spec.expect), same: !!r.same };
     } catch (e) {
@@ -9434,7 +9434,7 @@ const Engrave = window.Engrave = (() => {
       await early(r);
     }
   }
-  function revokeBacks(job, why) {   // (WITHDRAWNSAID, Paul 23 Nov 2026: why, and by whom, go with it: the order's timeline says an approval was taken back)
+  function revokeBacks(job, why, o) {   // (WITHDRAWNSAID, Paul 23 Nov 2026: why, and by whom, go with it: the order's timeline says an approval was taken back)   // (SAVEAPPROVES: o.local: this page only, the cloud's record untouched)
     CNEngravingSeals.keep(job);
     const unwritten = unplacedPre(job) && !(job.backs || []).length && !(job.stagedBacks || []).length && job.state !== "written";   // (ENGPRE: approved before its piece was on a sheet: no back record exists to withdraw)
     job.approvedAt = null; job.backs = []; delete job._backPreview; delete job.writtenFit; delete job._shelveTried;
@@ -9442,6 +9442,7 @@ const Engrave = window.Engrave = (() => {
       if (sh.backPool.length !== had && !sh.recalled && !(+sh.laserDoneAt > 0) && !sh.roseCutAt && typeof scheduleBackOutputs === "function") scheduleBackOutputs(sh); }   // (NONEPLAIN, Paul 29 Oct 2026: "all sheets that contain such an order ... must also be updated in real-time to remove the offending engraving": the sheet's back index and report are drawn again without it)
     refreshBacks();
     if(unwritten)return;   // (the cloud's invalidation would write a record for a piece that never had one)
+    if(o && o.local)return;   // (SAVEAPPROVES: an edit made on another computer: that computer withdrew the old file and its Save approved the new one; a second withdrawal from here could land after that approval and take it back)
     const invalidate=()=>api("charmNestLibrary", {op:"backInvalidate", poolIds:job.copies, why:String(why || "").slice(0,160), by:employeeName(), ...(isFront(job) ? {face:"front"} : {})});
     const task = window.CharmNestOperations ? window.CharmNestOperations.run({key:'back-remove:'+job.key,label:'Updating engraving',resources:['production:'+(job.editSheet?.runId || B.run?.runId || job.editSheet?.sheetId || 'manual')]},invalidate) : backQueue.catch(()=>{}).then(invalidate);
     backQueue = task; task.catch(e=>{ job.reason = "Back removal not saved: " + e.message; RunCtl.stopIfRunning(job.reason, "Reconnect and reopen this engraving before continuing."); toast(job.reason,"bad"); });
@@ -12318,12 +12319,12 @@ const Engrave = window.Engrave = (() => {
         if (a.kept) return `The ${a.face} words were not changed: ${a.why}`;
         const j = pj[a.face], st = j ? j.state : "";
         if (a.removed && a.noneFace) return a.mode === "none" ? `The ${a.face} words are taken off: this piece has no engraving now (it is under Approved; choose Front or Back there to engrave it again)` : `The ${a.face} words are taken off: the ${a.face} is not engraved now, the ${a.mode} stays`;   // (CEGONE)
-        if (a.removed) return `The ${a.face} engraving's words are taken off: the ${a.face} is engraved as you drew it${st === "review" ? ": approve it" : ""}`;   // (CEREMOVE)
-        return `The ${a.face} engraving now reads "${a.text}"${a.font ? ` in ${a.font}` : ""}${a.moved ? ", where you put it" : a.lost && wordsNow[a.face].place ? " (placed by the fit: they do not fit where you put them)" : ""}${st === "review" ? ": approve it" : ""}${a.unkept.length ? ` · ${cap(a.unkept.join(", "))}: the engraving sets its own` : ""}`;
+        if (a.removed) return `The ${a.face} engraving's words are taken off: the ${a.face} is engraved as you drew it${st === "review" ? ", approved with this Save" : ""}`;   // (CEREMOVE)   // (SAVEAPPROVES)
+        return `The ${a.face} engraving now reads "${a.text}"${a.font ? ` in ${a.font}` : ""}${a.moved ? ", where you put it" : a.lost && wordsNow[a.face].place ? " (placed by the fit: they do not fit where you put them)" : ""}${st === "review" ? ", approved with this Save" : ""}${a.unkept.length ? ` · ${cap(a.unkept.join(", "))}: the engraving sets its own` : ""}`;
       });
       // (CESAVE: the cloud seats a changed cut line; the order's timeline says where it lies)
-      const cutSaid = [...reshaped].map(pid => Pool.sheetOf(pid)).filter(Boolean).map(sh => `Its shape changed: it stays where it lies on ${sh.fileBase || sheetName(sh)} when it fits there, else in free room of that sheet, else on the next draft`);
-      const savedLines = [faces.length ? `${faces.length > 1 ? "Front and back" : faces[0] === "front" ? "Front" : "Back"} artwork saved for this piece` : "", ...[...new Set(cutSaid)], ...wordsSaid, kept.length ? `The ${kept.join(" and ")} words are the engraving's: they stay on the card` : "", ...said, bare.length ? `No words needed on the ${bare.join(" or ")}: approve it as drawn` : "", copied.length ? charmEditCopySaid(copied) : ""].filter(Boolean), savedBad = applied.some(a => a.kept);
+      const cutSaid = [...reshaped].map(pid => Pool.sheetOf(pid)).filter(Boolean).map(sh => `Its shape changed: it stays where it lies on ${sh.fileBase || sheetName(sh)}, as large as its place there allows`);
+      const savedLines = [faces.length ? `${faces.length > 1 ? "Front and back" : faces[0] === "front" ? "Front" : "Back"} artwork saved for this piece` : "", ...[...new Set(cutSaid)], ...wordsSaid, kept.length ? `The ${kept.join(" and ")} words are the engraving's: they stay on the card` : "", ...(said.length ? ["The engraving is fitted again on the new artwork and approved with this Save"] : []), bare.length ? `No words needed on the ${bare.join(" or ")}: approved as drawn with this Save` : "", copied.length ? charmEditCopySaid(copied) : ""].filter(Boolean), savedBad = applied.some(a => a.kept);
       charmEditTell(t, savedLines.join(" · "), savedBad);
       { const lost = refit.filter(j => j.keepLost).map(j => faceOf(j)); if (lost.length && job) charmEditSay(job, `${(ART_NOTES.get(job.key) || {}).text || "Artwork saved"} · The words no longer fit where they were placed on the ${lost.join(" and ")}: placed again, check them`, false); }   // (KEEP: said when the words could not stay)
       // a face that was not fitted again keeps its words and its mask (they stand on the cut line, which a piece on a sheet keeps), but the art it draws is the new one
@@ -12340,6 +12341,7 @@ const Engrave = window.Engrave = (() => {
       try { render(); } catch (_) { /* drawn with the next render */ }
       charmEditEverywhere(t.poolIds, order);   // (CES1: every view of this piece and its order shows the save at once)
       afterShown = charmEditAfter(x, t, tok, res, { wentBack, design: designP, bad: savedBad, title: faces.length ? "Saved" : "Saved · the words", lines: savedLines });   // (CES1: the card after every Save)
+      charmEditApprove(poolId, by);   // (SAVEAPPROVES: the Save is the approval)
       return { out: { saved: faces, records } };
     };
     try {
@@ -12356,6 +12358,23 @@ const Engrave = window.Engrave = (() => {
         return step ? step.out : null;
       }
     } finally { if (tok) tok.after = afterShown; if (savingArt) { for (const id of t.poolIds) if (ART_SAVES.get(String(id)) === savingArt) ART_SAVES.delete(String(id)); savingArt.end(); } if (wentBack) charmEditBack(t); }
+  }
+  /* SAVEAPPROVES (Paul, 28 Nov 2026, order 4238855149, Set-1 2026-11-24 refused for the laser: "When a person presses the Save blue button inside the charm editor that is the equivalent of an approval. You do not
+     ask the user to approve it again after that the Save blue button does the same thing as an approval. It updates everything it puts the engraving everywhere"): after a piece's Save, every face of it that
+     waits for its approval (the face the edit sent back, its words fitted again around the new art, or a face that was waiting already) is approved by the person who saved, through the ONE approval every
+     Approve runs (approve: the same checks, the same seal, the same file written for the piece's own sheet). It starts once the save is over (approveOnce waits for this piece's save, charmEditSaving) and
+     is never waited on here. A face that cannot be approved as it stands (no words yet, words placed in a new spot) says why on its card, as any Approve does. */
+  function charmEditApprove(poolId, by) {
+    let pj = {}; try { pj = jobsOfPiece(poolId) || {}; } catch (_) { pj = {}; }
+    for (const j of [pj.front, pj.back]) {
+      if (!j || j.editingBack || !["review", "ready", "fitting"].includes(j.state)) continue;
+      Promise.resolve().then(async () => {
+        const t0 = Date.now(); while (["ready", "fitting"].includes(j.state) && Date.now() - t0 < 60000) await new Promise(r => setTimeout(r, 250));   // (its words being fitted again around the new art: approved once placed)
+        if (j.state !== "review") return;
+        await approve(j, by);
+        try { render(); Orders.render(); } catch (_) { /* drawn with the next render */ }
+      }).catch(e => console.warn("charm edit: the Save's approval", e));
+    }
   }
   /* EDITDESIGN (Paul, 28 Oct 2026, order 4203083230: "When I press the 'Edit Design' button ... the engraving text is not present in the Charm ... when I enter the Charm Editor from the Engraving Modal
      the text appears correctly"). The words are handed in from the face's job (charmEditWords: its fit, in its own view); a WRITTEN face whose placement the upkeep let go of (shelveWritten) has
@@ -14619,6 +14638,7 @@ const Engrave = window.Engrave = (() => {
      person's turn stay. → how many faces were sent back. */
   function artChanged(poolId, face, why, since) {
     face = face === "front" ? "front" : "back"; since = +since > 0 ? +since : 0;
+    const lo = since ? { local: true } : undefined;   // (SAVEAPPROVES: an edit read from the cloud is withdrawn on this page only)
     const said = why || `This charm's ${face} changed since the words were approved — fit the words again`;
     let n = 0, busy = false;
     for (const j of [...items().values()]) {
@@ -14643,18 +14663,21 @@ const Engrave = window.Engrave = (() => {
       // new drawing as if a person had asked for them. The face is placed as the editor drew it and waits for Approve; a person who wants words as well types them (they are fitted as ever).
       const settled = ["skipped", "none"].includes(j.state) || decidedBusy(j);
       if (!settled && faceHasEditorArt(j) && wordsOffered(j)) {
-        if (["approved", "written"].includes(j.state) || j.approvedAt) { revokeBacks(j, said); Object.assign(j, { approvedBy: null, approvedAt: null }); }
+        if (["approved", "written"].includes(j.state) || j.approvedAt) { revokeBacks(j, said, lo); Object.assign(j, { approvedBy: null, approvedAt: null });
+          // (SAVEAPPROVES, order 4238855149: its handwriting fronts were edited after their approval: the files were withdrawn here but the face stayed "written", so it said approved with no file and the set
+          //  could not go to the laser. A face whose file is withdrawn waits for its approval: the Charm Editor's Save that made the edit gives it at once, signed by the person who saved)
+          if (["approved", "written"].includes(j.state)) { j.state = "review"; if (j.row && j.row.engrave) Object.assign(j.row.engrave, { state: "review", approved: false, reason: said }); } }
         if (j.decision && j.decision.text) j.decision = null;   // (a person's Save of the buyer's whole note, as the mode switch filled it in: an offer they took over, not words they wrote)
         if (artOnlyPlacement(j)) { n++; continue; }
       }
       // (the edit took every added part off a face that had no words: it asks for its words again)
       if (!settled && j.fit && j.fit.artOnly && !faceHasEditorArt(j)) {
-        if (["approved", "written"].includes(j.state) || j.approvedAt) revokeBacks(j, said);
+        if (["approved", "written"].includes(j.state) || j.approvedAt) revokeBacks(j, said, lo);
         Object.assign(j, { view: null, mask: null, fit: null, verify: null, writtenFit: null, approvedBy: null, approvedAt: null });
         toWords(j, `Say what to engrave on the ${face}`); n++; continue;
       }
       if (["approved", "written"].includes(j.state) || j.approvedAt) {
-        revokeBacks(j, said); holdDrawing(j); keepPlace(j);   // (REFIT: drawn, dimmed, until the new fit lands, which keeps the words where they were placed)
+        revokeBacks(j, said, lo); holdDrawing(j); keepPlace(j);   // (REFIT: drawn, dimmed, until the new fit lands, which keeps the words where they were placed)
         Object.assign(j, { state: "ready", view: null, mask: null, fit: null, writtenFit: null, verify: null, approvedBy: null, approvedAt: null, reason: said });
         if (j.row && j.row.engrave) Object.assign(j.row.engrave, { state: "ready", approved: false, reason: said });
         n++;
@@ -31811,7 +31834,7 @@ if (window.CharmNestArtEdit) window.CharmNestArtEdit.setHost({
     const since = info && info.sync && info.record ? +info.record.at || 0 : 0;   // (APPROVEDAFTER: an edit read from the cloud says when it was made)
     let n = 0; try { n = Engrave.artChanged(poolId, face, undefined, since); if (info && info.cut) n += Engrave.artChanged(poolId, face === "front" ? "back" : "front", `This charm's cut line changed since the words were approved — fit the words again`, since); } catch (e) { console.warn("artwork edit: engraving", e); }   // (a cut line is both faces' edge)
     const sh = Pool.sheetOf(poolId), rec = info && info.record;
-    agent({ pool: true, ...(sh ? { metal: sh.metal } : {}) }, "info", `${poolId}: its own ${face} artwork ${rec ? `edited${rec.by ? " by " + rec.by : ""}` : "taken back to the master drawing"}${info && info.sync ? " (on another computer)" : ""}${n ? `; its ${face} engraving is fitted again and waits for Approve` : ""}${sh && sh.outputs ? `; the cloud writes ${sh.fileBase || "its sheet"} again` : ""}`);
+    agent({ pool: true, ...(sh ? { metal: sh.metal } : {}) }, "info", `${poolId}: its own ${face} artwork ${rec ? `edited${rec.by ? " by " + rec.by : ""}` : "taken back to the master drawing"}${info && info.sync ? " (on another computer)" : ""}${n ? `; its ${face} engraving is fitted again${info && info.sync ? "" : " and approved with the Save"}` : ""}${sh && sh.outputs ? `; the cloud writes ${sh.fileBase || "its sheet"} again` : ""}`);
     if (sh) try { renderCard(sh); } catch (_) { /* its card says it with the next paint */ }   // (CESAVE: its sheet's picture and laser file are the cloud's, written at once: artPut starts its writer)
   },
   note: (poolId, face, n) => agent({ pool: true }, "warn", `${poolId}: its own ${face} artwork edit was not put on the piece${n && n.by ? ` (made by ${n.by})` : ""}: ${(n && (n.why || (n.refused[0] && n.refused[0].why))) || "it could not be read"}`)

@@ -212,7 +212,9 @@
         // the drawing as it stands this moment (a change made while the card was open is in it)
         const cur = root.CharmEditor && root.CharmEditor.current; if (!cur) throw new Error('the editor is closed');
         st.made = await drawingNow(cur, st.id);
-        r = await Ms.replaceDrawing({ sku: st.id.sku, size: st.id.size || '', expect: st.id.charmHash, charm: st.made.charm, parsed: st.made.parsed, by: whoNow(), piece: st.id.piece, order: st.id.order }, { say, orders: a => { st.orders = a ? (a.ok ? a.text : `The open orders: ${a.text || 'the cloud did not answer'}`) : ''; st.ordersBad = !!(a && !a.ok); if (a && !a.ok) { try { root.toast(`${st.id.sku}: its open orders were not all made again · ${a.text || 'no answer'}`, 'bad', 12000); } catch (_) { /* the card says it */ } } paint(); } });
+        // (REPOKEEP, Paul 28 Nov 2026: "when opened from the charm repository, I only want the updates to be saved to that charm inside the charm repository, and do not propagate it anywhere else ... all future orders
+        //  for that particular charm will see the update but not any previously purchased orders": a charm opened from the Master Charm Repository is updated there alone: every piece already made keeps its drawing)
+        r = await Ms.replaceDrawing({ sku: st.id.sku, size: st.id.size || '', expect: st.id.charmHash, charm: st.made.charm, parsed: st.made.parsed, by: whoNow(), piece: st.id.piece, order: st.id.order, keepPlaced: st.id.kind !== 'order' }, { say, orders: a => { st.orders = a ? (a.ok ? a.text : `The open orders: ${a.text || 'the cloud did not answer'}`) : ''; st.ordersBad = !!(a && !a.ok); if (a && !a.ok) { try { root.toast(`${st.id.sku}: its open orders were not all made again · ${a.text || 'no answer'}`, 'bad', 12000); } catch (_) { /* the card says it */ } } paint(); } });
       } catch (e) { r = { ok: false, reason: 'error', text: String((e && e.message) || e) }; }
       st.busy = false;
       if (!r || !r.ok) { st.err = `Not updated · ${(r && r.text) || 'the repository did not answer'}`; log('repoUpdateRefused', { sku: st.id.sku, size: st.id.size || null, reason: r && r.reason, by: whoNow() }); paint(); return; }
@@ -232,6 +234,7 @@
       const order = st.id.kind === 'order' && !r.same;
       st.done = { same: !!r.same, closeOffer: order,
         text: r.same ? `${st.id.sku} already draws exactly this in the repository.`
+          : st.id.kind !== 'order' ? `${st.id.sku}${st.id.size ? ' · ' + st.id.size : ''} is updated in the repository. Every order of it from now on is made with this drawing; orders already bought keep the drawing they have.`
           : `${st.id.sku}${st.id.size ? ' · ' + st.id.size : ''} now draws this on every computer. Every open order of it is being made again, each piece in its own place.${order ? ' This order\'s piece is one of them: its work is in the repository now, so the editor can close.' : ''}` };
       if (lf) st.done.text += lf.ok ? ` ${lf.text || ''}`.replace(/\s+$/, '') + '.' : ` The listing was not changed: ${lf.why}.`;
       log('repoUpdate', { sku: st.id.sku, size: st.id.size || null, by: whoNow(), from: r.was || null, to: (r.entry && r.entry.edited && r.entry.edited.to) || null, kind: st.id.kind, order: st.id.order || null, same: !!r.same });
