@@ -1656,6 +1656,13 @@ dialog.sheetWin.swBack::backdrop{animation:swFadeOut .44s ease .04s both}
     if (s.pool && s.sku && !custom) {
       const entry = Master.entryFor(s.sku) || await Master.fetchEntry(s.sku); if (!entry) throw new Error(`${s.sku} is no longer in the master library`);
       const size = (Pool.sizeKeyOf ? Pool.sizeKeyOf(entry, s.path) : Object.entries(entry.sizes || {}).find(([, v]) => v && v.aiPath === s.path)?.[0]) || null;   // (a design scaled to the size chosen names it in its path: SIZEFIT)
+      /* CUTFROM (Paul, 28 Nov 2026, GF_Nov.25.26_Set-1_Sheet-4: KANGAROO_1 updated in the repository, 40% larger; its two pieces on the sheet are the older drawing, as the sheet's .ai has them, and the window drew the
+         new one): a piece whose record names another file than the repository draws now is drawn from the file it was cut from, the one the sheet's own file is made with; that file unreadable: the repository's, as before */
+      const cur = size ? (((entry.sizes || {})[size]) || {}).aiPath : entry.aiPath;
+      if (!size && s.path && cur && String(s.path) !== String(cur)) {
+        try { const own = Object.assign({}, entry, { aiPath: String(s.path), aiUrl: null, thumbUrl: null, charmHash: s.hash || entry.charmHash, edited: null, sizeFix: null }), src0 = await Pool.masterCharm(own, null); if (src0 && src0.charms && src0.charms.length) return { pool: true, base: src0.charms[0], src: src0 }; }
+        catch (e) { console.warn("sheet window: the file the piece was cut from", s.path, e); }
+      }
       const src = await Pool.masterCharm(entry, size); return { pool: true, base: src.charms[0], src };
     }
     const key = s.path || s.url; if (!key) throw new Error("the file was never saved");
