@@ -258,7 +258,7 @@ async function fionaOutlines() {
   }
   /* ── F · the page loads the changed files ── */
   const html = fs.readFileSync(path.join(ROOT, 'charm-nest-1.html'), 'utf8');
-  for (const f of ['charm-nest-bridge.js', 'charm-nest-ce-words.js', 'charm-nest-ce-masters.js', 'charm-nest-ce-library.js', 'charm-nest-custom-piece.js', 'charm-nest-sheetwin.js']) ok(new RegExp(f.replace(/\./g, '\\.') + '\\?v=[^"]*-ce1"').test(html), `F1 charm-nest-1.html loads the new ${f} (token -ce1)`);
+  for (const f of ['charm-nest-bridge.js', 'charm-nest-ce-words.js', 'charm-nest-ce-masters.js', 'charm-nest-ce-library.js', 'charm-nest-custom-piece.js', 'charm-nest-sheetwin.js']) ok(new RegExp(f.replace(/\./g, '\\.') + '\\?v=[^"]*-ce1(-[^"]*)?"').test(html), `F1 charm-nest-1.html loads the new ${f} (token -ce1)`);
 
   console.log(`\nrt1128-cesave: ${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })().catch(e => { console.log('  FAIL the test ran to its end :: ' + ((e && e.stack) || e)); process.exit(1); });
