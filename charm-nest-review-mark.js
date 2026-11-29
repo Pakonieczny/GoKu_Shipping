@@ -18,6 +18,7 @@
      release(rid, {by, at, id, how, path})  -> Promise<{ok, already, error?}>  records that release (charmNestLibrary reviewMarkPut action "release"); never a mark, never resolves one
      sheet(rid, {by, at, id}) / sheetSent(rid) / sheetSeals(rid)   SEALSHEET (Paul, 20 Oct 2026): the Send to Sheet seal, kept as release is (sheet { at, by, how: "sheet", id, earlier? })
      cancel(rid, {by, at, id}) / uncancel(rid, {by}) / cancelled(rid) / sealsOf(rid)   SEALCANCEL (Paul, 20 Oct 2026): the Cancel Order seal, kept as release is (cancel { at, by, how: "cancel", id })
+     engrave(rid, {by, at, id}) / engraved(rid)   ENGDONE (Paul, 28 Nov 2026): the Complete Engraving press of Design & Engrave, kept as release is (engrave { at, by, how: "engraveComplete", id, kind: "engrave" })
      open(rid)                             the Review tab, at that order's row                                                              */
 (function (root) {
   "use strict";
@@ -227,8 +228,24 @@
     return write({ op: "reviewMarkPut", action: "sheet", rid, by, at, id, how: "sheet" }, `Send to Sheet seal on order ${rid}`, r => { put(r.record); told(rid, r.record); },
       e => { if (root.CharmNestStore && root.CharmNestStore.mutate) sayRefused(opts, rid, "The Send to Sheet seal", e); }, true);   // (the page keeps what it showed; the send's own record and the timeline have it)
   }
+  /* ENGDONE (Paul, 28 Nov 2026: "Users also need to be able to mark as completed any engraving order. Add a new button at the right of each order card called 'Complete Engraving' which will send the engraving
+     order to the 'Approved' sub tab"): the press, kept on the order's own Review document as Send to Sheet is, engrave { at, by, how: "engraveComplete", kind: "engrave", id } (charmNestLibrary reviewMarkPut action
+     "engrave"), so every computer's Design & Engrave lists the order under Approved and its seal travels with it (CNSealTravel reads every seal-shaped field of this document). Once per order: a second press
+     writes nothing. engraved(rid) → { at, by, how, kind, id } or null; synchronous, no read. */
+  const engraveOne = v => v && typeof v === "object" && +v.at > 0 && !(+v.undoneAt > 0) ? { at: +v.at, by: String(v.by || ""), how: "engraveComplete", kind: "engrave", id: String(v.id || "") } : null;
+  function engraved(rid) { const r = recOf(ridOf(rid)); return engraveOne(r && r.engrave); }
+  async function engrave(rid, opts) {
+    rid = ridOf(rid); opts = opts || {}; if (!rid) return { ok: false, rid, error: "No order number" };
+    const by = String(opts.by || "").trim().slice(0, 80); if (!by) return { ok: false, rid, error: "No name" };
+    if (engraved(rid)) return { ok: true, already: true, rid };
+    const at = +opts.at > 0 ? +opts.at : Date.now(), id = String(opts.id || `engraveComplete:${rid}:${at}`).slice(0, 120), key = keyOf(rid), was = recOf(rid);
+    put(Object.assign({ key, kind: "reviewMark", category: "Review", receiptId: rid, state: "open", hasLabel: false }, was || {}, { engrave: { at, by, how: "engraveComplete", kind: "engrave", id }, updatedAtMs: 0, pending: true }));
+    emit({ rid, kind: "engraved" });
+    return write({ op: "reviewMarkPut", action: "engrave", rid, by, at, id }, `Complete Engraving on order ${rid}`, r => { put(r.record); told(rid, r.record); emit({ rid, kind: "synced" }); },
+      e => { put(was || null); if (!was) drop(key); emit({ rid, kind: "synced" }); if (root.CharmNestStore && root.CharmNestStore.mutate) sayRefused(opts, rid, "Complete Engraving", e); }, true);
+  }
   /** (SEALCANCEL) Every order-level seal this order's Review document keeps, oldest first, as stamps any renderer draws by kind (Seal.html, Seal.labelOf(how), Seal.INK[how]): its Release Hold and its Cancel Order (SEALSHEET: and its Send to Sheet). */
-  const sealsOf = rid => [released(rid), cancelled(rid), sheetSent(rid)].filter(Boolean).sort((a, b) => a.at - b.at);
+  const sealsOf = rid => [released(rid), cancelled(rid), sheetSent(rid), engraved(rid)].filter(Boolean).sort((a, b) => a.at - b.at);   // (ENGDONE: and its Complete Engraving)
 
   /** The items Review.syncOrderItems adds to the list: one for each open mark whose order has a line in the pull (keys "ord:rvm:" + rid, so the list drops one the moment its mark is resolved). */
   function itemsFor(rows) {
@@ -295,5 +312,5 @@
   /** A sandbox reset cleared the records: forget them here too. */
   function reset() { const B = root.B; if (B && B.maps) B.maps.reviewMarks = {}; seen.clear(); doneCache.clear(); }
 
-  root.CharmNestReviewMark = { mark, resolve, release, released, cancel, uncancel, cancelled, sheet, sheetSent, sheetSeals, sealsOf, isMarked, markedRids, openRids: markedRids, info, reasonOf, onChange, onRow, refresh, open, itemsFor, doneSettled, decorateRow, sync, reset, _key: keyOf, _sandbox: sandbox };
+  root.CharmNestReviewMark = { mark, resolve, release, released, cancel, uncancel, cancelled, sheet, sheetSent, sheetSeals, engrave, engraved, sealsOf, isMarked, markedRids, openRids: markedRids, info, reasonOf, onChange, onRow, refresh, open, itemsFor, doneSettled, decorateRow, sync, reset, _key: keyOf, _sandbox: sandbox };
 })(typeof window !== "undefined" ? window : globalThis);

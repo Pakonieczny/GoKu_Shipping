@@ -32,9 +32,11 @@
     cancel:   { label: "Order Cancelled",  ink: "#982f48", family: "cancelled",  icon: "cancelled", action: "ORDER CANCELLED" },
     sheet:    { label: "Sent to Sheet",    ink: "#65737f", family: "prepared",   icon: "prepared",  action: "SENT TO SHEET" },
     // (HOLDORDER / SEALTRAVEL, Paul 20 Oct 2026: the Hold Order press (was Send to Review): ORDER HELD, in the family of a hold, as the timeline draws it (charm-nest-timeline-ui.js holdOrderNote))
-    hold:     { label: "Order Held",       ink: "#9f483d", family: "exceptions", icon: "exceptions", action: "ORDER HELD" }
+    hold:     { label: "Order Held",       ink: "#9f483d", family: "exceptions", icon: "exceptions", action: "ORDER HELD" },
+    // (ENGDONE, Paul 28 Nov 2026: the Complete Engraving press of Design & Engrave, in the engraving seals' ink, Seal.INK.engraveApproved)
+    engrave:  { label: "Engraving Complete", ink: "#296c58", family: "engraving", icon: "engraving", action: "ENGRAVING COMPLETE" }
   };
-  const ALIAS = { button: "complete", releaseHold: "release", released: "release", cancelled: "cancel", cancelOrder: "cancel", orderCancelled: "cancel", sendToSheet: "sheet", sentToSheet: "sheet", holdOrder: "hold", reviewMark: "hold", sendToReview: "hold", sentToReview: "hold", onHold: "hold", orderComplete: "complete", qr: "print", labelPrinted: "print" };
+  const ALIAS = { engraveComplete: "engrave", button: "complete", releaseHold: "release", released: "release", cancelled: "cancel", cancelOrder: "cancel", orderCancelled: "cancel", sendToSheet: "sheet", sentToSheet: "sheet", holdOrder: "hold", reviewMark: "hold", sendToReview: "hold", sentToReview: "hold", onHold: "hold", orderComplete: "complete", qr: "print", labelPrinted: "print" };
   const kindOf = (how, field) => { const k = String(how || field || "").trim(); return ALIAS[k] || k || "seal"; };
   const spec = kind => KINDS[kind] || null;
   const words = s => String(s || "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").replace(/\b\w/g, c => c.toUpperCase()).trim();

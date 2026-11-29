@@ -229,15 +229,20 @@ const ListMedia = window.ListMedia = (() => {   // (FRESHPHOTOS: also window.Lis
   const pairRow = row => { try { const CP = window.CharmNestPair, sku = row && ((row.spec && row.spec.designSku) || (row.line && row.line.sku)), e = CP && sku && window.Master && window.Master.entryFor ? window.Master.entryFor(sku) : null; return !!(e && e.pair && CP.isMismatched(e)) && !(CP.plainLine && CP.plainLine(row)) && oneRow(row) < 0; } catch (_) { return false; } };   // (not on a necklace, pendant or charm line of a two-body design: it is one piece, Paul 10 Oct; nor on a line that makes ONE body of a design that draws the same outline twice, Paul 11 Oct)
   // an EARRING PAIR line, matching or mismatched (Paul, 10 Oct 2026: "All earring sets (Stud and Huggie Hoop) ... one order with ... both left and right charm vectors displayed side by side"): its vector design is the
   // Left and the Right together. pairRow (above) is the mismatched design only, whose master drawing already holds two bodies; a MATCHING pair's picture is its one body drawn twice (charm-nest-pair-thumb.js, opts.pair).
-  const earPair = row => { try { return !!row && !row.spec?.noDesign && !row.spec?.ownDesign && (pairRow(row) || earPairRow(row)); } catch (_) { return false; } };
+  /* HANDPIC (Paul, 28 Nov 2026, orders 4222446952 COMEDY_88846, 4223725716 STAR_36989, 4224928484 KIWI FRUIT, 4225431882 RUNNING HORSE2, 4224339537 UMBRELLA (SHAPE): "Why are the vector charm
+     images missing from these orders. All of them have matching SKU charms from our repo"; "irrespective of the reason, the vector thumbnail should never disappear"). Each was completed by hand (its
+     QR label printed in Custom Orders), which the intake reads as "noDesign" (no charm is cut for it: charm-nest-orders.js noDesign = listed || chain only || done), and every picture here drew nothing
+     for a noDesign line: "No vector available". A line's picture is its design whatever its state or reason: noDesign no longer hides it. The only line drawn from no repo charm is an own-design
+     listing (add-on, pre-made: "Do not match this SKU with a repo charm", 12 Oct), and a design the repo does not hold has nothing to draw. */
+  const earPair = row => { try { return !!row && !row.spec?.ownDesign && (pairRow(row) || earPairRow(row)); } catch (_) { return false; } };
   // (a line of TWO separate designs, the Left's and the Right's (OPTTWO: Tennis Ball Left, Tennis Racket Right): its picture is the two designs side by side, each from its own master file; the SKU of the Right's design, else '')
-  const twoOf = row => { try { return !!row && !row.spec?.noDesign && earPairRow(row) && earDesign(row, "L") ? earDesign(row, "R") : ""; } catch (_) { return ""; } };
+  const twoOf = row => { try { return !!row && earPairRow(row) && earDesign(row, "L") ? earDesign(row, "R") : ""; } catch (_) { return ""; } };
   // (the line's picture is the matching pair drawn twice: an earring pair of ONE design, not the mismatched design, which holds two bodies of its own, and not two separate designs)
   /** Is the Right ear of this line's design cut turned over, the one word charm-nest-pair.js gives (a design that faces the other way is not; letters and numbers are mirrored like any other): for a picture of ONE ear that has no piece record (the efficiency order tiles). False when the master design is not known here. */
   const earMirror = (row, side) => { try { const e = Master.entryFor(row?.spec?.designSku || row?.line?.sku || ''); return !!(e && (side === 'L' || side === 'R') && earTurn(row, side, e)); } catch (_) { return false; } };
-  const matchPair = row => { try { return !!row && !row.spec?.noDesign && !pairRow(row) && !earDesign(row, "L") && earPairRow(row); } catch (_) { return false; } };
+  const matchPair = row => { try { return !!row && !pairRow(row) && !earDesign(row, "L") && earPairRow(row); } catch (_) { return false; } };
   // (a line of a SET of two designs a person saved for a listing that is not earrings, SIBLINGS: a necklace of SCHRODINGER CAT 1 and 2: its picture is the two designs side by side, plain, no Left or Right chip; the designs' SKUs, else [])
-  const setOf = row => { try { const sp = row && !row.spec?.noDesign && !row.spec?.ownDesign ? row.spec : null, pr = sp && sp.pair, d = pr && !pr.glued && !pr.legacy && !pr.earring && pr.set && Array.isArray(pr.set.designs) ? pr.set.designs.map(String) : null; return d && d.length >= 2 && d.every(Boolean) ? d : []; } catch (_) { return []; } };
+  const setOf = row => { try { const sp = row && !row.spec?.ownDesign ? row.spec : null, pr = sp && sp.pair, d = pr && !pr.glued && !pr.legacy && !pr.earring && pr.set && Array.isArray(pr.set.designs) ? pr.set.designs.map(String) : null; return d && d.length >= 2 && d.every(Boolean) ? d : []; } catch (_) { return []; } };
   // (is this design one of the set a person saved for the line: asked for by one piece's picture, opts.design)
   const inSet = (row, design) => setOf(row).some(k => k.toUpperCase() === String(design || '').toUpperCase());
   function pair(row) {
@@ -315,7 +320,7 @@ const ListMedia = window.ListMedia = (() => {   // (FRESHPHOTOS: also window.Lis
   // (is that ear's own drawing cut turned over: the word charm-nest-pair.js gives a matching pair of this design, the Right turned over unless the drawing faces the other way)
   const earTurn=(row,side,entry)=>{try{const CP=window.CharmNestPair;if(!CP || !CP.piecesFor)return false;const sp=row.spec||{},line=Object.assign({},row.line,{receiptId:row.order?.receiptId,quantity:1,form:sp.form,spec:{quantity:1,form:sp.form,pieceCount:2,pair:{earring:true,mismatched:false,glued:false,perUnit:2,sides:['L','R']}}}),mine=CP.piecesFor(line,entry).find(x=>x.side===side);return !!(mine && mine.mirror);}catch(_){return false;}};
   async function vector(row,px,opts) {
-    if(!row || row.spec?.noDesign || row.spec?.ownDesign)return null;   // (an add-on listing's line has no master design: the Etsy listing photo beside it is all there is to show)
+    if(!row || row.spec?.ownDesign)return null;   // (HANDPIC: a line's picture never disappears for its state: only an own-design listing is drawn from no repo charm)   // (an add-on listing's line has no master design: the Etsy listing photo beside it is all there is to show)
     // (a mismatched pair line is drawn from its master design, whole: its pool pieces may each hold ONE body, and the picture of the line is the pair; a piece of a matching pair is drawn from the master design too, as drawn)
     const sideOne=!!opts && (opts.side==='L' || opts.side==='R') && !pairRow(row) && !!Master.entryFor(row.spec?.designSku || row.line?.sku || '');
     // (a MATCHING earring pair line, asked for as the line and not for one ear: the Left and the Right side by side, the Right turned over; drawn from the master design, never from one pool piece, which may already be the turned one;
@@ -392,7 +397,7 @@ const ListMedia = window.ListMedia = (() => {   // (FRESHPHOTOS: also window.Lis
   const designVer=sku=>{const e=sku?Master.entryFor(sku):null;return e?String(e.charmHash || '')+'@'+String(e.indexedAt || e.updatedAt || ''):'';};
   /** What makes two lines' vector designs one picture: the pieces of one design (its SKU and size) share a thumbnail; a line with no SKU is its own pooled charm's; '' when there is nothing to draw. */
   function vectorKey(row,opts) {
-    if(!row || row.spec?.noDesign || row.spec?.ownDesign)return '';
+    if(!row || row.spec?.ownDesign)return '';   // (HANDPIC: any line but an own-design one has its design's picture)
     const sku=String((opts?(opts.design && inSet(row,opts.design)?opts.design:earDesign(row,opts.side)):'') || row.spec?.designSku || row.line?.sku || '').toUpperCase();
     // (one ear of a mismatched pair (opts.highlight "L" | "R") is its own picture: never shared with the other ear's)
     // (an earring pair line drawn as Left + Right is its own picture: never shared with one body as drawn, nor with one ear)
@@ -8738,7 +8743,7 @@ const Engrave = window.Engrave = (() => {
     const S = SIDES();
     return jobsOf(row, { face: "back" }).filter(j => j.slot && !j.archived && !["none", "skipped"].includes(j.state)).map(j => ({ label: (S && S.slotWord(j)) || "", text: String(j.text || "").trim().replace(/\s*\n\s*/g, " / "), done: ["approved", "written"].includes(j.state) }));
   }
-  const pendingCount = () => [...items().values()].filter(j => !j.editingBack && ["words", "review", "fitting", "ready", "classify"].includes(j.state) && j.row.state !== "gone" && !unplacedPre(j)).length;   // (ENGPRE: the run's Engrave step waits for the engraving of pieces in the run; a line not nested yet is the Engrave tab's own list, counted by pendingRows)
+  const pendingCount = () => [...items().values()].filter(j => !j.editingBack && ["words", "review", "fitting", "ready", "classify"].includes(j.state) && j.row.state !== "gone" && !unplacedPre(j) && !engDone(j)).length;   // (ENGPRE: the run's Engrave step waits for the engraving of pieces in the run; a line not nested yet is the Engrave tab's own list, counted by pendingRows)
   /** How many placements have already been settled in this run — the numerator of "3 of 9" on the card. */
   const accepted = j => !!(j && !j.editingBack && j.state === "review" && j.approving && j.approving.cloud);   // (ACCEPTED, Paul 23 Nov 2026: the cloud holds this approval: it reads approved at once; charm-nest-engraving-seals.js accepted)
   const DECIDED = ["approved", "written", "skipped"];
@@ -8749,7 +8754,38 @@ const Engrave = window.Engrave = (() => {
   // (NONEKEPT, Paul 12 Nov 2026: "the actual order disappears somewhere": a piece a person approved with None (takeAway: state "none", decision.removed) is decided too: it stays in the list, under Approved, with its
   //  "no engraving" seal, and opens in the same card, where Front / Back puts its words back)
   const personNone = j => !!(j && j.state === "none" && j.decision && j.decision.removed);
-  const decidedJobs = () => [...items().values()].filter(j => (DECIDED.includes(listState(j)) || accepted(j) || personNone(j)) && j.row.state !== "gone" && j.copies.length);   // (KEPTLIST)
+  /* ENGDONE (Paul, 28 Nov 2026, orders 4222446952, 4223725716, 4224928484, 4225431882, 4224339537, each completed by hand and still waiting in Placements: "the back engraving for orders that have been marked as
+     completed or shipped should not be remaining in the back engraving list. Such orders should automatically be moved into the completed tab of the design and engraving primary tab" (the Approved tab, his
+     answer the same day); "Users also need to be able to mark as completed any engraving order. Add a new button at the right of each order card called 'Complete Engraving' which will send the engraving order
+     to the 'Approved' sub tab"; "sweep the entire Design and Engrave list and move out any offending orders to 'Approved'"). A piece whose engraving is COMPLETED reads as approved in every list and count of
+     this tab, as an accepted one does, at every drawing (so every order already in the list is swept the moment the page has the fact): its order was shipped or marked Completed on Etsy (CNCompleted, the
+     Completed pile), its line was completed by hand (CharmNestReadiness.handOf, the one rule every screen and the server read: Complete Order, its QR label printed, skipped at Release Hold), or a person pressed
+     Complete Engraving on its order (CharmNestReviewMark.engraved: the order's Review document, engrave { at, by, how: "engraveComplete", id }, on every computer). Nothing else changes: its words, approvals and
+     files stay as they are, and it still opens in the same card. { how, say, why, seal? } or null. */
+  function engDoneOf(row) {
+    try {
+      const r = row && (row.parentRow || row), rid = String((r && r.order && r.order.receiptId) || ""); if (!rid) return null;
+      const M = window.CharmNestReviewMark, p = M && M.engraved ? M.engraved(rid) : null;
+      if (p) return { how: "engraveComplete", say: "Engraving complete", why: "Engraving completed" + (p.by ? " by " + p.by : "") + (p.at ? " · " + new Date(p.at).toLocaleString() : ""), seal: p };
+      const C = window.CNCompleted; if (C && C.has && C.has(rid)) return { how: "shipped", say: "Order shipped", why: "The order was shipped (it is in the Completed tab): its engraving is complete" };
+      const R = window.CharmNestReadiness, h = R && R.handOf ? R.handOf(r) : null;
+      if (h) return { how: "hand", say: "Order completed by hand", why: "The order was completed by hand" + (h.completedBy ? " by " + h.completedBy : "") + ": its engraving is complete" };
+    } catch (_) { /* read as not completed */ }
+    return null;
+  }
+  const engDone = j => !!(j && j.row && engDoneOf(j.row));
+  /** ENGDONE: the Complete Engraving press on an order's card: kept on the order's Review document (its seal travels with the order), then the card is in Approved on every computer. */
+  async function completeEngraving(rid, button) {
+    const M = window.CharmNestReviewMark; if (!rid || !M || !M.engrave) return false;
+    const by = employeeName() || await needEmployee("Kept with this Complete Engraving."); if (!by) return false;
+    if (button) { button.disabled = true; button.setAttribute("aria-busy", "true"); }
+    let r = null; try { r = await M.engrave(rid, { by }); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
+    if (button) button.removeAttribute("aria-busy");
+    if (!r || !r.ok) { try { toast(`Order ${rid}: Complete Engraving was not kept${r && r.error ? ": " + r.error : ""}.`, "bad"); } catch (_) {} if (button) button.disabled = false; }
+    render(); try { Orders.render(); } catch (_) { /* the Orders tab draws it at its next drawing */ }
+    return !!(r && r.ok);
+  }
+  const decidedJobs = () => [...items().values()].filter(j => (DECIDED.includes(listState(j)) || accepted(j) || personNone(j) || engDone(j)) && j.row.state !== "gone" && (j.copies.length || engDone(j)));   // (KEPTLIST)   // (ENGDONE: a completed line may have no pieces of its own)
   /** A recalled set's engraving: each back written on its sheets becomes a decided job on the line it belongs to, with
    *  its words, who approved it and the file, so the Decided list reads the same for a set from March as for today's. */
   function fromRecall() {
@@ -9022,7 +9058,7 @@ const Engrave = window.Engrave = (() => {
   //  anything is cut; a job with no words, or with a character no font has (job.missing), still waits for a person. This undoes WORDSWAIT, same day.)
   const needsPreview = job => job.row.state !== "gone" && !isWorking(job) && job.lines?.length && !job.missing?.length &&
     (job.state === "words" || (["ready", "fitting"].includes(job.state) && canFit(job)));
-  const queuedJobs = jobs => jobs.filter(j => ["review", "words", "blocked", "classify", "ready", "fitting"].includes(listState(j)) && !accepted(j));   // (KEPTLIST)
+  const queuedJobs = jobs => jobs.filter(j => ["review", "words", "blocked", "classify", "ready", "fitting"].includes(listState(j)) && !accepted(j) && !engDone(j));   // (KEPTLIST)   // (ENGDONE)
   async function prepareWaitingPreviews() {
     if (previewRecovery) return;
     const owner = items();
@@ -12954,13 +12990,15 @@ const Engrave = window.Engrave = (() => {
      the rows that hold an approved piece (an approved or "Saved to sheet" engraving, an approved monogram), drawn by the same renderPlacementRows from the same decidedSelect() (so the search and the date chips apply, and a row is told as it is in Placements). A piece cut
      plain (skipped) is decided but not approved: a row of only those is in Placements alone. The chip's number is the rows it shows (approvedRows). Nothing is read, stored or waited on for it. */
   const onApproved = () => EG.tab === "approved";
-  const isApprovedJob = j => listState(j) === "approved" || listState(j) === "written" || accepted(j) || personNone(j);   // (KEPTLIST)   // (NONEKEPT)
+  const QUEUED_STATES = ["review", "words", "blocked", "classify", "ready", "fitting"];
+  const doneOpen = j => QUEUED_STATES.includes(listState(j)) && !accepted(j) && engDone(j);   // (ENGDONE: a piece still to settle whose engraving is completed)
+  const isApprovedJob = j => listState(j) === "approved" || listState(j) === "written" || accepted(j) || personNone(j) || engDone(j);   // (KEPTLIST)   // (NONEKEPT)   // (ENGDONE)
   const approvedSelect = () => decidedSelect().filter(isApprovedJob);
   const approvedRows = () => listRows(approvedSelect());
   const ordersIn = rows => new Set((rows || []).map((r, i) => ridOfJob(r && r.lead) || '~' + i)).size;   // (ONEORDER: the cards a set of rows makes)
-  const shownList = () => (onApproved() ? approvedSelect() : shownQueue().concat(decidedSelect()));   // (APPTAB: Back / Next stop at what the open tab lists, and at the rest of the piece's own order)
+  const shownList = () => (onApproved() ? approvedSelect() : shownQueue().concat(decidedSelect().filter(j => !engDone(j))));   // (ENGDONE: Back / Next in Placements never stop at a completed order)   // (APPTAB: Back / Next stop at what the open tab lists, and at the rest of the piece's own order)
   const listUniverse = () => { const q = queueUniverse(); return q.concat(decidedAll().filter(j => !q.includes(j))); };
-  const rowPending = r => !!r && r.jobs.some(j => !DECIDED.includes(listState(j)) && !accepted(j));
+  const rowPending = r => !!r && r.jobs.some(j => !DECIDED.includes(listState(j)) && !accepted(j) && !engDone(j));
   function listRows(selected) {
     let rows = rowsIn(selected, listUniverse());
     const a = rows.filter(rowPending), b = rows.filter(r => !rowPending(r)), E = EO(), ix = lineIndexFn();
@@ -12968,13 +13006,13 @@ const Engrave = window.Engrave = (() => {
     return rows;
   }
   /** What a piece's line in a row says it is: nothing for a written one (NOSAVED, Paul 23 Nov 2026: "I don't want to see these green Saved to sheet UI pills": its seal and green number say it; no word, so no dot), else the stage word of charm-nest-engrave-rows.js ("Approved", "No engraving", "Placement to check", ...). */
-  const stageText = (j, busy) => (j.state === "written" ? "" : accepted(j) ? "Approved" : j.backPending && j.state === "approved" ? `Approved · ${faceNoun(faceOfJob(j))} file waits for the cloud` : ROWS() ? ROWS().stageOf(j, busy) : "");
+  const stageText = (j, busy) => (j.state === "written" ? "" : accepted(j) ? "Approved" : doneOpen(j) ? engDoneOf(j.row).say : j.backPending && j.state === "approved" ? `Approved · ${faceNoun(faceOfJob(j))} file waits for the cloud` : ROWS() ? ROWS().stageOf(j, busy) : "");
   /** What is still to settle, and what is decided, counted in ROWS: the numbers on the tabs and rails say what the lists show. (pendingCount and reviewedCount count jobs and stay as they are for the run's own checks.) */
   /* CLOUDWORLD (Paul, 20 Nov 2026): the Design & Engrave tab lists the lines whose engraving work the cloud holds (Charm_Nest_Engrave, as every computer saves it: charm-nest-engrave-sync.js), the same on
      every computer; a line one computer prepared alone in the background, and never sent, is not listed there. null: no cloud world (the page lists what it holds, as before). */
   const cloudEngraveKeys = () => { try { const CW = window.CloudWorld, rv = CW && CW.wanted && CW.wanted() && CW.review ? CW.review() : null; return rv && Array.isArray(rv.engraveKeys) ? (rv._engSet && rv._engSet.src === rv.engraveKeys ? rv._engSet.set : (rv._engSet = { src: rv.engraveKeys, set: new Set(rv.engraveKeys.map(String)) }).set) : null; } catch (_) { return null; } };
   const inCloudEngrave = j => { const keys = cloudEngraveKeys(); if (!keys) return true; const r = j && j.row; if (!r) return false; return keys.has(String(r.key)) || !!(r.parentRow && keys.has(String(r.parentRow.key))) || keys.has(String(j.rowKey || "")); };
-  const pendingJobs = () => tabItems().filter(j => !j.editingBack && !accepted(j) && ["words", "review", "fitting", "ready", "classify"].includes(listState(j)) && j.row && j.row.state !== "gone");   // (KEPTLIST: the rail's count too)
+  const pendingJobs = () => tabItems().filter(j => !j.editingBack && !accepted(j) && ["words", "review", "fitting", "ready", "classify"].includes(listState(j)) && j.row && j.row.state !== "gone" && !engDone(j));   // (KEPTLIST: the rail's count too)
   const pendingRows = () => { const p = pendingJobs(); return rowsIn(p, p).length; };
   /** CNT1 (Paul, 9 Nov 2026): the ORDERS with engraving still to settle (the same pieces pendingRows counts, by order number): the rail's Design & engrave step reads it (Orders.flowNow). */
   const pendingOrderIds = () => { const out = new Set(); for (const j of pendingJobs()) { const r = j.row.parentRow || j.row, id = r && r.order && r.order.receiptId; if (id != null && id !== "") out.add(String(id)); } return out; };
@@ -13076,7 +13114,7 @@ const Engrave = window.Engrave = (() => {
   const tabItems = () => { const a = [...items().values()].filter(j => !j.archived && inCloudEngrave(j)), m = monoItemsNow();   // (CLOUDWORLD: the lines the cloud holds engraving work for)   // (PIECES: a piece the line no longer has is kept with its approvals but is in no list)
     return cloudTimed(m.length ? a.concat(m) : a); };
   const tabItem = key => items().get(key) || (key != null && monoItemsNow().find(m => m.key === key)) || null;
-  const decidedAll = () => { const m = monoItemsNow().filter(x => x.state === "approved"), d = decidedJobs().filter(inCloudEngrave); return cloudTimed(m.length ? d.concat(m) : d); };
+  const decidedAll = () => { const m = monoItemsNow().filter(x => x.state === "approved" || engDone(x)), d = decidedJobs().filter(inCloudEngrave); return cloudTimed(m.length ? d.concat(m) : d); };
   /** What the order model asks of a line: null (not a monogram line) | "to-approve" | "held" (its letters cannot be read yet, or it is being made) | "approved". */
   const monoStateOfItem = m => (m.st.approved ? "approved" : ["reading", "letters", "building", "error"].includes(m.st.state) ? "held" : "to-approve");
   const monoStateOf = row => {
@@ -13355,9 +13393,24 @@ const Engrave = window.Engrave = (() => {
     const seals = told ? "" : CNEngravingSeals.html(jobs[0]);
     return { kind: "engrave", label: wordsLabel(jobs), mode: faced ? modeChipHtml(r) : "", words, seals, sig: JSON.stringify(jobs.map(j => [j.key, sOf(j), stageOf(j), j.lines || [], CNEngravingSeals.list(j)])) };
   }
+  /* ENGDONE: the Complete Engraving button at the right of each order card (Placements and Approved alike), greyed when the order has nothing left to settle or its engraving is already completed (its
+     title says why); the press's seal beside it once pressed. The press completes the whole order: every card of it. */
+  const DONE_CELL = '<div class="egDoneCell"><span class="egDoneSeal"></span><button type="button" class="btn ghost sm egDoneBtn" data-eg-done>Complete Engraving</button></div>';
+  function syncDone(row, grp) {
+    const cell = row && row.querySelector(":scope > .egDoneCell"), b = cell && cell.querySelector("[data-eg-done]"); if (!b || !grp || !grp.lead) return;
+    const lead = grp.lead, rid = ridOfJob(lead), d = lead.row ? engDoneOf(lead.row) : null, pend = rowPending(grp), off = !rid || !!d || !pend;
+    if (b.disabled !== off) b.disabled = off;
+    const t = d ? d.why : !pend ? "Nothing on this order's engraving is left to settle" : `Complete the engraving of order ${rid}: the order moves to Approved`;
+    if (b.title !== t) b.title = t;
+    const al = `Complete Engraving · order ${rid}`; if (b.getAttribute("aria-label") !== al) b.setAttribute("aria-label", al);
+    const sig = d && d.seal ? d.seal.at + ":" + d.seal.by : "";
+    if (cell._seal !== sig) { cell._seal = sig; const s = cell.querySelector(".egDoneSeal"); try { s.innerHTML = sig && window.CNSealTravel && CNSealTravel.html ? CNSealTravel.html([{ kind: "engrave", how: "engraveComplete", at: +d.seal.at, by: String(d.seal.by || ""), id: String(d.seal.id || "") }]) : ""; } catch (_) { s.innerHTML = ""; } }
+    b.onclick = e => { e.preventDefault(); e.stopPropagation(); if (!b.disabled) completeEngraving(rid, b); };
+    b.onkeydown = e => e.stopPropagation();
+  }
   function renderPlacementRows(list, queue, decided) {
     if(placementQuery!==EG.tab+EG.q+CNListActivity.key("engrave-place")){placementLimit=40;placementQuery=EG.tab+EG.q+CNListActivity.key("engrave-place");}
-    const rows = onApproved() ? listRows((decided || []).filter(isApprovedJob)) : listRows((queue || []).concat(decided || []));   // (APPTAB: the Approved tab draws only the rows of its approved pieces, the same rows approvedRows counts) (NODECIDED: the one list: pending rows first, then the decided ones; an order with several pieces keeps its rows together, in its line order, as Back / Next walk them)
+    const rows = onApproved() ? listRows((decided || []).filter(isApprovedJob)) : listRows((queue || []).concat((decided || []).filter(j => !engDone(j))));   // (ENGDONE: a completed order is in Approved alone, never left in Placements)   // (APPTAB: the Approved tab draws only the rows of its approved pieces, the same rows approvedRows counts) (NODECIDED: the one list: pending rows first, then the decided ones; an order with several pieces keeps its rows together, in its line order, as Back / Next walk them)
     const shown = rows.slice(0,placementLimit), nodes = shown.map(grp => quietRow(grp, () => {
       if (grp.lead && grp.lead.mono) return monoPlacementRow(grp);
       // (faced: the line has a front job, so each job is told by its piece AND its face, in the row's one list of what is engraved; a back-only line is not faced and draws what it always drew)
@@ -13368,7 +13421,7 @@ const Engrave = window.Engrave = (() => {
         row = el("div", "doneRow placementRow hoverItem" + (told ? " earPairRow" : ""));
         row.setAttribute("role","button"); row.tabIndex=0; row.dataset.open=job.key; row.dataset.mkey="eg:"+job.key; row._sig = sig; row._faced = faced; row._mode = mode;
         const wordsHtml = told ? '<div class="egEars' + (grp.discs ? ' egDiscs' : '') + '">' + grp.jobs.map(j => `<div class="egEar" data-ear="${esc(j.key)}">${jobChipHtml(j, faced)}<span class="w"></span><span class="egEnd">${grp.discs ? '<span class="dim" data-font></span>' : ""}<span class="dim" data-stage></span></span><span class="egEarSeal" data-ear-seal></span></div>`).join("") + '</div>' : '<span class="w"></span><span class="dim" data-stage></span>';
-        row.innerHTML=ListMedia.pair(line)+'<div class="engravingIdentity"><span class="queueLabel">Engraving</span><div class="engravingOrder"><b class="mono" data-order></b><span class="sku mono"></span>'+(faced ? modeChipHtml(job.row) : "")+'<span class="mailSlot" hidden></span><span class="teamSlot" hidden></span></div><span class="purchaseLabel">'+wordsLabel(grp.jobs)+'</span>'+wordsHtml+'</div><div class="purchaseSummary" data-purchase></div><div class="egPlacementSeals"></div>';
+        row.innerHTML=ListMedia.pair(line)+'<div class="engravingIdentity"><span class="queueLabel">Engraving</span><div class="engravingOrder"><b class="mono" data-order></b><span class="sku mono"></span>'+(faced ? modeChipHtml(job.row) : "")+'<span class="mailSlot" hidden></span><span class="teamSlot" hidden></span></div><span class="purchaseLabel">'+wordsLabel(grp.jobs)+'</span>'+wordsHtml+'</div><div class="purchaseSummary" data-purchase></div><div class="egPlacementSeals"></div>'+DONE_CELL;
         // (the card it opens grows out of this row: where it stands is kept for the next drawing, see cardShown)
         // (NODECIDED: a press on the line of a decided piece opens that piece; any other press opens the first piece still to settle)
         const open=ev=>{const g=row._grp,n=ev&&ev.target&&ev.target.closest&&ev.target.closest('.egEar'),pj=n&&items().get(n.dataset.ear),target=g&&(pj&&DECIDED.includes(pj.state)&&!isWorking(pj)?pj:leadOf(g));if(!target||isWorking(target))return;const lg=MO()&&listCopy(row);if(lg)growsFrom={key:target.key,rect:row.getBoundingClientRect(),until:Date.now()+3000};focusOn(target.key);EG.list=false;render();if(lg)lg.animate([{opacity:1},{opacity:0}],{duration:300,easing:"ease-out",fill:"forwards"}).finished.catch(()=>{}).then(()=>lg.remove());};
@@ -13382,7 +13435,7 @@ const Engrave = window.Engrave = (() => {
       row.setAttribute("aria-label",`${busyAny ? "Preparing" : "Open"} engraving for order ${receipt} · ${sku}${ears ? (grp.pair ? " · Left and Right ears" : grp.discs ? ` · ${piecesIn(grp.jobs)} ${countedNouns(grp.jobs)}` : "") : ""}${faced ? " · " + facesWord(grp.jobs) : ""}`);
       const write=(selector,value,from=row)=>{const node=from.querySelector(selector);if(node.textContent!==value)node.textContent=value;};
       write('[data-order]',receipt);write('.sku',sku);
-      if(told)for(const j of grp.jobs){const e=[...row.querySelectorAll('.egEar')].find(n=>n.dataset.ear===j.key);if(!e)continue;write('.egPiece',faced?faceTagText(j):earTagText(j),e);write('.w',(j.lines || []).join(' / ') || "—",e);if(grp.discs){const f=pieceFont(j);write('[data-font]',PSW()?PSW().fontText(f):"",e);e.querySelector('[data-font]').title=PSW()?PSW().fontNote(f):"";}write('[data-stage]',stageText(j,isWorking(j)),e);const st=e.querySelector('[data-stage]'),sk=isWorking(j)?'busy':String(j.state || "");if(st.dataset.s!==sk)st.dataset.s=sk;}
+      if(told)for(const j of grp.jobs){const e=[...row.querySelectorAll('.egEar')].find(n=>n.dataset.ear===j.key);if(!e)continue;write('.egPiece',faced?faceTagText(j):earTagText(j),e);write('.w',(j.lines || []).join(' / ') || "—",e);if(grp.discs){const f=pieceFont(j);write('[data-font]',PSW()?PSW().fontText(f):"",e);e.querySelector('[data-font]').title=PSW()?PSW().fontNote(f):"";}write('[data-stage]',stageText(j,isWorking(j)),e);const st=e.querySelector('[data-stage]'),sk=isWorking(j)?'busy':doneOpen(j)?'approved':String(j.state || "");if(st.dataset.s!==sk)st.dataset.s=sk;}
       else{write('.w',(job.lines || []).join(' / '));}
       if(told&&grp.discs){const fonts=new Set(grp.jobs.map(j=>PSW()?PSW().fontText(pieceFont(j)):"")),mix=fonts.size>1?'mixed':'same',host=row.querySelector('.egEars');if(host&&host.dataset.fonts!==mix)host.dataset.fonts=mix;}   // (EGROW: the discs' fonts are told on a disc's own line only where they differ: the one muted line of options says the font the buyer asked for)
       if(window.CustomerMail?.slot)CustomerMail.slot(row.querySelector('.mailSlot'),receipt);
@@ -13391,7 +13444,8 @@ const Engrave = window.Engrave = (() => {
       if(row._purchase!==purchase){row.querySelector('[data-purchase]').innerHTML=purchase;row._purchase=purchase;}
       const rel=releaseOfRow(job.row),stamp=(told?JSON.stringify(grp.jobs.map(j=>CNEngravingSeals.list(j))):JSON.stringify(CNEngravingSeals.list(job)))+"|"+rel.sig;   // (RELSEAL: the Release Hold seal stands first in the cell, the approval seals after it)
       if(row._seals!==stamp){row.querySelector('.egPlacementSeals').innerHTML=rel.html()+(told?"":CNEngravingSeals.html(job));if(told)for(const j of grp.jobs){const e=[...row.querySelectorAll('.egEar')].find(n=>n.dataset.ear===j.key),slot=e&&e.querySelector('[data-ear-seal]');if(slot)slot.innerHTML=CNEngravingSeals.html(j);}row._seals=stamp;}   // (ROWALIGN, Paul 19 Oct 2026: "remove the duplicate 'Bar 1 of 4 · Front' UI and align ... 'Bar 1 of 4 · Front', Sofie, 'Saved to Sheet', Seal ... in a row": a piece's seal stands at the end of its own line; the seals cell keeps the order's Release Hold seal, and a one-piece line's seal)
-      if(!told){write('[data-stage]',busyAny ? (job.state === "classify" ? "Reading words…" : "Preparing preview…") : DECIDED.includes(job.state) ? stageText(job,false) : "");const st=row.querySelector('[data-stage]'),sk=busyAny?'busy':DECIDED.includes(job.state)?String(job.state):"";if(st&&(st.dataset.s||"")!==sk){if(sk)st.dataset.s=sk;else delete st.dataset.s;}}
+      syncDone(row, grp);   // (ENGDONE: the Complete Engraving button and its seal)
+      if(!told){write('[data-stage]',busyAny ? (job.state === "classify" ? "Reading words…" : "Preparing preview…") : DECIDED.includes(job.state) || doneOpen(job) ? stageText(job,false) : "");const st=row.querySelector('[data-stage]'),sk=busyAny?'busy':DECIDED.includes(job.state)?String(job.state):doneOpen(job)?'approved':"";if(st&&(st.dataset.s||"")!==sk){if(sk)st.dataset.s=sk;else delete st.dataset.s;}}
       return row;
     }));
     /* One keyed update (Motion.reconcile; Paul, 27 Sep 20:09-20:24): a placement that leaves the list is seen going, up
@@ -13627,13 +13681,13 @@ const Engrave = window.Engrave = (() => {
     if (!row) {
       row = el("div", "doneRow placementRow hoverItem egMonoRow"); row.setAttribute("role", "button"); row.tabIndex = 0;
       row.dataset.kind = "monogram"; row.dataset.testid = "eg-mono-row"; row.dataset.open = m.key; row.dataset.mkey = "eg:" + m.key;
-      row.innerHTML = `<div class="egMonoMedia" data-testid="eg-mono-thumb">${monoThumb(m.row, 120, m.slot)}</div><div class="engravingIdentity"><span class="queueLabel">Monogram</span><div class="engravingOrder"><b class="mono" data-order></b><span class="sku mono"></span><span class="egPiece" data-testid="eg-mono-piece" hidden></span><span class="mailSlot" hidden></span><span class="teamSlot" hidden></span></div><span class="purchaseLabel">The letters</span><span class="w egMonoLetters" data-mono-letters></span><span class="dim" data-stage></span></div><div class="purchaseSummary" data-purchase></div><div class="egPlacementSeals"></div>`;   // (MONOSEAL2, Paul 17 Oct 2026: the engraved row's own seals cell, so the piece's approval seal(s) stand on its row as an engraved piece's do; painted below)
+      row.innerHTML = `<div class="egMonoMedia" data-testid="eg-mono-thumb">${monoThumb(m.row, 120, m.slot)}</div><div class="engravingIdentity"><span class="queueLabel">Monogram</span><div class="engravingOrder"><b class="mono" data-order></b><span class="sku mono"></span><span class="egPiece" data-testid="eg-mono-piece" hidden></span><span class="mailSlot" hidden></span><span class="teamSlot" hidden></span></div><span class="purchaseLabel">The letters</span><span class="w egMonoLetters" data-mono-letters></span><span class="dim" data-stage></span></div><div class="purchaseSummary" data-purchase></div><div class="egPlacementSeals"></div>${DONE_CELL}`;   // (MONOSEAL2, Paul 17 Oct 2026: the engraved row's own seals cell, so the piece's approval seal(s) stand on its row as an engraved piece's do; painted below)
       const open = () => { const lg = MO() && listCopy(row); if (lg) growsFrom = { key: m.key, rect: row.getBoundingClientRect(), until: Date.now() + 3000 }; focusOn(m.key); EG.list = false; render(); if (lg) lg.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, easing: "ease-out", fill: "forwards" }).finished.catch(() => {}).then(() => lg.remove()); };
       row.onclick = e => { if (!e.target.closest("a,button")) open(); };
       row.onkeydown = e => { if (e.target === row && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); open(); } };
       placementRows.set(m, row);
     }
-    row._grp = grp;
+    row._grp = grp; syncDone(row, grp);   // (ENGDONE)
     const set = (sel, v) => { const n = row.querySelector(sel); if (n && n.textContent !== v) n.textContent = v; };
     const letters = letterWord(m), busy = ["reading", "building"].includes(m.st.state);
     row.dataset.rid = receipt; row.dataset.state = m.st.state; row.classList.toggle("isDecided", !!m.st.approved); if (m.st.approved) row.dataset.decided = "1"; else delete row.dataset.decided; row.dataset.open = m.key; row.dataset.mkey = "eg:" + m.key; row.dataset.slot = m.slot || ""; row.setAttribute("aria-busy", String(busy)); row.setAttribute("aria-label", `Open the monogram${m.of > 1 ? ", " + monoTag(m).toLowerCase() + "," : ""} of order ${receipt}${letters ? " · " + letters : ""}`);
@@ -25854,10 +25908,11 @@ const OrderWin = window.OrderWin = (() => {
     release:  { label: "Order released", how: "releaseHold", btn: "[data-rel-hold],[data-cu-release]", alt: ".revSendBtn" },   // (RELEASED, Paul 27 Oct 2026: the seal of a release reads ORDER RELEASED)   // (RELSTAMP, below: once released, beside the Hold Order button that takes its place)
     cancel:   { label: "Order cancelled", how: "cancel", family: "cancelled", action: "ORDER CANCELLED", btn: ".cnCancelBtn,[data-cancel-order]" },
     sheet:    { label: "Sent to sheet", how: "sheet" },
+    engrave:  { label: "Engraving complete", how: "engraveComplete" },   // (ENGDONE: the Complete Engraving press)
     hold:     { label: "Order held", how: "holdOrder", family: "exceptions", action: "ORDER HELD", icon: "exceptions", btn: ".revSendBtn" }   // (HOLDORDER: the Hold Order press, was Send to Review; its seal is drawn from the mark, not a seal record)
   };
   // (the names a record may give a kind: its field name, its `kind`, or its `how`)
-  const SEAL_ALIAS = { releaseHold: "release", button: "complete", orderComplete: "complete", cancelled: "cancel", orderCancelled: "cancel", cancelOrder: "cancel", sentToSheet: "sheet", sendToSheet: "sheet", review: "hold", sendToReview: "hold", sentToReview: "hold", holdOrder: "hold", onHold: "hold", qr: "print", labelPrinted: "print" };
+  const SEAL_ALIAS = { engraveComplete: "engrave", releaseHold: "release", button: "complete", orderComplete: "complete", cancelled: "cancel", orderCancelled: "cancel", cancelOrder: "cancel", sentToSheet: "sheet", sendToSheet: "sheet", review: "hold", sendToReview: "hold", sentToReview: "hold", holdOrder: "hold", onHold: "hold", qr: "print", labelPrinted: "print" };
   const SEAL_SKIP = new Set(["engraveApproved", "engravePlain", "monogramApproved"]);   // (drawn on the window's Engraving cards, beside their own Approve)
   const sealKindOf = k => { k = String(k || ""); return SEAL_ALIAS[k] || k; };
   const ridDigits = v => { const s0 = String(v == null ? "" : v).trim(); return window.CustomOrders && CustomOrders.isCustom(s0) ? s0 : s0.replace(/\D/g, ""); };   // (CUSTOMORDERS: CUSTOM-<yyyymmdd>-<n> is an order's number too)
