@@ -77,6 +77,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const back = ap.find(x => x.rid === rid('back'));
     check(!!back && /Engraving complete/i.test(back.text) && back.btn && back.btn.disabled && back.btn.title.startsWith('Engraving completed by ' + who), '4 under Approved: "Engraving complete", its button greyed, who pressed it in its title: ' + JSON.stringify(back && [back.text.slice(0, 160), back.btn]));
     check(!!back && /ENGRAVING COMPLETE/i.test(back.seal), '4 its seal beside the button: ' + JSON.stringify(back && back.seal));
+    { await page.setViewportSize({ width: 1000, height: 800 }); await sleep(900);
+      const narrow = await page.evaluate(() => [...document.querySelectorAll('#egQueue .egPlacementList .placementRow')].map(r => { const box = s => { const n = r.querySelector(s); return n ? Math.round(n.getBoundingClientRect().width) : 0; }, c = r.querySelector(':scope > .egDoneCell'), w1 = [box('.engravingIdentity'), box('.egPlacementSeals')]; c.style.display = 'none'; const w0 = [box('.engravingIdentity'), box('.egPlacementSeals')]; c.style.display = ''; return [w1, w0]; }));
+      check(narrow.length && narrow.every(([w1, w0]) => w1[0] >= w0[0] - 1 && w1[1] >= w0[1] - 1), '4 Approved at 1000 px: the button takes no width from the order, its words or its seals (with / without it): ' + JSON.stringify(narrow));
+      await page.setViewportSize({ width: 1440, height: 900 }); await sleep(600); }
     // 5
     check(!w.errors.length, '5 no page errors: ' + JSON.stringify(w.errors.slice(0, 3)));
   } catch (e) { check(false, 'crashed: ' + (e && e.stack || e)); }
