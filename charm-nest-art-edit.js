@@ -774,6 +774,31 @@
     const M = view && isMat(view.M) ? view.M : ID;
     return { charm: other, changes: out, view: Object.assign({}, view || {}, { M: mul([-1, 0, 0, 1, 2 * cx, 0], M) }) };
   }
-  return { VERSION, FACES, forMirror, ROLES: [...ROLES], SUFFIX, WHY, recKey, frame, itemMatrix, toD, fromD, memberId, memberIds, baseKeyOf, baseOf, roleOf, paintOf, apply, encode, decode, itemsOf, sameSubs, fnvOf: fnv,
+  /** EARPAIR: a piece's saved record of one face, as the mirror image of its earring pair holds it (its paths mirrored about the middle of the body's box, its parts named as the mirrored drawing names them). */
+  function mirrorRecord(rec, charm) {
+    if (!rec) return null;
+    const P = (root && root.CharmNestPair) || (typeof require === "function" ? require("./charm-nest-pair.js") : null);
+    if (!P || typeof P.mirrorOf !== "function") throw new Error("the earring pair module is not on this page");
+    const base = baseOf(charm), other = P.mirrorOf(base), b = base.bbox, cx = (b[0] + b[2]) / 2;
+    const idsA = memberIds(base), idsB = memberIds(other), off = other.members.length - base.members.length, at = new Map(idsA.map((id, i) => [String(id), i]));
+    const idOf = id => { const i = at.get(String(id)); return i != null && idsB[i + off] != null ? idsB[i + off] : id; };
+    const fx = d => { const s = fromD(d); return s ? toD(mapSubs(s, p => [2 * cx - +p[0], +p[1]])) : d; };
+    const one = (e, id) => { if (!e || typeof e !== "object") return e; const o = Object.assign({}, e); if (typeof o.d === "string") o.d = fx(o.d); if (o.from != null) { const i = at.get(String(id)), m = i != null ? other.members[i + off] : null; if (m && m.subpaths) o.from = fnv(toD(m.subpaths)); else delete o.from; } return o; };
+    const out = Object.assign({}, rec, { baseKey: baseKeyOf(other), removed: (rec.removed || []).map(idOf), cutIds: (rec.cutIds || []).map(idOf),
+      changed: Object.fromEntries(Object.entries(rec.changed || {}).map(([id, e]) => [idOf(id), one(e, id)])), added: (rec.added || []).map(e => one(e, null)) });
+    delete out.at; delete out.by; delete out.prev; delete out.blob;
+    return out;
+  }
+  /** EARPAIR: that record kept on the other earring (`charm`: the piece's own charm, the one the record was made on). */
+  async function saveMirror(poolId, face, rec, ctx) {
+    ctx = ctx || {}; face = faceKey(face); if (!face) throw new Error("an artwork edit is of the front or the back");
+    const charm = ctx.charm; if (!charm) throw new Error("the earring's charm is not on this page");
+    const by = String(ctx.by || (host.who ? host.who() : "") || "").trim(); if (!by) throw new Error("sign in to save an artwork edit");
+    const P = (root && root.CharmNestPair) || null, other = ctx.flip === false ? baseOf(charm) : P.mirrorOf(baseOf(charm));
+    const art = !rec ? null : ctx.flip === false ? Object.assign({}, rec) : mirrorRecord(rec, charm);
+    if (art) { delete art.at; delete art.by; delete art.prev; delete art.blob; }
+    return put(poolId, face, art && !emptyRec(art) ? art : null, by, other, ctx);
+  }
+  return { VERSION, FACES, forMirror, mirrorRecord, saveMirror, ROLES: [...ROLES], SUFFIX, WHY, recKey, frame, itemMatrix, toD, fromD, memberId, memberIds, baseKeyOf, baseOf, roleOf, paintOf, apply, encode, decode, itemsOf, sameSubs, fnvOf: fnv,
     load, ready, piece, sync, save, clear, setHost, pack, unpack, PACK, host: () => host, cached: (poolId, face) => { const c = cache.get(recKey(poolId, face)); return c ? c.rec : undefined; }, forget: () => cache.clear(), remember };
 });
