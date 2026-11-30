@@ -413,6 +413,9 @@
       // BLOCKREL: a block that exists only because the back-view (flip) check threw does not stop cutting (O.entryBlock), and a person's "Release to nesting queue" (row.blockOverride) sets a genuine one aside for this SKU on this line
       { const why = O.blockFor(entry, sp.designSku, row.blockOverride); if (why) { row.state = "held"; row.reason = `SKU blocked: ${why}`; row.problems.push({ kind: "blockedSku", reason: why, sku: sp.designSku }); return null; } }
       { const sh = sizeHold(entry, sp.size, sp.designSku); if (sh) { row.state = "held"; row.reason = sh.reason; row.problems.push(sh.problem); return null; } }
+      /* EARFILE (Paul, 30 Nov 2026, order 4246691088 DIVING_44634): a PREVIEW of a line whose pieces stand on a sheet cut from an older file than the repository draws now (row._cutFrom, set by the bridge's
+         previewOnce alone) is that file's design: the engraving of a placed piece is fitted on the drawing its sheet and the cloud cut, never on a newer one. A real pooling never has it: it reads the repository */
+      if (row._cutFrom && !sp.size) entry = Object.assign({}, entry, { aiPath: row._cutFrom.path, aiUrl: null, thumbUrl: null, charmHash: row._cutFrom.hash || entry.charmHash, edited: null, sizeFix: null, sizes: null });
       const src = await masterCharm(entry, sp.size);
       const base = src.charms[0];
       /* A mismatched pair named by TWO master designs (Paul, 10 Oct 2026: a SKU or title that names a Tennis Ball and a Tennis Racket, Left and Right options, a 2-symbols line's two signs;

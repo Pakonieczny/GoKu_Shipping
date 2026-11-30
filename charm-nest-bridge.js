@@ -5520,7 +5520,7 @@ const Pool = window.Pool = (() => {
   async function preview(row) {
     row = (row && row.parentRow) || row;
     if (!row || !row.spec || !row.spec.designSku || row.state === "gone") return [];
-    const k = row.key, sig = trySig(row), have = previewIdsOf.get(k);
+    const k = row.key, sig = trySig(row) + "|" + (row.poolIds || []).map(id => (B.pool.rows.get(id) || {}).aiPath || "").join(","), have = previewIdsOf.get(k);   // (EARFILE: a piece made again from another file is previewed again)
     if (have && previewSigs.get(k) === sig && have.every(id => previews.has(id) || charmOf(id))) return have;
     const run = previewTasks.get(k); if (run && run.sig === sig) return run.p;
     const p = previewOnce(row).then(ids => { previewSigs.set(k, sig); return ids; }).finally(() => { if (previewTasks.get(k) && previewTasks.get(k).p === p) previewTasks.delete(k); });
@@ -5531,12 +5531,17 @@ const Pool = window.Pool = (() => {
     const sp = row.spec, entry = Master.entryFor(sp.designSku), none = () => { previewIdsOf.set(row.key, []); return []; };
     // (a line pooling would not cut from its own design makes no charm: custom, add-on, no design, the form guard, an unknown or blocked SKU, a size its design lacks)
     if (!entry || O.blockFor(entry, sp.designSku, row.blockOverride) || sp.noDesign || sp.ownDesign || sp.formHold || (window.CustomSheet && CustomSheet.sentOf && CustomSheet.sentOf(row)) || !sizeEntry(entry, sp.size)?.aiPath) return none();
-    const src = await masterCharm(entry, sp.size), base = src.charms[0], mine = !base.poolId;
+    // (EARFILE: pieces on a sheet cut from an older file than the repository draws now are previewed from that file: makePool reads row._cutFrom for this preview alone)
+    const cutFrom = (() => { if (sp.size) return null; for (const id of row.poolIds || []) { const r = B.pool.rows.get(id); if (!r || r.custom || !r.aiPath || ["superseded", "abandoned", "gone", "removed"].includes(String(r.state))) continue; const own = String(r.aiPath).split("#")[0], cur = String(entry.aiPath || "").split("#")[0]; if (own && cur && own !== cur) return { path: own, hash: r.charmHash || "" }; } return null; })();
+    const entry0 = cutFrom ? Object.assign({}, entry, { aiPath: cutFrom.path, aiUrl: null, thumbUrl: null, charmHash: cutFrom.hash || entry.charmHash, edited: null, sizeFix: null, sizes: null }) : entry;
+    const src = await masterCharm(entry0, sp.size), base = src.charms[0], mine = !base.poolId;
+    if (cutFrom) row._cutFrom = cutFrom;
     if (mine) base.poolId = "__preview";   // (makePool then clones every copy; a real pooling that starts meanwhile clones the first copy too, and the drawing is let go clean below)
     const keep = { state: row.state, reason: row.reason, problems: row.problems, poolTry: row.poolTry, poolError: row.poolError, designHold: row.designHold };   // (HELDRECHECK: a preview leaves the design hold's stamp as it was)
     let prep = null;
     try { row.problems = []; prep = await makePool(row, null); }   // (a line held by a question a person has yet to answer, an unmapped option or the like, still has its design: the charm it will have is made all the same, and its problems are put back as they were)
     finally {
+      delete row._cutFrom;
       if (mine && base.poolId === "__preview") delete base.poolId;
       row.state = keep.state; row.reason = keep.reason; row.problems = keep.problems;
       for (const f of ["poolTry", "poolError", "designHold"]) if (keep[f] === undefined) delete row[f]; else row[f] = keep[f];
