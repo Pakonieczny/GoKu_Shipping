@@ -12474,6 +12474,17 @@ const Engrave = window.Engrave = (() => {
   }
   /** The target of `x` (charmEditTarget) with its charm made from its master when this page holds no drawing of it (a piece of an order on no sheet of this page, or not nested yet: ITEM 30), with
    *  its own artwork edits put over it, as the placement's picture makes it (mountPlacementThumbnail). null: no piece, or its design has no drawing in the master library. */
+  /* EARFILE (Paul, 30 Nov 2026, order 4245585127 WOLF_9265: Ana's Save of the left earring, made on the repository's new drawing, could not be drawn on SS Sheet 1, whose pieces were cut from the old file,
+     and the sheet showed the old misaligned wolf): a piece cut from another file than the repository draws now is opened from the file it was cut from, as the sheet window draws it (CUTFROM), so
+     its edit is made on the drawing its sheet holds. Its Update repository says it was made from an older drawing (charmEditRepo). → that file's design, or null (the repository's, as before) */
+  async function charmEditCutFrom(entry, size, rec) {
+    try {
+      if (size || !entry || !rec || !rec.aiPath || rec.custom) return null;
+      const own = String(rec.aiPath).split("#")[0], cur = String(entry.aiPath || "").split("#")[0]; if (!own || !cur || own === cur) return null;
+      const src = await Pool.masterCharm(Object.assign({}, entry, { aiPath: own, aiUrl: null, thumbUrl: null, charmHash: rec.charmHash || entry.charmHash, edited: null, sizeFix: null }), null);
+      return src && src.charms && src.charms.length ? src : null;
+    } catch (e) { console.warn("charm edit: the file the piece was cut from", rec && rec.aiPath, e); return null; }
+  }
   async function charmEditLoad(x) {
     const now = charmEditTarget(x); if (now) return now;
     const t = charmEditPiece(x); if (!t || !window.CharmEditor || !window.CharmNestArtEdit) return null;
@@ -12482,7 +12493,7 @@ const Engrave = window.Engrave = (() => {
     if (sku) {
       const entry = Master.entryFor(sku) || await Master.fetchEntry(sku).catch(() => null), geom = entry && Pool.sizeEntry(entry, sp.size);
       if (geom && geom.aiPath) {
-        const src = await Pool.masterCharm(entry, sp.size), rec = B.pool.rows.get(pid) || null;
+        const rec = B.pool.rows.get(pid) || null, src = await charmEditCutFrom(entry, sp.size, rec) || await Pool.masterCharm(entry, sp.size);
         const base = await Pool.ensureBase(src, rec && Pool.pieceOf ? Pool.pieceOf(pid) : null, rec).catch(() => src.charms[0]);
         // (THISORDER: a piece not pooled yet has no pool row to say it was edited (ARTPRE): its own records are read, once a page, so it opens as it was saved and its next Save expects that save)
         if (!rec) await window.CharmNestArtEdit.load(["front", "back"].map(face => ({ poolId: pid, face, at: 0 })));
@@ -12562,7 +12573,7 @@ const Engrave = window.Engrave = (() => {
       return res;
     }
     async function save(content, res, saver) { note("save", content, { faces: res && res.faces ? Object.keys(res.faces) : [] }); return typeof saver === "function" ? saver(res) : null; }
-    return { open, editor, save, kindOf, keyOf, uiOf, locksOf, calls: () => calls.slice(), LOCKS, BACK };
+    return { open, editor, save, kindOf, keyOf, uiOf, locksOf, calls: () => calls.slice(), LOCKS, BACK, cutFrom: charmEditCutFrom };
   })();
   /** The shared design log (charm-nest-design-log.js, every step by employee): one call, never in the way. */
   function charmEditLog(kind, data) { try { if (window.CNDesignLog && CNDesignLog.event) CNDesignLog.event(kind, data); } catch (_) { /* the log is a courtesy here */ } }
