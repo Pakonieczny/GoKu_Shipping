@@ -82,6 +82,12 @@ function create(env) {
   const sidesCtx = () => ({ poolRow: id => rows.get(id) || null, charmOf: () => null, entryFor: sku => Master.entryFor(sku), pair: Pair, mergeSeals: (...r) => require("../../charm-nest-engraving-seals.js").merge(...r) });
 
   /** The charm of one piece, as its page holds it on its sheet and as Engrave's charmFor gives it (the mirror of a Right ear, its own artwork). */
+  /** EARFILE: the file a piece was cut from when it is not the one the repository draws now (no size, a fitted size's "#fit-…" aside), else "". */
+  function cutFromPath(entry, pool) {
+    if (!entry || !pool || pool.size || pool.custom || !pool.aiPath) return "";
+    const own = String(pool.aiPath).split("#")[0], cur = String(entry.aiPath || "").split("#")[0];
+    return own && cur && own !== cur ? own : "";
+  }
   async function charmOf(poolId, o = {}) {
     const pool = o.pool || rows.get(poolId) || (await poolRows([poolId])).get(poolId);
     if (!pool) throw pending("its piece is not in the pool yet");
@@ -93,7 +99,12 @@ function create(env) {
     if (!own && !entry && (pool.custom || rc.custom) && pool.aiPath) own = { path: String(pool.aiPath).replace(/#fit-.*$/, "") };   // (OWNFILE: _charmNestNestPieces.js)
     if (!entry && !(own && (own.url || own.path))) throw pending(`the design ${pool.sku || "of this piece"} is not in the library`);
     let src;
-    try { src = entry ? await maker.masterCharm(entry, pool.size || null) : await maker.masterCharm({ sku: rc.sku || pool.sku, aiPath: own.path || pathOfUrl(own.url), aiUrl: own.url }, null); }
+    /* EARFILE (Paul, 30 Nov 2026, order 4246691088 DIVING_44634: Ana added a hoop in the Charm Editor, "Freedom" was fitted on the back of that piece, and its Approve was refused: "This charm's back changed
+       since the words were placed"): the piece is cut from DIVER_89125.ai, its edit was made on that file, and this read the repository's newer drawing, 0.2 mm off. A piece cut from another file than the
+       repository draws now is read from the file it was cut from, as its sheet's file, the sheet window (CUTFROM) and the Charm Editor (charmEditCutFrom) draw it; that file unreadable: the repository's, as before */
+    const cutFrom = entry && !own ? cutFromPath(entry, rc.aiPath ? Object.assign({}, pool, { aiPath: rc.aiPath }) : pool) : "";   // (the sheet record's file first, as its laser file is written: _charmNestFinishHost.js)
+    if (cutFrom) { try { src = await maker.masterCharm(Object.assign({}, entry, { aiPath: cutFrom, aiUrl: null, thumbUrl: null, charmHash: pool.charmHash || entry.charmHash, edited: null, sizeFix: null, sizes: null }), null); } catch (_) { src = null; } }
+    try { if (!src) src = entry ? await maker.masterCharm(entry, pool.size || null) : await maker.masterCharm({ sku: rc.sku || pool.sku, aiPath: own.path || pathOfUrl(own.url), aiUrl: own.url }, null); }
     catch (e) { throw pending(`its design file could not be read (${(e && e.message) || e})`); }
     // a piece of a mismatched pair is cut from its own body, never from both (the pool row says which; the sheet's record says so too)
     const piece = PoolPieces.cleanFields(pool).side ? pool : PoolPieces.cleanFields(rc).side ? rc : null;
@@ -109,7 +120,7 @@ function create(env) {
   }
   /** The parsed design a charm's file is built from (buildBackFile's `parsed`). */
   const sourceOf = src => src;
-  return { charmOf, poolRows, fetchEntry, entryOf: sku => Master.entryFor(sku), sidesCtx, sourceOf, rows, maker, P, download };
+  return { cutFromPath, charmOf, poolRows, fetchEntry, entryOf: sku => Master.entryFor(sku), sidesCtx, sourceOf, rows, maker, P, download };
 }
 
 module.exports = { create, keepOutOf, pathOfUrl };
