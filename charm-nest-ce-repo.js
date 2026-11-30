@@ -126,6 +126,8 @@
       for (const p of rows.values()) { if (!p || p.custom || !p.charmHash || up(p.sku) !== id.sku) continue; if (['superseded', 'gone', 'removed', 'cancelled', 'shipped'].includes(String(p.state))) continue; if (id.size && up(p.size) !== id.size) continue; n++; } } catch (_) { n = 0; }
     return n;
   }
+  /** EARPAIR: the piece opened is an earring drawn as the mirror image of its design. */
+  function mirroredPiece(pid) { if (!pid) return false; try { const r = root.B && root.B.pool && root.B.pool.rows && root.B.pool.rows.get(String(pid)), c = root.Pool && root.Pool.charmOf ? root.Pool.charmOf(String(pid)) : null; return !!((r && r.mirror === true) || (c && (c.mirror === true || c.mirrored === true))); } catch (_) { return false; } }
   /** The editor's front as it stands, as a charm read from its own file: → { charm, parsed, thumb, widthPt, heightPt }. Throws with words a person can read. */
   async function drawingNow(cur, id) {
     const CM = root.CharmNestCeMasters, CP = root.CharmNestCustomPool, D = root.CharmNestDesigns, P = root.CharmNestPDF;
@@ -143,7 +145,11 @@
     }
     const L = CP.leavesOf(d2);
     if (L.skipped && L.skipped.length) throw new Error(`${L.skipped.length} part${L.skipped.length === 1 ? '' : 's'} of the drawing cannot be written (words with no outlines)`);
-    const bytes = await CP.pdfOf(L, id.sku), read = await CP.readOf(bytes, id.sku + '.pdf'), c = read.charm;
+    const bytes = await CP.pdfOf(L, id.sku), read = await CP.readOf(bytes, id.sku + '.pdf');
+    let c = read.charm;
+    /* EARPAIR (Paul, 30 Nov 2026): opened from the right earring of a pair, the editor shows the mirror image of the design; the repository keeps the design as drawn, so it is turned back first
+       (every pair is made from it again: its left as drawn, its right mirrored) */
+    if (mirroredPiece(id.piece)) { const Pr = root.CharmNestPair; if (!Pr || typeof Pr.mirrorOf !== 'function') throw new Error('the earring pair module did not load: reload the page'); c = Object.assign(Pr.mirrorOf(c), { thumb: '' }); }
     let thumb = c.thumb || ''; if (!thumb && typeof P.thumbnail === 'function') { try { thumb = await P.thumbnail(c, 168); } catch (_) { thumb = ''; } }
     return { charm: c, parsed: read.parsed, thumb, widthPt: c.widthPt, heightPt: c.heightPt, drawnPt: c.drawnPt || null };
   }

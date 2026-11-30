@@ -760,6 +760,20 @@
   /** The page's own ways (charm-nest-bridge.js sets them): api, rowOf, charmOf, placed, who, flag, swap, changed, parsedOf, liveCharms, note. */
   function setHost(h) { host = Object.assign({}, h || {}); return host; }
 
-  return { VERSION, FACES, ROLES: [...ROLES], SUFFIX, WHY, recKey, frame, itemMatrix, toD, fromD, memberId, memberIds, baseKeyOf, baseOf, roleOf, paintOf, apply, encode, decode, itemsOf, sameSubs, fnvOf: fnv,
+  /* EARPAIR (Paul, 30 Nov 2026: "The system only updates the 1 earring charm out of a given pair (2) of earring charms"): an earring pair is two charms of one design, the right one the mirror image of the
+     left (charm-nest-pair.js pieceGeometry, mirrorOf: about the middle of the body's box). An edit made on one of them is made on the other as its mirror image: the same parts, each in its mirrored place,
+     named as the mirrored drawing names them. → { charm: the other's charm (the master's body, mirrored), changes, view: the editor's view seen through that mirror } for save / encode. */
+  function forMirror(charm, changes, view) {
+    const P = (root && root.CharmNestPair) || (typeof require === "function" ? require("./charm-nest-pair.js") : null);
+    if (!P || typeof P.mirrorOf !== "function") throw new Error("the earring pair module is not on this page");
+    const base = baseOf(charm), other = P.mirrorOf(base), b = base.bbox, cx = (b[0] + b[2]) / 2;
+    const idsA = memberIds(base), idsB = memberIds(other), off = other.members.length - base.members.length, at = new Map(idsA.map((id, i) => [String(id), i]));
+    const idOf = id => { const i = at.get(String(id)); return i != null && idsB[i + off] != null ? idsB[i + off] : id; };
+    changes = changes || {};
+    const out = { removed: (changes.removed || []).map(idOf), changed: Object.fromEntries(Object.entries(changes.changed || {}).map(([id, it]) => [idOf(id), Object.assign({}, it, it && it.id != null ? { id: idOf(it.id) } : {})])), added: (changes.added || []).slice() };
+    const M = view && isMat(view.M) ? view.M : ID;
+    return { charm: other, changes: out, view: Object.assign({}, view || {}, { M: mul([-1, 0, 0, 1, 2 * cx, 0], M) }) };
+  }
+  return { VERSION, FACES, forMirror, ROLES: [...ROLES], SUFFIX, WHY, recKey, frame, itemMatrix, toD, fromD, memberId, memberIds, baseKeyOf, baseOf, roleOf, paintOf, apply, encode, decode, itemsOf, sameSubs, fnvOf: fnv,
     load, ready, piece, sync, save, clear, setHost, pack, unpack, PACK, host: () => host, cached: (poolId, face) => { const c = cache.get(recKey(poolId, face)); return c ? c.rec : undefined; }, forget: () => cache.clear(), remember };
 });

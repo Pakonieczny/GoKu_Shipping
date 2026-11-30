@@ -11486,6 +11486,24 @@ const Engrave = window.Engrave = (() => {
    *  job (the card's button: its copies, its row, its face), or a piece of any order, engraved or not ({ row, poolId | poolIds, from, say(text, bad) }: the order window's button; one piece, its first
    *  pool id). → { poolIds, row, job, from, say } (job: the piece's engraving job, the back's before the front's; null for a piece engraved on neither face), or null (no pool id: nothing to keep an
    *  edit on: the cloud keeps an artwork edit for a pooled piece). */
+  /* EARPAIR (Paul, 30 Nov 2026): the other earring of the pair `t` is the piece of (one piece opened): the same line, design and body, the other ear. → [{ pid, flip }] (flip: one of the two is the mirror image),
+     [] for every other piece. Its pool rows are this page's, else read once from the cloud. */
+  async function charmEditMates(t) {
+    try {
+      if (!t || !Array.isArray(t.poolIds) || t.poolIds.length !== 1) return [];
+      const pid = String(t.poolIds[0]), line = pid.replace(/_\d+$/, ""), mine = id => String(id) !== pid && String(id).startsWith(line + "_");
+      let me = B.pool.rows.get(pid) || null, ids = ((t.row && t.row.poolIds) || []).map(String).filter(mine), rows = new Map(ids.map(id => [id, B.pool.rows.get(id) || null]));
+      if (!me || !ids.length || ids.some(id => !rows.get(id))) {
+        const n = Math.min(8, Math.max(2, +((me || {}).groupSize) || 2)), ask = [pid].concat(ids.length ? ids : Array.from({ length: n }, (_, i) => `${line}_${i + 1}`).filter(mine));
+        const got = ((await api("charmNestLibrary", { op: "poolGet", poolIds: ask }, { quiet: true })) || {}).pools || {};
+        me = got[pid] || me; ids = ask.slice(1).filter(id => got[id]); rows = new Map(ids.map(id => [id, got[id]]));
+      }
+      if (!me || !(+me.groupSize >= 2) || !(me.side === "L" || me.side === "R")) return [];
+      const sku = String(me.sku || "").toUpperCase(), body = r => String(r.bodyIndex == null ? 0 : r.bodyIndex);
+      return ids.map(id => [id, rows.get(id)]).filter(([, r]) => r && !["abandoned", "superseded", "removed"].includes(String(r.state || "")) && String(r.sku || "").toUpperCase() === sku && String(r.groupKey || "") === String(me.groupKey || "")
+        && (r.side === "L" || r.side === "R") && r.side !== me.side && body(r) === body(me)).map(([id, r]) => ({ pid: id, flip: !!r.mirror !== !!me.mirror }));
+    } catch (e) { console.warn("charm edit: the other earring", e); return []; }
+  }
   function charmEditPiece(x) {
     if (!x || x.editingBack) return null;
     // (CEONE, the owner 28 Nov 2026: "it doesn't matter where I open it from": the PIECE is what is opened, whoever asks. An engraving job names it by its copies, every other way by its pool id; the
@@ -12143,6 +12161,8 @@ const Engrave = window.Engrave = (() => {
     const poolId = t.poolIds[0], charm = t.charm, row = t.row || (job && job.row) || null, sp = (row && row.spec) || {}, sku = sp.designSku || (row && row.line && row.line.sku) || charm.name || "Charm";
     // (on a sheet: one of this page's, or, for a piece opened from its order (ITEM 30), the sheet its pool row names: its cut line stays as the sheet was nested with it)
     const placedOf = id => !!Pool.sheetOf(id) || !!((B.pool.rows.get(id) || {}).sheetId), placed = placedOf(poolId);   // (CEONE: the same for every way in)
+    const mates = await charmEditMates(t);   // (EARPAIR: the other earring of a pair takes the same edit, mirrored)
+    const mateSave = (m, w, who) => { if (!m.flip) return AE.save(m.pid, w.face, w.changes, { charm: Pool.charmOf(m.pid) || charm, view: views[w.face], by: who, placed: placedOf(m.pid) }); const f = AE.forMirror(charm, w.changes, views[w.face]); return AE.save(m.pid, w.face, f.changes, { charm: f.charm, view: f.view, by: who, placed: placedOf(m.pid) }); };
     let fonts = await charmEditFonts(job); const views = {}, docs = {}, words = {};
     await charmEditRevive(poolId);   // (EDITDESIGN: a written face the upkeep let go of is built again first, as opening its card does, so its words are handed in from every way into the editor)
     for (const face of ["front", "back"]) { views[face] = charmEditView(poolId, charm, face, sku); docs[face] = charmEditDoc(charm, views[face], face, placed); }
@@ -12228,6 +12248,10 @@ const Engrave = window.Engrave = (() => {
         try { AE.encode(w.changes, { charm: Pool.charmOf(pid) || charm, view: views[w.face], face: w.face, placed: placedOf(pid) }); }
         catch (e) { for (const x of (e && e.refused) || [{ id: "", why: (e && e.message) || String(e) }]) { const text = `${x.id ? charmEditPart(r.faces, x.id) + ": " : ""}${x.why}`; if (seen.has(w.face + text)) continue; seen.add(w.face + text); refused.push({ face: w.face, id: x.id && x.id !== "cut" ? String(x.id) : null, text }); } }
       }
+      for (const w of todo) for (const m of mates) {   // (EARPAIR: the other earring is checked as it will be saved)
+        try { const f = m.flip ? AE.forMirror(charm, w.changes, views[w.face]) : { charm: Pool.charmOf(m.pid) || charm, changes: w.changes, view: views[w.face] }; AE.encode(f.changes, { charm: f.charm, view: f.view, face: w.face, placed: placedOf(m.pid) }); }
+        catch (e) { const why = (e && e.refused && e.refused[0] && e.refused[0].why) || (e && e.message) || String(e), text = `The other earring: ${why}`; if (!seen.has(w.face + text)) { seen.add(w.face + text); refused.push({ face: w.face, id: null, text }); } }
+      }
       return { todo, wordsNow, kept, refused, wordsTodo, copied };
     };
     const check = async r => {
@@ -12266,7 +12290,8 @@ const Engrave = window.Engrave = (() => {
         try {
           // (CESAVE: every piece and face is drawn with its change at the press; the saves go to the cloud one after another behind it)
           const runs = await Promise.allSettled(todo.flatMap(w => t.poolIds.map(pid => AE.save(pid, w.face, w.changes, { charm: Pool.charmOf(pid) || charm, view: views[w.face], by, placed: placedOf(pid) })
-            .then(info => { if (pid === poolId) records[w.face] = info && info.record; if (info && info.cutChanged) reshaped.add(pid); done.push(w.face); }, e => { face = face || w.face; throw e; }))));
+            .then(info => { if (pid === poolId) records[w.face] = info && info.record; if (info && info.cutChanged) reshaped.add(pid); done.push(w.face); }, e => { face = face || w.face; throw e; })).concat(mates.map(m => mateSave(m, w, by)
+            .then(info => { if (info && info.cutChanged) reshaped.add(m.pid); }, e => { face = face || w.face; throw e; })))));
           const bad = runs.find(x => x.status === "rejected"); if (bad) throw bad.reason;
         } catch (e) {
           const why = (e && e.refused && e.refused[0] && e.refused[0].why) || (e && e.message) || String(e);
@@ -12339,7 +12364,7 @@ const Engrave = window.Engrave = (() => {
       //  (setViewFace draws the card in front again at once: render() keeps a card whose engraving did not change, and its work area with it)
       for (const j of jobs) { const own = faceOf(j), other = faces.find(f => f !== own), want = faces.includes(own) || !other ? own : otherFaceOf(j) === other ? other : own; if (want !== viewFaceOf(j) || want !== own) setViewFace(j, want); }   // (the other face shown is drawn again from the new charm)
       try { render(); } catch (_) { /* drawn with the next render */ }
-      charmEditEverywhere(t.poolIds, order);   // (CES1: every view of this piece and its order shows the save at once)
+      charmEditEverywhere(t.poolIds.concat(mates.map(m => m.pid)), order);   // (CES1: every view of this piece and its order shows the save at once; EARPAIR: its other earring too)
       afterShown = charmEditAfter(x, t, tok, res, { wentBack, design: designP, bad: savedBad, title: faces.length ? "Saved" : "Saved · the words", lines: savedLines });   // (CES1: the card after every Save)
       charmEditApprove(poolId, by);   // (SAVEAPPROVES: the Save is the approval)
       return { out: { saved: faces, records } };
