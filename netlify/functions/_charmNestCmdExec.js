@@ -415,7 +415,15 @@ async function staleLines(ctx, skus) {
 //  one were never made again. The record keeps every drawing an update replaced (edited.was, _charmNestMaster.js editorPut): a piece cut from any of them holds an older drawing)
 function redrawn(e, r) {
   const ed = e && e.edited, now = String((ed && ed.to) || (e && e.charmHash) || ""), old = new Set([].concat(ed && Array.isArray(ed.was) ? ed.was : [], ed && ed.from != null ? [ed.from] : []).map(String).filter(h => h && h !== now));
-  return !!(old.size && r && r.charmHash && old.has(String(r.charmHash).split("~")[0]));
+  return !!(old.size && r && r.charmHash && old.has(String(r.charmHash).split("~")[0])) || cutFromOld(e, r);
+}
+/* EARFILE (Paul, 30 Nov 2026, order 4245585127 WOLF_9265: the repository was updated at 11:44 and the cloud answered "Nothing to make again" while both wolf earrings stood on SS Sheet 1 cut from the old file):
+   an earring's piece carries its own side's hash (left as drawn, right mirrored: never the design's), so the hashes above never name it. A piece of an updated design (edited) cut from another file than the
+   repository's drawing now (its size's, a fitted size's "#fit-…" aside) holds an older drawing. */
+function cutFromOld(e, r) {
+  if (!e || !e.edited || !r || !r.aiPath) return false;
+  const own = String(r.aiPath).split("#")[0], z = r.size && e.sizes && e.sizes[r.size] ? e.sizes[r.size] : null, cur = String((z && z.aiPath) || e.aiPath || "").split("#")[0];
+  return !!(own && cur && own !== cur);
 }
 /** Pieces as a sheet lists them, from their own rows and the library's index (the placement's own description: charm-nest-place.js charmOfRow). */
 async function describe(ctx, rows) {
@@ -1118,4 +1126,4 @@ async function mergeSeated(x, w) {
 }
 
 const EXEC = { reorder, delete: del, leaveset, setrebuild, unkeep, repicture, placewaiting, pairnow, sendhome, remakeline, keepsync, remake, skuonce, release, renest, consolidate, empty, seat, customsend, hop, backhome, restorenest, rgmerge };
-module.exports = { EXEC, strandedFix, placedNow, staleLines, runSheets, runSets, sheetRec, nameOf, cutRec, lineDrawn, listedBy, seated, has, lane, WORK };
+module.exports = { cutFromOld, EXEC, strandedFix, placedNow, staleLines, runSheets, runSets, sheetRec, nameOf, cutRec, lineDrawn, listedBy, seated, has, lane, WORK };
