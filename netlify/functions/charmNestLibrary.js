@@ -7365,6 +7365,7 @@ function cloudOps(ctx = {}) {
 }
 exports.call = call;
 exports.cloudOps = cloudOps;
+exports.worldSoon = by => worldSoon("cloud:" + by);   // (ENGLIST, 30 Nov 2026: the drive's pass, when its word reading gave a line its first engraving job)
 exports.driveSoon = by => driveSoon(by);   // (charmNestWorld-background after a build, a worker when its task ends: production; never while the drive is off)
 exports._driveForget = () => { DRIVE_SEEN = null; };   // (tests: the switch read again at once)
 exports.ops = OPS;   // the connections check runs the same queries the app runs

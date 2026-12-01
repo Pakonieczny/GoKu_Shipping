@@ -210,7 +210,10 @@ async function pass(env) {
   const ownedSteps = Standby.owned(cloudSteps, steps, lanes), owns = s => Standby.owns(s, cloudSteps, steps, lanes);   // (listed in drive.cloudSteps AND built: build step 8)
   const out = { ok: true, mode: info.mode, runId: info.runId || null, units: 0, writes: 0 };
   let timer = null, lost = false, handed = null, yieldAsked = null;   // (lost: another pass holds the lease; handed: a person took the run back, or the drive was turned off; yieldAsked: a person's Resume waits for the step to end)
-  const end = async (result, error) => { if (timer) clearInterval(timer); const e = await Lease.end(db, leaseRef, nonce, result, error).catch(() => ({ again: false })); out.again = out.again || !!e.again; return out; };
+  /* ENGLIST (Paul, 30 Nov 2026): a pass whose word reading gave a line its first engraving job builds the cloud world once as it ends, so Design & Engrave lists it now and not at the
+     world's next routine build (every 15 minutes at night). Best-effort; the one exception to E1 (the cloud's writes never build the world), asked by the classify unit alone. */
+  const worldNow = async () => { if (!out.worldNow || typeof env.worldSoon !== "function") return; out.worldAsked = true; try { await env.worldSoon("engrave"); } catch (e) { say("[drive] the world was not built after a new engraving: " + ((e && e.message) || e)); } };
+  const end = async (result, error) => { if (timer) clearInterval(timer); await worldNow(); const e = await Lease.end(db, leaseRef, nonce, result, error).catch(() => ({ again: false })); out.again = out.again || !!e.again; return out; };
   /* (build steps 8 and 15) a change of mode the owner asked for comes first, whoever carries the run: the hand-over to "on" (the carrying computer's idle report, then
      one transaction that flips the mode and takes the carrier), or the way back (a run the cloud carries is read and parked first, below). No unit runs while it waits. */
   const handBack = !!(drive.pending && drive.pending.to && drive.pending.to !== "on");
@@ -344,6 +347,7 @@ async function pass(env) {
       catch (e) { if (e && (e.fenced || e.yielded || e.fatal)) throw e; if (e && e.overBudget) r = { more: true }; else { say(`[drive] ${item.name}: ${String((e && e.message) || e).slice(0, 300)}`); out.itemErrors = (out.itemErrors || []).concat([item.name]); } }
       out.items = (out.items || 0) + 1;
       if (r && r.more) out.again = true;
+      if (r && r.worldNow) out.worldNow = (out.worldNow || 0) + (+r.worldNow || 1);   // (ENGLIST: see worldNow above)
       const keep = Object.assign({}, r && r.state ? r.state : {}, r && r.cursor ? { items: Object.assign({}, state.items || {}, { [item.name]: r.cursor }) } : {});
       if (Object.keys(keep).length) { await saveState(Object.assign({ runId }, keep)); Object.assign(state, keep); }
       return r || {};
@@ -528,6 +532,11 @@ async function pass(env) {
       await saveRun("unit|" + ctx.unitKey + "|" + cursor.i);
       await saveState({ runId, cursor, wait: null, ...(n ? { retry: null } : {}) }); n = 0;
     }
+    /* ENGNOW (Paul, 30 Nov 2026, order 4256760873, pieces made at 11:34 PM, words read at 11:47 PM): the word reading runs among the pass items, BEFORE the run's steps, so a line it put
+       aside for its pieces ("waiting") and that a step of this very pass gave pieces was read only at the next pass, up to 15 minutes later at night. Such a line is read now, once,
+       before the pass ends (the engraving lane again, as the engrave step runs it). Nothing waits on it: a line still without pieces is left for a later pass. */
+    { const ci = (state.items || {})["engrave-classify"] || {}, lines = run.lines || {}, wk = ci.runId === runId && Array.isArray(ci.waiting) ? ci.waiting : [];
+      if (wk.some(k => ["pooled", "written"].includes(String((lines[k] || {}).state || "")))) { const ln = await laneNow("engrave"); out.engraveAgain = ln.ran; } }
     await cmdNow("end of the pass");   // (NOWCMD: one put during the last unit is done before the pass ends; one put after this read finds the lease's "again": the next pass, at once)
     await saveState({ runId, seenWorldAt: await worldAt(db) });
     return end({ status: run.status, step: run.step, units: out.units });

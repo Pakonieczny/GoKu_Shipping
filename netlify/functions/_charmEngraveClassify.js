@@ -473,6 +473,7 @@ async function classifyUnit(ctx) {
   const sibRow = k => { const w = world.get(k), rl = lines[k], l = recs.get(k); if (!w || !rl) return null; const r = rowOf(k, w, rl, l && l.rec); r._jobs = (l && l.rec && Array.isArray(l.rec.jobs) ? l.rec.jobs : []); return r; };
   const orderRows = row => { const rid = String(row.key).split("_")[0]; if (!engOrders.has(rid)) return [row]; return Object.keys(lines).filter(k => String(k).split("_")[0] === rid).map(k => (k === row.key ? row : sibRow(k))).filter(Boolean); };
   const P = passEnv(ctx), plainLines = {}, reading = {};
+  let listed = 0;   // (ENGLIST: the lines that gained their first engraving job in this pass: the Design & Engrave list is built again at once, see the answer below)
   let stash = null;
   /* the paid reader (the page's agentCall, over the cloud's own op): a reading asked before is taken up by its id; a new one is started once and answered at a later pass */
   const agentCall = async (row, mode, ask, opts) => {
@@ -540,6 +541,7 @@ async function classifyUnit(ctx) {
       const wr = await Files.writeLine(ctx, l || { key }, got.rec, `engrave-classify|${key}|${(l && l.rev) || 0}`);
       if (wr.stale) { pending[key] = true; continue; }   // (a page wrote the line meanwhile: read again next pass)
       recs.set(key, { key, rec: got.rec, rev: wr.rev });   // (the order's other lines read this line as it is now: ENGNOTE)
+      if (!live.length && (got.rec.jobs || []).some(j => j && j.key && !j.archived)) listed++;   // (ENGLIST)
       await Files.patchRunLine(ctx, key, got.rec.engrave, `engrave-line|${key}|${wr.rev}`);
     }
     // (the pieces of a job whose words are ready are flagged, as the page's setReady did, the pieces that have a pool row only (ENGPRE); best-effort, as there)
@@ -555,7 +557,11 @@ async function classifyUnit(ctx) {
   // (a reading under way: its line is looked at again at every pass until it is answered; the driver's tick reads readingAt so a waiting reading starts a pass)
   for (const k of Object.keys(reading)) pending[k] = true;
   const readingAt = Object.keys(reading).length ? (num(cur.readingAt) || Date.now()) : 0;
-  return Object.assign({ cursor: { runId: ctx.runId, stood: 1, stood2: 1, since: newest, pending: Object.keys(pending).slice(0, 1500), waiting: [...waiting].slice(0, 1500), reading: Object.keys(reading), readingAt } }, more ? { more: true } : {});
+  /* ENGLIST (Paul, 30 Nov 2026, order 4256760873: its words were read at 11:47 PM and Design & Engrave still did not list it at 11:56: the list is the cloud world's (Charm_World/review
+     engraveKeys), and the cloud's own writes never build the world (E1), so a new engraving waited for the world's next routine build, every 15 minutes at night): a line that gained its
+     first job asks the driver for one world build when the pass ends (worldNow). Only a first job: a line already listed changes no list, so the build this asks for, and the pass it starts,
+     find nothing new to ask again. */
+  return Object.assign({ cursor: { runId: ctx.runId, stood: 1, stood2: 1, since: newest, pending: Object.keys(pending).slice(0, 1500), waiting: [...waiting].slice(0, 1500), reading: Object.keys(reading), readingAt } }, more ? { more: true } : {}, listed ? { worldNow: listed } : {});
 }
 
 const passItems = [{ name: NAME, lane: "engrave", order: 80, unit: classifyUnit }];

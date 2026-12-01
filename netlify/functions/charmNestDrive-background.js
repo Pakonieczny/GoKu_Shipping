@@ -34,7 +34,7 @@ exports.handler = async (event) => {
   let out = null;
   try {
     const Lib = require("./charmNestLibrary"), Steps = require("./_charmNestSteps");   // (the real units of the build steps that have landed: hard-parts §0.1)
-    out = await Drive.pass({ db, Lib: { call: Lib.call, cloudOps: Lib.cloudOps }, nonce, budgetMs: 12 * 60000, log: t => console.log(t), steps: Steps.steps, passItems: Steps.passItems, shadow: Steps.shadow });
+    out = await Drive.pass({ db, Lib: { call: Lib.call, cloudOps: Lib.cloudOps }, worldSoon: Lib.worldSoon, nonce, budgetMs: 12 * 60000, log: t => console.log(t), steps: Steps.steps, passItems: Steps.passItems, shadow: Steps.shadow });
     console.log("[drive] pass", JSON.stringify(out).slice(0, 800));
   } catch (e) { console.error("[drive] pass failed:", (e && e.message) || e); }
   // (work is left, or a change was asked while it ran: the next pass, at once)
