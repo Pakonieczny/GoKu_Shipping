@@ -25,7 +25,7 @@ const SHEETS = "Charm_Nest_Sheets", SETS = "Charm_Nest_Sets", POOL = "Charm_Pool
 const SHEET_FIELDS = ["metal", "runId", "page", "draft", "setId", "setSeq", "sheetIndex", "charms", "placements", "poolIds", "orders", "releaseFull", "roseCutAt", "roseCutRevision", "laserDoneAt", "archived",
   "processReady", "problem", "intakeFinalized", "rosePlanHash", "roseProtectedJson", "topup", "usablePt2", "freePt2", "density", "status", "manualEdit", "nestJob", "filesJob", "keepInSet", "ownerSet",
   "label", "roseStockId", "roseRevision", "cardStartedAt", "draftOrder", "createdAt", "layoutRev", "contentRev", "stock", "keptStock", "newStock", "nestOwed", "dirty", "cardinalPull", "greenLeftover", "fileBase", "metalLabel", "solidIncluded"];
-const SET_FIELDS = ["setId", "sheetIds", "committedAt", "processReady", "laserSetPending", "laserDoneAt", "status", "runId", "seq"];
+const SET_FIELDS = ["setId", "sheetIds", "committedAt", "processReady", "laserSetPending", "laserDoneAt", "status", "runId", "seq", "labels"];   // (labels: GATHER reads a labelled set as sent)
 const POOL_FIELDS = ["poolId", "state", "sheetId", "runId", "orderId", "orderDate", "arrivedAt", "frontAt", "transactionId", "sku", "material", "metal", "size", "copy", "quantity", "charmHash", "aiPath", "lineKey",
   "side", "mirror", "bodyIndex", "groupKey", "groupSize", "oneBody", "custom", "cloudPlace", "hand", "customPiece", "customId", "customName", "orderless", "by", "heldAt", "removedAt", "heldBy", "removedBy", "repooledAt", "areaPt2", "widthPt", "heightPt"];
 const MASTER_FIELDS = ["sku", "sizes", "aiPath", "widthPt", "heightPt", "areaPt2"];
@@ -81,7 +81,7 @@ async function readWorld(ctx, o = {}) {
 }
 
 /** The unit. ctx: the driver's (db, run, runId, call, read, budgetEnd). → undefined (done) | { more: true } (its time is spent: it runs again) */
-const RELINKED = new Map();
+const RELINKED = new Map(), GATHERED = new Map();   // (GATHER: order|metal → when it was last put back together on this instance)
 async function placeAll(ctx) {
   const { db, runId, call } = ctx, run = Object.assign({}, ctx.run || {}, { runId }), lines = run.lines || {}, now = Date.now(), end = num(ctx.budgetEnd) || now + 45000;
   const say = t => { try { console.log("[place] " + t); } catch (_) { /* a note only */ } };
@@ -90,7 +90,8 @@ async function placeAll(ctx) {
      person's request (runCmdPut placewaiting, _charmNestCmdExec.js): ONLY those rows are placed, and no run line is written for them (they are no line of the run). */
   const only = Array.isArray(ctx.customIds) && ctx.customIds.length ? new Set(ctx.customIds.map(String)) : null;
   const W = Place.recordHost({ run, records: world.records, sets: world.sets, settings: world.settings, preset: world.preset, partial: world.partial, now, notOn: ctx.notOn });
-  const R = W.rules, out = { placed: 0, waited: 0, repaired: 0, resumed: 0 };
+  const R = W.rules, out = { placed: 0, waited: 0, repaired: 0, resumed: 0, gathered: 0 };
+  const day = String(run.day || torontoDay(now));   // (the day a new draft is made for; read by place(), the gather pass included)
   // where each piece is: the live records that list it (the one truth of "on a sheet")
   const listed = new Map(); for (const r of world.records) for (const id of r.poolIds || []) listed.set(String(id), r.id);
   const patches = {}, patchLine = (key, p) => { patches[key] = Object.assign(patches[key] || {}, p); if (lines[key]) Object.assign(lines[key], p); };
@@ -131,8 +132,48 @@ async function placeAll(ctx) {
   const customOfLine = r => !!(r.lineKey && lines[r.lineKey] && (lines[r.lineKey].poolIds || []).map(String).includes(String(r.poolId)) && +r.areaPt2 > 0 && +r.widthPt > 0 && +r.heightPt > 0);
   const placeable = r => !!r && !listed.has(String(r.poolId)) && !Placement.takenOff(r) && !Placement.TAKE_OFF_STATES.has(r.state) && !MADE.has(r.state) && (customOk(r) || customOfLine(r)) && (!r.runId || r.runId === runId) && Place.METALS.includes(r.material || r.metal);
   const todo = cand.map(([key, l]) => ({ key, l, rows: l.poolIds.map(id => rows.get(String(id))).filter(placeable) })).filter(x => x.rows.length);
+  /* GATHER (Paul, 2 Dec 2026: "A: keep orders whole"; R16: "the WHOLE order passes on"). A late line of a multi-line order that did not fit on its order's sheet went onto another sheet
+     of the same colour, and the set rules then asked for both sheets in one set: with late lines of orders from several sets on one draft, no set could be right ("breaks your rules"
+     with a Rebuild that could not mend it). Here, after the pass's own placing, every order whose Gold Filled or Sterling Silver pieces lie on two or more sheets that may still give
+     them up (Place.gatherPlanRec: not cut, approved, labelled, sent, by hand or busy) is put back together: the sheet that takes the WHOLE order is chosen first (the rules every
+     line is placed by, the order's pieces left out of its old sheets); its pieces come off the other sheets (cloudTakeOff kind "gather": the rows stay live, only their sheet goes, the
+     set's order list and QR label follow, the files are written again) and go on that sheet in one placement. An order whose whole cannot go anywhere now (a wait) is left as it is
+     and tried again on the next pass; one gathered is not touched again for an hour. */
+  async function gatherSplits() {
+    if (only || ctx.only || world.settings.nospread === "off" || world.settings.gather === "off") return;   // (a person's own Send to sheet places its own lines only)
+    const recs = () => W.views().filter(v => v.sheetId && v._rec).map(v => Object.assign({}, v._rec, { charms: v.charms, poolIds: [...listed].filter(([, sid]) => sid === v.sheetId).map(([pid]) => pid) }));
+    const plan = Place.gatherPlanRec(recs(), world.sets, run, { now: Date.now(), limit: 6, skip: new Set([...GATHERED].filter(([, t]) => Date.now() - t < 3600000).map(([k]) => k)) });
+    for (const g of plan) {
+      if (Date.now() > end - TAIL_MS) return;
+      const rid = g.orderId, metal = g.metal, key = rid + "|" + metal, srcViews = g.sources.map(s => W.views().find(v => v.sheetId === s.sheetId)).filter(Boolean);
+      if (srcViews.length !== g.sources.length) continue;
+      const ids = new Set(g.sources.flatMap(s => s.poolIds)), list = srcViews.flatMap(v => (v.charms || []).filter(c => c && ids.has(String(c.poolId))));
+      if (list.length !== ids.size) continue;
+      GATHERED.set(key, Date.now());
+      const info = Place.orderInfoRec(rid, metal, list, new Map([[key, list]]), Place.pieceTotalsRec(lines, W.views()));
+      const d = R.chooseSheet({ metal, rid, run, list, info, matePages: [], byMetalSize: 1 });
+      if (d.wait || !d.page) { say(`Split order ${rid}: its ${list.length} ${LABEL[metal]} pieces on ${srcViews.map(nameOf).join(", ")} wait to be put on one sheet (${d.wait ? "the sheet that takes it is still filling" : "no sheet takes it yet"}); tried again on the next pass`); continue; }
+      const dest = d.page, offs = srcViews.filter(v => v !== dest), moved = [];
+      let stop = "";
+      for (const v of offs) {
+        const pids = g.sources.find(s => s.sheetId === v.sheetId).poolIds;
+        const r = await call({ op: "cloudTakeOff", orderId: rid, sheetId: v.sheetId, ids: pids, kind: "gather", at: Date.now(), who: "Cloud", note: `order ${rid} put back together on one ${LABEL[metal]} sheet` }, "gather|" + runId + "|" + v.sheetId + "|" + pids.slice().sort().join(","));
+        if (!r || r.status >= 400 || r.error) { stop = `${nameOf(v)}: ${(r && r.error) || "no answer"}`; break; }
+        if ((r.kept || []).length) { stop = `${nameOf(v)} keeps them (${r.keptWhy || "kept"})`; break; }
+        const gone = (r.removed || []).concat(r.extended || []).map(String);
+        for (const pid of gone) listed.delete(pid);
+        moved.push(...list.filter(c => gone.includes(String(c.poolId))));
+        const snap = await db.collection(SHEETS).doc(v.sheetId).get(); if (snap.exists && !(snap.data() || {}).archived) W.refresh(Object.assign({}, snap.data(), { id: snap.id })); else v._shut = true;
+      }
+      if (!moved.length) { if (stop) say(`Split order ${rid}: not put back together (${stop})`); continue; }
+      const target = dest._new ? dest : (W.views().find(v => v.sheetId === dest.sheetId) || dest);
+      const got = await place(target, moved.map(c => Object.assign({}, c, { placedBy: "Cloud" })), null, "gather|" + rid, metal);
+      if (got === "ok") { out.gathered++; say(`Split order ${rid} put back together: its ${LABEL[metal]} pieces from ${offs.map(nameOf).join(", ")} → ${nameOf(W.views().find(v => v.sheetId && moved.every(c => listed.get(String(c.poolId)) === v.sheetId)) || target)}${stop ? ` (${stop})` : ""}`); }
+      else say(`Split order ${rid}: its pieces came off ${offs.map(nameOf).join(", ")} and go on a sheet with the next pass (${got})`);   // (they are live and on no sheet: the next pass places them, R16 keeping them together)
+    }
+  }
   if (!todo.length && only) return { only: true, placed: 0, why: "" };
-  if (!todo.length) { await flush(); if (out.resumed || out.repaired) say(`${runId}: ${out.resumed} waiting line(s) go on, ${out.repaired} piece row(s) repaired`); return { cursor: { placeWait: null } }; }
+  if (!todo.length) { await flush(); await gatherSplits(); if (out.resumed || out.repaired || out.gathered) say(`${runId}: ${out.resumed} waiting line(s) go on, ${out.repaired} piece row(s) repaired, ${out.gathered} split order(s) put back together`); return { cursor: { placeWait: null } }; }
   // the size of each piece, from its row or the library's index (read once, for the SKUs that need it)
   const skus = [...new Set(todo.flatMap(x => x.rows).filter(r => !(+r.areaPt2 > 0)).map(r => String(r.sku || "").trim().toUpperCase()).filter(s => s && !s.includes("/")))], entries = new Map();
   for (let i = 0; i < skus.length; i += 100) { const snaps = await db.getAll(...skus.slice(i, i + 100).map(s => db.collection(MASTER).doc(s)), { fieldMask: MASTER_FIELDS }); for (const s of snaps) if (s.exists) entries.set(s.id, s.data()); }
@@ -144,7 +185,6 @@ async function placeAll(ctx) {
   const metalOf = x => x.rows[0].material || x.rows[0].metal, behind = x => { if (world.settings.nospread === "off") return 0; const m = metalOf(x), info = Place.orderInfoRec(String(x.l.orderId), m, x.rows.map(pieceOf), batch, totals); return info.expected > info.pieces.length + info.placed ? 1 : 0; };
   const firstAt = x => num(x.l.arrivedAt) || num(x.l.createTs) || 0;
   const ordered = todo.map(x => [x, Place.CUT_METALS.includes(metalOf(x)) ? 1 : 0, behind(x)]).sort((a, b) => a[1] - b[1] || a[2] - b[2] || firstAt(a[0]) - firstAt(b[0]) || String(a[0].key).localeCompare(String(b[0].key))).map(a => a[0]);
-  const day = String(run.day || torontoDay(now));
 
   /* one line's pieces of one metal onto the chosen sheet: "ok" | "retry" (the sheet changed or refused: read again, choose again) | "skip" */
   async function place(view, list, home, key, metal) {
@@ -221,8 +261,9 @@ async function placeAll(ctx) {
     }
   }
   await flush();
+  if (!only) await gatherSplits();
   if (only) return { only: true, placed: out.placed, why: out.waitWhy || (deferred.length ? `${nameOf(deferred[0])} is being nested: it goes on once that ends` : "") };
-  if (out.placed || out.waited || out.repaired || out.resumed) say(`${runId}: ${out.placed} piece(s) placed, ${out.waited} line(s) wait, ${out.resumed} wait(s) over, ${out.repaired} row(s) repaired`);
+  if (out.placed || out.waited || out.repaired || out.resumed || out.gathered) say(`${runId}: ${out.placed} piece(s) placed, ${out.waited} line(s) wait, ${out.resumed} wait(s) over, ${out.repaired} row(s) repaired, ${out.gathered} split order(s) put back together`);
   /* (NESTBUSY: lines that wait for a sheet being nested do not stop the step here: the nest unit after this one still runs this pass (it moves that nest along), and it is the one that
      waits, sending the step back to this unit so those lines go on once the nest ends: the deferral rides on the cursor, placeWait) */
   if (deferred.length) { const names = [...new Set(deferred.map(nameOf))]; return { cursor: { placeWait: { ids: [...new Set(deferred.map(v => v.sheetId).filter(Boolean))], why: `${deferred.length} order line(s) wait for ${names.slice(0, 3).join(", ")}${names.length > 3 ? " and more" : ""} to finish nesting, then go on their sheets` } } }; }

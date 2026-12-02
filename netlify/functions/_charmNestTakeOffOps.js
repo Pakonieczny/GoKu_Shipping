@@ -30,7 +30,7 @@ const RoseStockMod = require("./_charmNestRoseStock");
 const Faces = require("../../charm-nest-engrave-faces.js");
 
 const COLL = "Charm_Nest_TakeOff";
-const KINDS = new Set(["cancel", "shipped", "completed", "hold", "sheetOff"]);
+const KINDS = new Set(["cancel", "shipped", "completed", "hold", "sheetOff", "gather"]);   // (gather: GATHER, Paul 2 Dec 2026, see markOf)
 const ASK_KINDS = new Set(["hold", "sheetOff", "retry"]);
 const REASON = { shipped: "shipped at our Shipping station", completed: "completed at the Design Station (never cut again)" };
 const BUSY_STATUS = new Set(["nesting", "finishing", "queued", "saving"]);
@@ -42,6 +42,9 @@ const jobKeyOk = k => typeof k === "string" && /^[\w\-.:]{1,80}$/.test(k);
 /** A take-off's own mark on a piece record (the same fields a page's take-off writes: Placement.isTakeOff is true for each). */
 function markOf(kind, o) {
   const at = Math.round(num(o.at)) || Date.now(), by = str(o.by, 80) || "System", note = str(o.note, 200);
+  /* GATHER (Paul, 2 Dec 2026: "A: keep orders whole"): an order split over two sheets of one colour is put back together. Its pieces come off this sheet and stay LIVE (no hold, no cancel,
+     no take-off mark): their row only loses its sheet, so the placement unit places the whole order on one sheet at once (_charmNestPlaceUnit.js gatherSplits). */
+  if (kind === "gather") return { sheetId: null, setId: null, sheetName: null, gatheredAt: at, gatheredBy: by, ...(note ? { gatheredWhy: note } : {}) };
   if (kind === "hold" || kind === "sheetOff") return { state: "abandoned", sheetId: null, setId: null, heldBy: by, heldReason: note || "on hold", heldAt: at };
   const reason = kind === "cancel" ? str(o.reason, 300) || "cancelled" : REASON[kind] || str(o.reason, 300) || "taken off";
   return { state: "abandoned", sheetId: null, setId: null, removedBy: by, removedReason: reason, removedAt: at };
@@ -89,7 +92,7 @@ module.exports = function (d) {
   async function op_cloudTakeOff(b) {
     if (!d.marked()) return { error: "only the cloud sends cloudTakeOff", status: 403 };
     const rid = orderIdOf(b.orderId), kind = KINDS.has(b.kind) ? b.kind : null;
-    if (!rid || !kind) return { error: "orderId and kind (cancel, shipped, completed, hold or sheetOff) required" };
+    if (!rid || !kind) return { error: "orderId and kind (cancel, shipped, completed, hold, sheetOff or gather) required" };
     const sheetId = b.sheetId == null || b.sheetId === "" ? null : str(b.sheetId, 80);
     if (sheetId && !d.isId(sheetId)) return { error: "bad sheet id" };
     const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map(String))].filter(id => d.isPoolId(id) && ridOfPiece(id) === rid).slice(0, 400);
@@ -116,6 +119,12 @@ module.exports = function (d) {
            which pieces shipped (shippedOut), which every screen draws grey with a red outline, and its picture is drawn again (pictureOwed; its laser files are never touched). A sheet or set marked cut is not written at
            all. A draft's shipped piece still comes off: a draft is cut later, and it would be made twice. */
         if (!keptWhy && kind === "shipped" && inSet) keptWhy = "shipped: it stays on its sheet";
+        // (GATHER: only a sheet that may still give the pieces up, read again inside this transaction: not approved, labelled, sent or cut, and not in such a set)
+        if (!keptWhy && kind === "gather") {
+          const lockedSet = x => !!(x && (x.committedAt || x.processReady || x.laserSetPending || num(x.laserDoneAt) > 0 || String(x.status || "") === "labelled" || (x.labels && x.labels.pdf)));
+          const setsHere = (await tx.get(col(N.SETS).where("sheetIds", "array-contains", sheetId))).docs.map(x => x.data() || {});
+          if (num(s.roseCutAt) > 0 || s.processReady || setsHere.some(lockedSet)) keptWhy = "approved, sent or cut: its pieces stay";
+        }
         // a sheet another run still carries is that run's to change
         const fr = d.fenceRun ? d.fenceRun() : null;
         if (!keptWhy && s.runId && fr && s.runId !== fr) { const rs = await tx.get(col(N.RUNS).doc(String(s.runId))), r = rs.exists ? rs.data() || {} : null; if (r && !["complete", "abandoned", "archived"].includes(String(r.status || "")) && !r.retiredInto) return { error: `${out.label} belongs to run ${s.runId}, which is still open: its pieces come off with that run`, status: 409, waiting: true, otherRun: s.runId }; }
