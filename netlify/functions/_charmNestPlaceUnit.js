@@ -139,8 +139,30 @@ async function placeAll(ctx) {
      line is placed by, the order's pieces left out of its old sheets); its pieces come off the other sheets (cloudTakeOff kind "gather": the rows stay live, only their sheet goes, the
      set's order list and QR label follow, the files are written again) and go on that sheet in one placement. An order whose whole cannot go anywhere now (a wait) is left as it is
      and tried again on the next pass; one gathered is not touched again for an hour. */
+  /* GATHER, the safety net (2 Dec 2026): a piece the gather lifted off a sheet whose placement did not follow (refused, or the pass ended between the two) is on no sheet; every pass puts such
+     pieces, an order of one colour at a time, on the sheet that takes them all. Read: the pool rows still marked lifted (gatheredAt; placeOnSheet clears it), a handful at most. */
+  async function placeLifted() {
+    let snap; try { snap = await db.collection(POOL).where("gatheredAt", ">", 0).limit(200).get(); } catch (e) { if (e && (e.fenced || e.yielded || e.fatal)) throw e; say(`lifted pieces could not be read: ${(e && e.message) || e}`); return; }
+    const left = snap.docs.map(d => Object.assign({ poolId: d.id }, d.data())).filter(r => !r.sheetId && r.runId === runId && !listed.has(String(r.poolId)) && !Placement.takenOff(r) && !Placement.TAKE_OFF_STATES.has(r.state) && !["committed", "labelled"].includes(r.state) && Place.METALS.includes(r.material || r.metal));
+    if (!left.length) return;
+    const need = [...new Set(left.filter(r => !(+r.areaPt2 > 0)).map(r => String(r.sku || "").trim().toUpperCase()).filter(x => x && !x.includes("/")))], ent = new Map();
+    for (let i = 0; i < need.length; i += 100) for (const s0 of await db.getAll(...need.slice(i, i + 100).map(x => db.collection(MASTER).doc(x)), { fieldMask: MASTER_FIELDS })) if (s0.exists) ent.set(s0.id, s0.data());
+    const by = new Map(); for (const r of left) { const k = String(r.orderId || String(r.poolId).split("_")[0]) + "|" + (r.material || r.metal); if (!by.has(k)) by.set(k, []); by.get(k).push(r); }
+    for (const [k, rs] of by) {
+      if (Date.now() > end - TAIL_MS) return;
+      const [rid, metal] = k.split("|");
+      const list = rs.map(r => customCharm(Place.charmOfRow(Object.assign({}, r, { material: r.material || r.metal }), geometryOf(ent.get(String(r.sku || "").trim().toUpperCase()), r), Date.now()), r));
+      const info = Place.orderInfoRec(rid, metal, list, new Map([[k, list]]), Place.pieceTotalsRec(lines, W.views()));
+      const d = R.chooseSheet({ metal, rid, run, list, info, matePages: [], byMetalSize: 1 });
+      if (d.wait || !d.page) { say(`order ${rid}: its ${list.length} lifted ${LABEL[metal]} piece(s) wait for a sheet that takes them all`); continue; }
+      const got = await place(d.page, list, d.back && d.page === d.back ? rid : null, "gather-left|" + rid, metal);
+      if (got === "ok") { out.gathered++; say(`Split order ${rid} put back together: its ${list.length} lifted ${LABEL[metal]} piece(s) → ${nameOf(W.views().find(v => v.sheetId && list.every(c => listed.get(String(c.poolId)) === v.sheetId)) || d.page)}`); }
+      else say(`order ${rid}: its lifted pieces go on a sheet with the next pass (${got})`);
+    }
+  }
   async function gatherSplits() {
     if (only || ctx.only || world.settings.nospread === "off" || world.settings.gather === "off") return;   // (a person's own Send to sheet places its own lines only)
+    await placeLifted();
     const recs = () => W.views().filter(v => v.sheetId && v._rec).map(v => Object.assign({}, v._rec, { charms: v.charms, poolIds: [...listed].filter(([, sid]) => sid === v.sheetId).map(([pid]) => pid) }));
     const plan = Place.gatherPlanRec(recs(), world.sets, run, { now: Date.now(), limit: 6, skip: new Set([...GATHERED].filter(([, t]) => Date.now() - t < 3600000).map(([k]) => k)) });
     for (const g of plan) {
@@ -150,6 +172,9 @@ async function placeAll(ctx) {
       const ids = new Set(g.sources.flatMap(s => s.poolIds)), list = srcViews.flatMap(v => (v.charms || []).filter(c => c && ids.has(String(c.poolId))));
       if (list.length !== ids.size) continue;
       GATHERED.set(key, Date.now());
+      // (the pieces' own records first: an order with a piece committed, labelled or taken off on purpose is left as it is)
+      { const snaps = await db.getAll(...[...ids].map(x => db.collection(POOL).doc(x)), { fieldMask: ["state", "heldAt", "removedAt", "sheetId"] });
+        if (snaps.some(s0 => !s0.exists || ["committed", "labelled"].includes((s0.data() || {}).state) || Placement.takenOff(s0.data() || {}) || Placement.TAKE_OFF_STATES.has((s0.data() || {}).state))) { say(`Split order ${rid}: left as it is (a piece of it is committed, labelled or taken off)`); continue; } }
       const info = Place.orderInfoRec(rid, metal, list, new Map([[key, list]]), Place.pieceTotalsRec(lines, W.views()));
       const d = R.chooseSheet({ metal, rid, run, list, info, matePages: [], byMetalSize: 1 });
       if (d.wait || !d.page) { say(`Split order ${rid}: its ${list.length} ${LABEL[metal]} pieces on ${srcViews.map(nameOf).join(", ")} wait to be put on one sheet (${d.wait ? "the sheet that takes it is still filling" : "no sheet takes it yet"}); tried again on the next pass`); continue; }

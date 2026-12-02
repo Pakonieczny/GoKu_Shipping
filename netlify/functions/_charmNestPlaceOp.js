@@ -26,7 +26,7 @@ const str = (v, n = 200) => String(v == null ? "" : v).slice(0, n);
 const num = v => (Number.isFinite(+v) ? +v : 0);
 const sha16 = s => crypto.createHash("sha256").update(String(s)).digest("hex").slice(0, 16);
 const MADE = new Set(["committed", "engraved", "labelled"]);
-const ROW_FIELDS = ["sku", "state", "sheetId", "runId", "material", "metal", "orderId", "heldAt", "removedAt", "heldBy", "removedBy", "repooledAt", "side", "mirror", "custom"];
+const ROW_FIELDS = ["sku", "state", "sheetId", "runId", "material", "metal", "orderId", "heldAt", "removedAt", "heldBy", "removedBy", "repooledAt", "side", "mirror", "custom", "gatheredAt"];
 const SHEET_PIECE_KEYS = ["id", "hash", "name", "sourceId", "sourceName", "index", "order", "layer", "poolId", "custom", "sku", "metal", "lineKey", "areaPt2", "widthPt", "heightPt", "aiPath", "orderDate", "arrivedAt", "frontAt",
   "excluded", "open", "side", "mirror", "bodyIndex", "groupKey", "groupSize", "oneBody", "chunk", "placedBy", "placedAt", "hand"];   // (hand: S3, artwork a person added by hand)
 
@@ -98,7 +98,9 @@ module.exports = function placeOp(d) {
         const r = rows.get(x), c = sent.find(p => String(p.poolId) === x);
         if (!r) { bad.push([x, "its row is not in the cloud"]); continue; }
         if (Placement.takenOff(r) || Placement.TAKE_OFF_STATES.has(r.state)) { bad.push([x, "it was taken off on purpose (on hold, cancelled or replaced)"]); continue; }
-        if (MADE.has(r.state)) { bad.push([x, "it is made already"]); continue; }
+        // (GATHER, 2 Dec 2026: "engraved" says the piece's engraving file was written, not that it was cut; a piece the gather lifted off its sheet to put its order back together goes on its new sheet,
+        //  its approved engraving with it: RELINK below. Committed and labelled pieces stay refused)
+        if (MADE.has(r.state) && !(r.state === "engraved" && num(r.gatheredAt) > 0)) { bad.push([x, "it is made already"]); continue; }
         if (r.runId && r.runId !== runId) { bad.push([x, "it is another run's piece"]); continue; }
         if ((r.material || r.metal) && (r.material || r.metal) !== metal) { bad.push([x, `it is ${r.material || r.metal}, the sheet ${metal}`]); continue; }
         if (cleared.has(x)) { bad.push([x, "a cleanup took it off this sheet on purpose"]); continue; }
@@ -149,7 +151,7 @@ module.exports = function placeOp(d) {
       if (bytes > SHEET_DOC_BYTES) return { error: `${label}: its record would be ${Math.round(bytes / 1024)} KB, over what one sheet record holds: nothing was placed`, status: 413, refused: "size" };
       if (create) { tx.create(ref, patch); tx.set(stateRef, { draftSeq: seq }, { merge: true }); }
       else tx.set(ref, patch, { merge: true });
-      for (const x of adding) tx.set(col(POOL).doc(x), { sheetId: id, placedAt: now, placedBy: "Cloud", updatedAt: FV.serverTimestamp() }, { merge: true });
+      for (const x of adding) tx.set(col(POOL).doc(x), Object.assign({ sheetId: id, placedAt: now, placedBy: "Cloud", updatedAt: FV.serverTimestamp() }, num((rows.get(x) || {}).gatheredAt) > 0 ? { gatheredAt: null, gatheredTo: id } : {}), { merge: true });   // (GATHER: placed again; it leaves the gather's list of lifted pieces)
       for (const x of relink) tx.set(x.ref, { sheetId: id, relinkedAt: now, updatedAt: FV.serverTimestamp() }, { merge: true });   // (RELINK)
       answer = { ok: true, sheetId: id, created: !!create, layoutRev, contentRev, placed: adding, already };
       return null;
