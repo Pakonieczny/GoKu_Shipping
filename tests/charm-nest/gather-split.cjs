@@ -7,6 +7,7 @@
 //   B  the set that read "breaks your rules" (cardinal) before reads right after (charm-nest-set-repair.js diagnose)
 //   C  kept: an order whose other sheet is in a set approved for laser cutting, an order with a piece a person pinned, and a Rose Gold / Gold Filled pair (two colours) are not touched
 //   D  a second pass writes nothing
+//   F  an order whose set-sheet piece is "engraved" (its engraving file written, not cut) is put back together too; G  a lifted piece left on no sheet is placed by the next pass
 //   E  GATHER NOW: the cloud's minute pass on a run that waits at "complete" (processed) puts a split order back together by itself, and places no new line
 //   node tests/charm-nest/gather-split.cjs
 'use strict';
@@ -114,6 +115,27 @@ const sets = () => F.list('Charm_Nest_Sets').map(x => Object.assign({ setId: x.i
   ok('E · the minute pass on a processed run puts O1 back together on one sheet', threw === null && e1.length === 1 && e2.length === 1 && e1[0].id === e2[0].id && (res && res.summary && res.summary.gathered) === 1, { threw, res, e1: e1.map(x => x.id), e2: e2.map(x => x.id) });
   ok('E · it placed no new line (gather only)', !sheetsListing(NEWP).length, sheetsListing(NEWP).map(x => x.id));
   ok('E · the sheet that took O1 is asked to nest', !!(res && res.summary && (res.summary.nestAsked || []).includes(e1[0] && e1[0].id)), res && res.summary);
+
+  /* F */
+  seed(); F.clock.advance(6 * 3600e3);
+  F.seed('Charm_Pool/' + pid(O1, 1), Object.assign({}, F.doc('Charm_Pool/' + pid(O1, 1)), { state: 'engraved' }));
+  { const f = await ctx(); threw = null; try { await PlaceUnit.placeAll(f.c); } catch (e) { threw = e.stack; }
+    const a1 = sheetsListing(pid(O1, 1)), a2 = sheetsListing(pid(O1, 2));
+    ok('F · an "engraved" piece of a split order is lifted and placed with the rest of its order', threw === null && a1.length === 1 && a2.length === 1 && a1[0].id === a2[0].id && a1[0].id !== 'ss-s1', { threw, a1: a1.map(x => x.id), a2: a2.map(x => x.id), writes: f.writes });
+    ok('F · it leaves the list of lifted pieces once placed', !(F.doc('Charm_Pool/' + pid(O1, 1)) || {}).gatheredAt, F.doc('Charm_Pool/' + pid(O1, 1))); }
+  /* G */
+  seed(); F.clock.advance(9 * 3600e3);
+  // the live state of 2 Dec 2026 00:47: both pieces of O1 lifted (gatheredAt), on no sheet, one of them "engraved"
+  for (const [p0, sid] of [[pid(O1, 1), 'ss-s1'], [pid(O1, 2), 'ss-d3']]) {
+    const sh0 = F.doc('Charm_Nest_Sheets/' + sid); F.seed('Charm_Nest_Sheets/' + sid, Object.assign({}, sh0, { poolIds: sh0.poolIds.filter(x => x !== p0), charms: sh0.charms.filter(c => c.poolId !== p0), placements: sh0.placements.filter(q => q.id !== 'c-' + p0) }));
+    F.seed('Charm_Pool/' + p0, Object.assign({}, F.doc('Charm_Pool/' + p0), { sheetId: null, setId: null, gatheredAt: Date.now() - 60000, state: p0 === pid(O1, 1) ? 'engraved' : 'ready' }));
+  }
+  { const g = await ctx(); const env2 = Object.assign({}, g.c, { drive: { mode: 'on', runMode: 'manual' }, cloudSteps: ['pool', 'nest'], fence: { path: 'Charm_Nest_Drive/lease', nonce: (F.doc('Charm_Nest_Drive/lease') || {}).nonce, runId: R }, say: () => {} });
+    // (the minute pass's own 5-minute guard: GATHER NOW last ran in E on this instance)
+    let res2 = null; threw = null; try { res2 = await Intake.passIntake(env2); } catch (e) { threw = e.stack; }
+    const g1 = sheetsListing(pid(O1, 1)), g2 = sheetsListing(pid(O1, 2));
+    ok('G · the minute pass puts both lifted pieces of O1 on ONE sheet', threw === null && g1.length === 1 && g2.length === 1 && g1[0].id === g2[0].id, { threw, res2, g1: g1.map(x => x.id), g2: g2.map(x => x.id) });
+    ok('G · neither is listed as lifted any more', [pid(O1, 1), pid(O1, 2)].every(x => !(F.doc('Charm_Pool/' + x) || {}).gatheredAt)); }
 
   ok('rule · Etsy was never called', F.etsy.calls === 0);
   log0(failed ? `${failed} FAILED` : 'all passed');
