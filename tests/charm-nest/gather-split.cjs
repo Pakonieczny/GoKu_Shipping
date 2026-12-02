@@ -7,6 +7,7 @@
 //   B  the set that read "breaks your rules" (cardinal) before reads right after (charm-nest-set-repair.js diagnose)
 //   C  kept: an order whose other sheet is in a set approved for laser cutting, an order with a piece a person pinned, and a Rose Gold / Gold Filled pair (two colours) are not touched
 //   D  a second pass writes nothing
+//   E  GATHER NOW: the cloud's minute pass on a run that waits at "complete" (processed) puts a split order back together by itself, and places no new line
 //   node tests/charm-nest/gather-split.cjs
 'use strict';
 process.env.EDIT_PASSCODE = 'test-pass';
@@ -15,7 +16,7 @@ const F = require('./_cloudFakes.cjs')({ now: T0 });
 const log0 = console.log.bind(console); const said = []; console.log = (...a) => said.push(a.join(' ')); console.warn = () => {};
 let failed = 0;
 const ok = (name, cond, detail) => { log0((cond ? 'OK   ' : 'FAIL ') + name + (cond || detail === undefined ? '' : ' :: ' + JSON.stringify(detail).slice(0, 1500))); if (!cond) failed++; };
-const lib = F.load('charmNestLibrary.js'), Lease = F.load('_charmNestLease.js'), PlaceUnit = F.load('_charmNestPlaceUnit.js');
+const lib = F.load('charmNestLibrary.js'), Lease = F.load('_charmNestLease.js'), PlaceUnit = F.load('_charmNestPlaceUnit.js'), Intake = F.load('_charmNestIntake.js');
 const Place = require('../../charm-nest-place.js');
 const R = 'run-2026-12-02-gather';
 const O1 = '4255083955', O2 = '4258095340', O3 = '4252684199', O4 = '4256613435', X = '4250000001', Y = '4250000002', Z = '4250000003';
@@ -100,6 +101,19 @@ const sets = () => F.list('Charm_Nest_Sets').map(x => Object.assign({ setId: x.i
   const second = await ctx(); second.c.run = Object.assign({}, F.doc('Charm_Nest_Runs/' + R));
   try { await PlaceUnit.placeAll(second.c); } catch (e) { threw = e.stack; }
   ok('D · a second pass writes no sheet (nothing left to gather)', threw === null && !second.writes.some(w => ['cloudTakeOff', 'placeOnSheet'].includes(w.op)), { threw, writes: second.writes });
+
+  /* E */
+  seed(); F.clock.advance(3 * 3600e3);   // (the same order was gathered in A on this instance: its one-hour guard is over)
+  // a line that waits for a sheet (its piece on none): the minute pass must not place it, only gather
+  const NEWP = pid(X, 9); F.seed('Charm_Pool/' + NEWP, { poolId: NEWP, runId: R, orderId: X, lineKey: `${X}_53${'9'.padStart(8, '0')}`, state: 'pooled', material: 'silver', sku: 'HEART_3750', areaPt2: 300, widthPt: 20, heightPt: 20 });
+  { const run0 = F.doc('Charm_Nest_Runs/' + R); run0.lines[`${X}_9`] = { orderId: X, state: 'pooled', material: 'silver', poolIds: [NEWP] }; F.seed('Charm_Nest_Runs/' + R, run0); }
+  const third = await ctx();
+  const env = Object.assign({}, third.c, { drive: { mode: 'on', runMode: 'manual' }, cloudSteps: ['pool', 'nest'], fence: { path: 'Charm_Nest_Drive/lease', nonce: (F.doc('Charm_Nest_Drive/lease') || {}).nonce, runId: R }, say: () => {} });
+  let res = null; threw = null; try { res = await Intake.passIntake(env); } catch (e) { threw = e.stack; }
+  const e1 = sheetsListing(pid(O1, 1)), e2 = sheetsListing(pid(O1, 2));
+  ok('E · the minute pass on a processed run puts O1 back together on one sheet', threw === null && e1.length === 1 && e2.length === 1 && e1[0].id === e2[0].id && (res && res.summary && res.summary.gathered) === 1, { threw, res, e1: e1.map(x => x.id), e2: e2.map(x => x.id) });
+  ok('E · it placed no new line (gather only)', !sheetsListing(NEWP).length, sheetsListing(NEWP).map(x => x.id));
+  ok('E · the sheet that took O1 is asked to nest', !!(res && res.summary && (res.summary.nestAsked || []).includes(e1[0] && e1[0].id)), res && res.summary);
 
   ok('rule · Etsy was never called', F.etsy.calls === 0);
   log0(failed ? `${failed} FAILED` : 'all passed');
