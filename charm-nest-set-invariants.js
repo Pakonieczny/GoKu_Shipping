@@ -251,9 +251,12 @@
       const inside = new Set(st.ids), pend = o.partialPartners === 'pending' || legacy.has(st.id);
       for (const g of groups.filter(g => g.ids.some(i => inside.has(i)))) {
         const mine = g.ids.filter(i => inside.has(i)), outside = g.ids.filter(i => !inside.has(i) && !setOf.has(i)), mineCore = mine.filter(i => !C.isGreen(i));
+        // (GATHER, Paul 2 Dec 2026: "GF Draft 1, SS Draft 1 and SS Draft 2 share an order with a sheet of this set" named sheets that shared no order with the set at all, only with SS Draft 1.
+        //  A sheet outside the set is named for the orders IT shares with a sheet of the set; its own order mates outside the set come with it in the rebuild, they are not said to share one)
+        const mineOrders = new Set(mine.flatMap(i => { const m = C.normById.get(i); return m ? m.pieces.map(p => p.orderId) : []; }));
         for (const id of outside) {
           const r = recs.get(id); if (!r || r.archived || +r.laserDoneAt > 0 || waitingIds.has(id)) continue;      // (SETFIX 19 Oct 2026: a sheet the laser cut moves to no set: the order is split for good, like an order mate in a committed set)
-          const cls = R.metalClass(r), n = C.normById.get(id), because = g.orders.filter(oid => n && n.pieces.some(p => p.orderId === oid) && !mine.concat(id).some(i => customOrderOn(recs.get(i), oid))), withNames = mine.map(C.name);   // (CUSTOMSPLIT: an order tied here by a custom piece is let be)
+          const cls = R.metalClass(r), n = C.normById.get(id), because = g.orders.filter(oid => mineOrders.has(oid) && n && n.pieces.some(p => p.orderId === oid) && !mine.concat(id).some(i => customOrderOn(recs.get(i), oid))), withNames = mine.map(C.name);   // (CUSTOMSPLIT: an order tied here by a custom piece is let be)
           if (!because.length) continue;
           // (Paul, 26 Oct 2026: a GF / SS sheet tied to this set only through a green-line sheet is no partner of it, a green-line sheet is the partner of its ONE set only: a known split, `splits`)
           if ((cls === 'GF' || cls === 'SS') && C.homes && !mineCore.length) continue;

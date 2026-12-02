@@ -458,6 +458,56 @@
     if (run && run.runId && s.runId && s.runId !== run.runId) return false;
     return !fixedSetOf(s, sets);
   }
+  /* ── GATHER (Paul, 2 Dec 2026: "A: keep orders whole") ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+     A late line of a multi-line order whose sheet had no room left went onto another sheet of its colour (a "split of necessity", _charmNestPlaceUnit.js). The set rules (R9) then
+     wanted that sheet in the set of the order's first sheet; when one draft took late lines of orders from several sets, no set could ever be right and every one of them read
+     "breaks your rules" with a Rebuild that could not mend it. R16 says what to do instead: the WHOLE order passes on. gatherPlanRec finds each order whose Gold Filled or Sterling
+     Silver pieces lie on two or more sheets of the run, where every one of those sheets may still give them up; the placement unit takes them off and places the order whole.
+     A sheet gives them up when it is not cut (laser, green line), not recalled, not marked with a problem, not changed by hand now, not being nested, written or saved, and not in a set
+     that is committed, approved for laser cutting, labelled, sent or cut. Never a piece a person pinned by hand, a custom piece, or an order bigger than one sheet (its chunks fill
+     consecutive sheets by design). */
+  const GATHER_BUSY = new Set(["nesting", "finishing", "queued", "saving"]);
+  const lockedSet = x => !!x && !!(x.committedAt || x.processReady || x.laserSetPending || num(x.laserDoneAt) > 0 || String(x.status || "") === "labelled" || (x.labels && x.labels.pdf));
+  /** Why this sheet RECORD cannot give up an order's pieces now, in words; "" when it can. sets: the run's set records. */
+  function gatherBlockRec(s, sets, run, now) {
+    now = now || Date.now();
+    if (!s || !PAIR_OF[s.metal]) return "not a Gold Filled or Sterling Silver sheet";
+    if (s.archived) return "no longer in use";
+    if (run && run.runId && s.runId && s.runId !== run.runId) return "another run's sheet";
+    if (s.roseCutAt || num(s.laserDoneAt) > 0 || s.recalled) return "already cut";
+    if (s.processReady) return "approved for laser cutting";
+    if (s.problem) return "marked with a problem";
+    if (manualAlive(s.manualEdit, now)) return "being changed by hand";
+    if (GATHER_BUSY.has(String(s.status || "")) || s.saving || jobRunning(s.nestJob, now) || jobRunning(s.filesJob, now)) return "being nested or written";
+    const id = idOf(s), own = (sets || []).filter(x => x && ((x.sheetIds || []).map(String).includes(id) || (s.setId && !s.draft && String(x.setId || x.id || "") === String(s.setId))));
+    if (own.some(lockedSet)) return "in a set that is approved, sent or cut";
+    return "";
+  }
+  /** The orders to gather: [{ orderId, metal, sources: [{ sheetId, poolIds }] }], at most o.limit (default 8), oldest sheet first. records: the run's live sheet records. */
+  function gatherPlanRec(records, sets, run, o = {}) {
+    const now = o.now || Date.now(), limit = num(o.limit) > 0 ? num(o.limit) : 8, skip = o.skip instanceof Set ? o.skip : null;
+    const byKey = new Map(), bad = new Set();
+    const recs = (records || []).filter(r => r && !r.archived && PAIR_OF[r.metal] && (!run || !run.runId || !r.runId || r.runId === run.runId));
+    for (const r of recs) {
+      const listed = listedOf(r), id = idOf(r);
+      for (const c of Array.isArray(r.charms) ? r.charms : []) {
+        if (!c || !c.poolId || !listed.has(String(c.poolId)) || c.excluded) continue;
+        const oid = orderOf(c) || String(c.poolId).split("_")[0]; if (!/^\d{4,30}$/.test(oid)) continue;
+        const k = oid + "|" + r.metal;
+        if ((c.pinned && !c.arrivalPin) || c.hand || c.custom || c.chunk) bad.add(k);
+        if (!byKey.has(k)) byKey.set(k, new Map());
+        const m = byKey.get(k); if (!m.has(id)) m.set(id, []); m.get(id).push(String(c.poolId));
+      }
+    }
+    const recOf = new Map(recs.map(r => [idOf(r), r])), out = [];
+    for (const [k, m] of byKey) {
+      if (m.size < 2 || bad.has(k) || (skip && skip.has(k))) continue;
+      if ([...m.keys()].some(id => gatherBlockRec(recOf.get(id), sets, run, now))) continue;
+      const [orderId, metal] = k.split("|");
+      out.push({ orderId, metal, first: Math.min(...[...m.keys()].map(id => num((recOf.get(id) || {}).page) || 1e9)), sources: [...m].map(([sheetId, poolIds]) => ({ sheetId, poolIds })) });
+    }
+    return out.sort((a, b) => a.first - b.first || a.orderId.localeCompare(b.orderId)).slice(0, limit).map(({ first, ...x }) => x);
+  }
   /** The pool ids a record lists (its pieces, _charmNestPlacement.js: "on a sheet" is a saved, not archived record listing the id). */
   const listedOf = rec => new Set((Array.isArray(rec && rec.poolIds) ? rec.poolIds : []).map(String));
   /** A sheet RECORD as the rules read a page: its pieces (the charms its poolIds lists, and a charm with no pool id), its marks under the page's names (runHold from the run's holds,
@@ -624,5 +674,5 @@
 
   return { create, PAIR_OF, FAST, CUT_METALS, METALS, TOPUP, GAP_PACK, MANUAL_STALE_MS, JOB_STALE_MS,
     topupRoom, topupTakes, nospreadSheet, nospreadOrder, nospreadChunk, nospreadCfg, splitWaiting, splitHolds, splitWaitingRec, passedOver,
-    closedRec, setTakesIn, reopensHomeRec, recordView, lineOrder, recordEnv, recordHost, stockRec, pieceTotalsRec, orderInfoRec, charmOfRow, greenLeftoverRec, listedOf, manualAlive, jobRunning };
+    closedRec, setTakesIn, reopensHomeRec, gatherBlockRec, gatherPlanRec, recordView, lineOrder, recordEnv, recordHost, stockRec, pieceTotalsRec, orderInfoRec, charmOfRow, greenLeftoverRec, listedOf, manualAlive, jobRunning };
 });
