@@ -204,6 +204,7 @@ async function saveMarker(c, patch) { await fencedWrite(c.db, c.fence, [[c.db.co
 
 /* ═══ 4 · the gate (C5; bridge processPending) ═══ */
 const operatorStop = r => r.status === "stopped" && (r.stopKind === "operator" || r.stoppedBy === "stopped by the operator");
+const GATHER_NOW = { at: 0 }, GATHER_NOW_MS = 5 * 60000;   // (GATHER NOW: when this instance last put split orders back together)
 const waitsAtEnd = r => r.status === "running" && (r.step === "revalidate" || r.step === "labels" || r.step === "commit");   // (NOWCMD: the three steps behind the Etsy freshness gate)
 const parkedAt = (r, step) => r.status === "stopped" && (r.stopKind === "parked" || /^The cloud parked this run/.test(String(r.stoppedBy || ""))) && r.step === step;
 /** Why the run's lines are not made up into pieces now ("" when they are): the page's processPending rule, with the cloud's park at the checkpoint (§1.10). */
@@ -550,6 +551,23 @@ async function passIntake(env) {
             for (const s of (sh.sheets ? sh.sheets.values() : [])) if (s && s.nestOwed && !s.archived && !busySheet(s) && !s.setId) { await c.call({ op: "nestStart", runId: c.runId, sheetId: s.id, fresh: false, why: "New orders placed while the run waits at " + run.step }, `intake|nest|${s.id}|${num(s.contentRev)}`); asked.push(s.id); }
             if (asked.length) summary.nestAsked = asked;
           }
+        }
+      }
+    }
+    /* GATHER NOW (Paul, 2 Dec 2026: "Yes, clear now"): a run that waits with no nest step of its own (processed, or at revalidate / labels / commit) has its split orders put back together
+       by the placement unit's gather alone (_charmNestPlaceUnit.js gatherSplits, ctx.gatherOnly: no line is placed here), so a set that read "breaks your rules" because one order lay on
+       two sheets of one colour clears within minutes, not at the next new order. Each draft that took an order is asked to nest. At most every 5 minutes on one instance (it reads the
+       run's sheets and sets: Firebase budget). */
+    if (cs.includes("nest") && !summary.placed && (run.status === "processed" || waitsAtEnd(run)) && Date.now() - GATHER_NOW.at > GATHER_NOW_MS) {
+      GATHER_NOW.at = Date.now();
+      const got = await c.read({ op: "runGet", runId: c.runId }).catch(() => null), fr = got && got.run;
+      if (fr && fr.lines) {
+        const pl = (await require("./_charmNestPlaceUnit").placeAll(Object.assign({}, env, { gatherOnly: true, run: Object.assign({}, fr, { runId: c.runId }) }))) || {};
+        if (pl.gathered) {
+          summary.gathered = pl.gathered;
+          const sh = await sheetsOfRun(c.db, c.runId), asked = [];
+          for (const s of (sh.sheets ? sh.sheets.values() : [])) if (s && s.nestOwed && !s.archived && !busySheet(s) && !s.setId) { await c.call({ op: "nestStart", runId: c.runId, sheetId: s.id, fresh: false, why: "A split order was put back together on it" }, `intake|gather|${s.id}|${num(s.nestOwed)}`); asked.push(s.id); }
+          if (asked.length) summary.nestAsked = asked;
         }
       }
     }

@@ -98,7 +98,7 @@ async function placeAll(ctx) {
   const flush = async () => { const keys = Object.keys(patches); for (let i = 0; i < keys.length; i += 300) { const part = keys.slice(i, i + 300), body = { op: "runLinesPatch", runId, lines: Object.fromEntries(part.map(k => [k, patches[k]])) }; const res = await call(body, "place-lines|" + runId + "|" + part.join(",")); if (res && res.status >= 400) throw new Error(`the run's lines could not be marked (HTTP ${res.status}): ${res.error || "no answer"}`); } for (const k of keys) delete patches[k]; };
 
   // ── 3. the waits that are due (the page's greenResume / pairResume, from the records) ──
-  for (const [key, l] of only ? [] : Object.entries(lines)) {
+  for (const [key, l] of only || ctx.gatherOnly ? [] : Object.entries(lines)) {   // (GATHER NOW: ctx.gatherOnly puts split orders back together and places no line)
     if (!l || l.state !== "waiting" || !l.wait || !["green", "pair"].includes(l.wait.kind)) continue;
     const w = l.wait, metal = w.material || l.material;
     let due;
@@ -109,7 +109,7 @@ async function placeAll(ctx) {
   }
 
   // ── the lines whose pieces wait to be placed, and their rows ──
-  const cand = only ? [] : Object.entries(lines).filter(([k, l]) => l && l.state === "pooled" && Array.isArray(l.poolIds) && l.poolIds.length && (!ctx.only || ctx.only.has(k)));   // (CESEND: customIds, a viewer's pieces alone; CUSTOMSEND: ctx.only, a person's Send to Sheet places its own lines only)
+  const cand = only || ctx.gatherOnly ? [] : Object.entries(lines).filter(([k, l]) => l && l.state === "pooled" && Array.isArray(l.poolIds) && l.poolIds.length && (!ctx.only || ctx.only.has(k)));   // (CESEND: customIds, a viewer's pieces alone; CUSTOMSEND: ctx.only, a person's Send to Sheet places its own lines only)
   const ids = [...new Set(cand.flatMap(([, l]) => l.poolIds.map(String)).concat(only ? [...only] : []))], rows = new Map();
   for (let i = 0; i < ids.length; i += 100) { const snaps = await db.getAll(...ids.slice(i, i + 100).map(id => db.collection(POOL).doc(id)), { fieldMask: POOL_FIELDS }); for (const s of snaps) if (s.exists) rows.set(s.id, Object.assign({ poolId: s.id }, s.data())); }
 
@@ -173,7 +173,7 @@ async function placeAll(ctx) {
     }
   }
   if (!todo.length && only) return { only: true, placed: 0, why: "" };
-  if (!todo.length) { await flush(); await gatherSplits(); if (out.resumed || out.repaired || out.gathered) say(`${runId}: ${out.resumed} waiting line(s) go on, ${out.repaired} piece row(s) repaired, ${out.gathered} split order(s) put back together`); return { cursor: { placeWait: null } }; }
+  if (!todo.length) { await flush(); await gatherSplits(); if (out.resumed || out.repaired || out.gathered) say(`${runId}: ${out.resumed} waiting line(s) go on, ${out.repaired} piece row(s) repaired, ${out.gathered} split order(s) put back together`); return { cursor: { placeWait: null }, gathered: out.gathered }; }
   // the size of each piece, from its row or the library's index (read once, for the SKUs that need it)
   const skus = [...new Set(todo.flatMap(x => x.rows).filter(r => !(+r.areaPt2 > 0)).map(r => String(r.sku || "").trim().toUpperCase()).filter(s => s && !s.includes("/")))], entries = new Map();
   for (let i = 0; i < skus.length; i += 100) { const snaps = await db.getAll(...skus.slice(i, i + 100).map(s => db.collection(MASTER).doc(s)), { fieldMask: MASTER_FIELDS }); for (const s of snaps) if (s.exists) entries.set(s.id, s.data()); }
