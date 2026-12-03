@@ -535,7 +535,7 @@
       if (opn) for (let i = it.children.length - 1; i >= 0; i--) row(it.children[i], depth + 1);
     };
     for (let i = its.length - 1; i >= 0; i--) row(its[i], 0);
-    if (P.count) { const n = its.length; P.count.textContent = `${n} Layer${n === 1 ? '' : 's'}`; P.count.title = `${n} on the ${S.face === 'back' ? 'back' : 'front'} (the artboard)`; }
+    if (P.count) { const n = its.length; P.count.textContent = `${n} Layer${n === 1 ? '' : 's'}`; P.count.title = `${n} on the ${String((S.faceNames && S.faceNames[S.face]) || (S.face === 'back' ? 'back' : 'front')).toLowerCase()} (the artboard)`; }
     return h;
   }
   /** The selection painted on (the editor sets is-sel): the small square on a layer that holds what is selected. */
@@ -794,7 +794,7 @@
     const need = { transform: !I.s, stroke: !showLw, character: !showText, trace: !tset };
     for (const id of Object.keys(need)) { const b = P.bodies[id]; if (b) for (const el of b.querySelectorAll('[data-aip-none]')) el.hidden = !need[id]; }
     // the Document section: the artboards (faces), the toggles
-    for (const b of R.querySelectorAll('[data-aim^="face:"]')) { const f = b.dataset.aim.slice(5); b.disabled = !S.faces[f]; b.classList.toggle('is-cta', f === S.face); }
+    for (const b of R.querySelectorAll('[data-aim^="face:"]')) { const f = b.dataset.aim.slice(5), nm = (S.faceNames && S.faceNames[f]) || (f === 'back' ? 'Back' : 'Front'); b.disabled = !S.faces[f]; b.classList.toggle('is-cta', f === S.face); if (b.textContent !== nm) b.textContent = nm; }   // (EARTABS: Left / Right for an earring pair)
     for (const b of R.querySelectorAll('[data-aim^="opt:"]')) { const on = !!S[b.dataset.aim.slice(4)]; b.classList.toggle('is-on', on); b.setAttribute('aria-checked', String(on)); }
     // Swatches: the role of what is selected
     for (const b of R.querySelectorAll('.aip-swc[data-aim^="role:"]')) b.classList.toggle('is-on', b.dataset.aim.slice(5) === role);

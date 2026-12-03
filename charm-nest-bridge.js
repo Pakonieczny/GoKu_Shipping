@@ -11525,7 +11525,7 @@ const Engrave = window.Engrave = (() => {
       if (!me || !(+me.groupSize >= 2) || !(me.side === "L" || me.side === "R")) return [];
       const sku = String(me.sku || "").toUpperCase(), body = r => String(r.bodyIndex == null ? 0 : r.bodyIndex);
       return ids.map(id => [id, rows.get(id)]).filter(([, r]) => r && !["abandoned", "superseded", "removed"].includes(String(r.state || "")) && String(r.sku || "").toUpperCase() === sku && String(r.groupKey || "") === String(me.groupKey || "")
-        && (r.side === "L" || r.side === "R") && r.side !== me.side && body(r) === body(me)).map(([id, r]) => ({ pid: id, flip: !!r.mirror !== !!me.mirror }));
+        && (r.side === "L" || r.side === "R") && r.side !== me.side && body(r) === body(me)).map(([id, r]) => ({ pid: id, flip: !!r.mirror !== !!me.mirror, side: r.side, mine: me.side }));   // (EARTABS: which ear each is)
     } catch (e) { console.warn("charm edit: the other earring", e); return []; }
   }
   function charmEditPiece(x) {
@@ -12185,16 +12185,37 @@ const Engrave = window.Engrave = (() => {
     const poolId = t.poolIds[0], charm = t.charm, row = t.row || (job && job.row) || null, sp = (row && row.spec) || {}, sku = sp.designSku || (row && row.line && row.line.sku) || charm.name || "Charm";
     // (on a sheet: one of this page's, or, for a piece opened from its order (ITEM 30), the sheet its pool row names: its cut line stays as the sheet was nested with it)
     const placedOf = id => !!Pool.sheetOf(id) || !!((B.pool.rows.get(id) || {}).sheetId), placed = placedOf(poolId);   // (CEONE: the same for every way in)
-    const mates = await charmEditMates(t);   // (EARPAIR: the other earring of a pair takes the same edit, mirrored)
+    const mates = await charmEditMates(t);   // (EARPAIR: the other earring of the pair)
+    /* EARTABS (Paul, 2 Dec 2026, order 4260276309 SPORT JERSEY: "any earring set (Huggie and Stud) will always have 2 earrings (Left, Right) When opening any earring set in the editor, you must show
+       both the left and right earring charms as tab options" · "Do not need to show back because there is no background engraving aloud for either of those" · "The user should be able to adjust
+       just one either left or right and then save it ... and only that one earring would get updated and not the other one ... full unlimited individual control over individual charms with all
+       earring sets"). An earring of a pair opens with BOTH earrings: the editor's two tabs are Left and Right (its 'front' and 'back' slots hold the left and the right earring's FRONT), never
+       linked (two charms, not one coin: linkFaces false). Save keeps each tab on its own earring, and only the tab that changed (the EARPAIR follow, which made the other earring alike, is gone).
+       slot(f): the piece, charm and real face the editor's slot f is. */
+    let ear = null;
+    if (mates.length === 1 && t.poolIds.length === 1 && (mates[0].mine === "L" || mates[0].mine === "R")) {
+      try {
+        const mt = await charmEditLoad({ poolId: mates[0].pid, row: row || null, from: t.from });
+        if (mt && mt.charm && charmEditUsable(mt.charm)) {
+          const me = { pid: String(poolId), charm, face: "front" }, other = { pid: String(mates[0].pid), charm: mt.charm, face: "front" }, left = mates[0].mine === "L";
+          ear = { slot: { front: left ? me : other, back: left ? other : me }, start: left ? "front" : "back", names: { front: "Left", back: "Right" } };
+        }
+      } catch (e) { console.warn("charm edit: the other earring", e); }
+    }
+    const slot = f => (ear ? ear.slot[f] : { pid: String(poolId), charm, face: f });
+    const pidsOf = f => (ear ? [ear.slot[f].pid] : t.poolIds.map(String));   // (the pieces a slot's save goes to: an earring alone; a piece's copies together)
+    const allPids = ear ? [ear.slot.front.pid, ear.slot.back.pid] : t.poolIds.map(String);
+    const lab = f => (ear ? (f === "back" ? "right earring" : "left earring") : f);
     let fonts = await charmEditFonts(job); const views = {}, docs = {}, words = {};
-    await charmEditRevive(poolId);   // (EDITDESIGN: a written face the upkeep let go of is built again first, as opening its card does, so its words are handed in from every way into the editor)
-    for (const face of ["front", "back"]) { views[face] = charmEditView(poolId, charm, face, sku); docs[face] = charmEditDoc(charm, views[face], face, placed); }
+    for (const id of ear ? allPids : [poolId]) await charmEditRevive(id);   // (EDITDESIGN: a written face the upkeep let go of is built again first, as opening its card does, so its words are handed in from every way into the editor)
+    for (const face of ["front", "back"]) { const sl = slot(face); views[face] = charmEditView(sl.pid, sl.charm, sl.face, sku); docs[face] = charmEditDoc(sl.charm, views[face], sl.face, placedOf(sl.pid)); if (ear) docs[face].face = face; }
     // (CETEXT, Paul 28 Oct 2026: "the text that is currently on the charm does not show up in the editor": the words each face's job has fitted, as an editable text on that face, on top;
     //  TYPEWORDS: a face with words and no placement in this frame hands them in all the same, in the middle of the face)
     const stagedOnly = new Set();   // (CES3: words staged in the engraving card for a face with no job yet: shown, never kept as drawing)
     const handedIn = {};   // (CESAVE1128: face -> the words handed in, the job's or the card's staged ones: a copy the editor makes of them is never a part of the drawing)
-    { const pj = jobsOfPiece(poolId), stg = charmEditStage(t, pj);
+    { const pj0 = jobsOfPiece(poolId), stg = ear ? null : charmEditStage(t, pj0);   // (EARTABS: an earring's words are its own front job's)
       for (const face of ["front", "back"]) {
+        const sl = slot(face), rf = sl.face, pj = ear ? jobsOfPiece(sl.pid) : pj0;
         let w = null;
         // (CES3, Paul 9 Nov 2026: "every change made in the engraving modal is immediately visible [in] the charm editor even when the approve button has not been pressed yet": the card's
         //  staged choice and words (CharmNestEngravePanel's draft) are handed in over what the jobs keep: a face staged as not engraved has no words; staged words that are not the job's are
@@ -12202,21 +12223,21 @@ const Engrave = window.Engrave = (() => {
         const on = stg ? svChoiceFaces(stg.choice).includes(face) : null, sf = stg && stg.faces[face];
         try {
           if (on === false) w = null;
-          else if (on && sf && sf.text.trim() && !charmEditSameWords(sf.text, pj[face])) w = charmEditStagedWords(pj[face], views[face], face, docs[face], sf);
-          else w = charmEditWords(pj[face], views[face], face) || charmEditWordsLoose(pj[face], views[face], face, docs[face]);
+          else if (on && sf && sf.text.trim() && !charmEditSameWords(sf.text, pj[rf])) w = charmEditStagedWords(pj[rf], views[face], rf, docs[face], sf);
+          else w = charmEditWords(pj[rf], views[face], rf) || charmEditWordsLoose(pj[rf], views[face], rf, docs[face]);
         } catch (e) { console.warn("charm edit: the words", e); }
         if (!w) continue;
         docs[face].items.push(w); handedIn[face] = w;
-        if (pj[face]) words[face] = { id: w.id, job: pj[face], item: w }; else stagedOnly.add(String(w.id));
+        if (pj[rf]) words[face] = { id: w.id, job: pj[rf], item: w, face: rf }; else stagedOnly.add(String(w.id));   // (face: the job's own face; the key is the editor's slot)
       } }
     // (TYPEWORDS: the words an earlier save left in the drawing as outlines, sorted by the rule of charm-nest-ce-words.js before the editor opens; nothing is written until Save)
     let repair = { fix: { front: [], back: [] }, said: [] };
-    try { repair = await charmEditRepair(poolId, docs, words, job); } catch (e) { console.warn("charm edit: the outlined words", e); }
+    if (!ear) { try { repair = await charmEditRepair(poolId, docs, words, job); } catch (e) { console.warn("charm edit: the outlined words", e); } }   // (EARTABS: the repair reads one piece's two faces)
     for (const f of Object.keys(words)) handedIn[f] = words[f].item;   // (CESAVE1128: the repair may hand the words in as another Type)
     if (window.CharmNestCeText) { try { const p = await window.CharmNestCeText.prepare({ job, faces: docs }); if (p && Array.isArray(p.fonts) && p.fonts.length) fonts = p.fonts; } catch (_) { /* drawn when their fonts come */ } }   // (the script fonts the words need, before the editor draws them)
     const order = row && row.order ? String(row.order.receiptId) : "";
     let subtitle;
-    { const all = ((row && row.poolIds) || []).map(String), at = Math.max(0, all.indexOf(poolId)); subtitle = `${order ? `order ${order} · ` : ""}piece ${at + 1} of ${Math.max(1, all.length)}${job ? "" : " · no engraving"}`; }   // (CEONE: the same for every way in)
+    { const all = ((row && row.poolIds) || []).map(String), at = Math.max(0, all.indexOf(poolId)); subtitle = ear ? `${order ? `order ${order} · ` : ""}earring pair · Left and Right, each saved on its own` : `${order ? `order ${order} · ` : ""}piece ${at + 1} of ${Math.max(1, all.length)}${job ? "" : " · no engraving"}`; }   // (CEONE: the same for every way in)
     if (job) charmEditSay(job, "");
     // the way back (DESIGN & ENGRAVE, Paul 28 Oct 2026: "accessible from the back engraving modal and vice versa from the charm editor back into the back engraving modal"): a piece with an engraving
     // goes back to its engraving card (from its order too: EngraveLink puts the order window away); a piece with none, opened over its order, back to that order
@@ -12248,12 +12269,13 @@ const Engrave = window.Engrave = (() => {
         // (TYPEWORDS: the engraving's words are never a part of the drawing, changed or not: they go to the job, below. A face whose drawing nothing changed is not saved, unless an outline copy
         //  of the words is to leave it: the repair)
         if (!fix.length && ids.every(id => id === wid || stagedOnly.has(id) || cp.includes(id))) continue;
-        const skip = new Set([wid, ...stagedOnly, ...cp].filter(Boolean));
-        const changes = charmEditChanges(charm, docs[face].items, r.faces[face].items, d, face, skip.size ? skip : null);
+        const skip = new Set([wid, ...stagedOnly, ...cp].filter(Boolean)), sl = slot(face), rf = sl.face, ch = sl.charm;   // (EARTABS: the slot's own earring, its own front)
+        const changes = charmEditChanges(ch, docs[face].items, r.faces[face].items, d, rf, skip.size ? skip : null);
         // (SHAREDSHAPE, Paul 29 Oct 2026: the back holds no part of the drawing: its shape, changed there or not, is the front's (the editor made it there too) and goes with the front's record)
-        if (face === "back") { changes.removed = []; changes.changed = {}; changes.added = changes.added.filter(a => a && a.role !== "cut"); }
-        if (!(changes.removed.length + changes.added.length + Object.keys(changes.changed).length) && !(charm.artEdit && charm.artEdit[face])) continue;   // (EDITSAVE: nothing on this face for the piece to carry, and no edit of it to take off: no save of it)
-        todo.push({ face, changes });
+        if (rf === "back") { changes.removed = []; changes.changed = {}; changes.added = changes.added.filter(a => a && a.role !== "cut"); }
+        // (EDITSAVE: nothing on this face for the piece to carry, and no edit of it to take off: no save of it. EARTABS: a tab nothing was done on never gets here (the ids above), so the other earring stays as it is)
+        if (!(changes.removed.length + changes.added.length + Object.keys(changes.changed).length) && !(ch.artEdit && ch.artEdit[rf])) continue;
+        todo.push({ face, real: rf, pids: pidsOf(face), charm: ch, changes });
       }
       const wordsTodo = Object.keys(words).filter(f => wordsNow[f].changed && !wordsNow[f].gone);
       // (CEREMOVE, Paul 12 Nov 2026, order 4220952355: words of his own added on the front, saved, approved; then the card's own words deleted in the editor and saved: "the black words come back".
@@ -12261,14 +12283,14 @@ const Engrave = window.Engrave = (() => {
       //  them off (EDITOR WORDS: clearWords): the face is engraved as the editor drew it. On a face with no art of the editor's, the engraving keeps them, said; No engraving takes them off)
       const artAfter = f => {
         const w = todo.find(x => x.face === f); if (w) return (w.changes.added || []).some(a => a && a.role !== "cut");
-        const j = words[f].job, live = j ? (items().get(j.key) || j) : null; return !!live && faceHasEditorArt(live, f);
+        const j = words[f].job, live = j ? (items().get(j.key) || j) : null; return !!live && faceHasEditorArt(live, words[f].face || f);
       };
       // (CEGONE, Paul 12 Nov 2026: "I can't delete the original back engraving and the saves don't take hold"; found live: words deleted in the editor on a face with no art came back, "Saved · nothing changed"):
       //  words deleted in the editor are ALWAYS taken off: on a face with the editor's art it is engraved as drawn (CEREMOVE); on a face with none, that face is not engraved any more (as None for that face)
       for (const f of Object.keys(words)) if (wordsNow[f].gone && !words[f].repair) { if (words[f].job) wordsTodo.push(f); else kept.push(f); }
       // every face of every copy is checked before anything is sent: a part that cannot be kept as asked, and nothing is saved
-      for (const w of todo) for (const pid of t.poolIds) {
-        try { AE.encode(w.changes, { charm: Pool.charmOf(pid) || charm, view: views[w.face], face: w.face, placed: placedOf(pid) }); }
+      for (const w of todo) for (const pid of w.pids) {
+        try { AE.encode(w.changes, { charm: Pool.charmOf(pid) || w.charm, view: views[w.face], face: w.real, placed: placedOf(pid) }); }
         catch (e) { for (const x of (e && e.refused) || [{ id: "", why: (e && e.message) || String(e) }]) { const text = `${x.id ? charmEditPart(r.faces, x.id) + ": " : ""}${x.why}`; if (seen.has(w.face + text)) continue; seen.add(w.face + text); refused.push({ face: w.face, id: x.id && x.id !== "cut" ? String(x.id) : null, text }); } }
       }
       return { todo, wordsNow, kept, refused, wordsTodo, copied };
@@ -12277,12 +12299,12 @@ const Engrave = window.Engrave = (() => {
       let p; try { p = planOf(r); } catch (e) { return { lines: [{ text: `the edit could not be checked (${(e && e.message) || e})` }] }; }
       return p.refused.length ? { lines: p.refused } : null;   // (CESAVE: a changed cut line is asked about by nobody: the cloud seats it, _charmNestFinish.js seatChanged)
     };
-    const startFace = job ? faceOf(job) : "front";   // (CEONE: the piece's engraving job's face, the same for every way in)
+    const startFace = ear ? ear.start : job ? faceOf(job) : "front";   // (CEONE: the piece's engraving job's face, the same for every way in; EARTABS: the tab of the earring opened)
     let draft = null;
     try {
-      const rowArt = (B.pool.rows.get(poolId) || {}).artEdit || {}, cArt = charm.artEdit || {};
-      const stamp = f => Number(rowArt[f] || (cArt[f] && cArt[f].at) || 0), baseAt = Math.max(stamp("front"), stamp("back"));
-      draft = await charmDraftOpen(poolId, by, baseAt);
+      const stampOf = (pid, ch) => { const rowArt = (B.pool.rows.get(pid) || {}).artEdit || {}, cArt = (ch && ch.artEdit) || {}, st = f => Number(rowArt[f] || (cArt[f] && cArt[f].at) || 0); return Math.max(st("front"), st("back")); };
+      const baseAt = ear ? Math.max(stampOf(ear.slot.front.pid, ear.slot.front.charm), stampOf(ear.slot.back.pid, ear.slot.back.charm)) : stampOf(poolId, charm);
+      draft = await charmDraftOpen(ear ? ear.slot.front.pid : poolId, by, baseAt, { ear: !!ear });   // (EARTABS: the pair's draft is kept on its left earring)
     } catch (e) { console.warn("charm edit: the draft", e); }
     let res = null, again = null, todo = [], wordsNow = {}, kept = [], wordsTodo = [], copied = [], afterShown = false;
     const done = [], records = {}, reshaped = new Set();
@@ -12295,7 +12317,6 @@ const Engrave = window.Engrave = (() => {
     const savePiece = async res => {
         const p = planOf(res); todo = p.todo; wordsNow = p.wordsNow; kept = p.kept; wordsTodo = p.wordsTodo; copied = p.copied || [];
         if (!todo.length && !wordsTodo.length) {
-          if (mates.length) await charmEditPairFollow(poolId, mates, by, charm, ["front", "back"]);   // (EARPAIR: an earring whose other earring does not hold its edit yet is made alike, even with nothing new)
           if (draft) draft.drop().catch(() => { /* CEAUTOSAVE: nothing was saved, nothing to keep */ });
           const copySaid = copied.length ? charmEditCopySaid(copied) : "";   // (CESAVE1128)
           if ((kept.length || copySaid) && job) charmEditTell(t, [kept.length ? `The ${kept.join(" and ")} words are the engraving's: they stay on the card · to engrave none, empty its words box or press No engraving` : "", copySaid].filter(Boolean).join(" · "), false);
@@ -12303,78 +12324,88 @@ const Engrave = window.Engrave = (() => {
           return { out: null };
         }
         if (p.refused.length) { wentBack = false; return { again: { faces: res.faces, face: p.refused[0].face, notice: { lines: p.refused } } }; }   // (the check said yes and the plan now says no: the editor again, never a save lost)
-        { let end; const pr = new Promise(r => { end = r; }); pr.end = end; for (const id of t.poolIds) ART_SAVES.set(String(id), pr); savingArt = pr; }   // (APPROVE AFTER THE EDITOR: an Approve waits for this save, the words given back to the engraving with it)
-        charmEditTell(t, todo.length ? `Saving the ${todo.length > 1 ? "front and back" : todo[0].face} artwork…` : `Saving the ${wordsTodo.join(" and ")} words…`, false);   // (Paul, 28 Oct 2026: said the moment Save is pressed; the drawing follows as soon as the cloud has it)
-        try { window.CharmNestMadeThumb?.expect(t.poolIds); } catch (_) { /* PICBUSY: every picture of these pieces says Updating from the press of Save until its new drawing is in place */ }   // (Paul, 28 Oct 2026: said the moment Save is pressed; the drawing follows as soon as the cloud has it)
+        { let end; const pr = new Promise(r => { end = r; }); pr.end = end; for (const id of allPids) ART_SAVES.set(String(id), pr); savingArt = pr; }   // (APPROVE AFTER THE EDITOR: an Approve waits for this save, the words given back to the engraving with it)
+        charmEditTell(t, todo.length ? `Saving the ${ear ? todo.map(w => lab(w.face)).join(" and ") : todo.length > 1 ? "front and back" : todo[0].face} artwork…` : `Saving the ${wordsTodo.map(lab).join(" and ")} words…`, false);   // (Paul, 28 Oct 2026: said the moment Save is pressed; the drawing follows as soon as the cloud has it)
+        const savingPids = ear ? [...new Set(todo.flatMap(w => w.pids))] : t.poolIds;   // (EARTABS: only the earring(s) saved show Updating)
+        try { window.CharmNestMadeThumb?.expect(savingPids); } catch (_) { /* PICBUSY: every picture of these pieces says Updating from the press of Save until its new drawing is in place */ }   // (Paul, 28 Oct 2026: said the moment Save is pressed; the drawing follows as soon as the cloud has it)
         let face = null;
         try {
           // (CESAVE: every piece and face is drawn with its change at the press; the saves go to the cloud one after another behind it)
-          const runs = await Promise.allSettled(todo.flatMap(w => t.poolIds.map(pid => AE.save(pid, w.face, w.changes, { charm: Pool.charmOf(pid) || charm, view: views[w.face], by, placed: placedOf(pid) })
-            .then(info => { if (pid === poolId) records[w.face] = info && info.record; if (info && info.cutChanged) reshaped.add(pid); done.push(w.face); }, e => { face = face || w.face; throw e; }))));
+          // (EARTABS: each tab onto its own earring (w.pids: that earring alone), its own front (w.real); a tab nothing changed on is not in todo: its earring is not written at all)
+          const runs = await Promise.allSettled(todo.flatMap(w => w.pids.map(pid => AE.save(pid, w.real, w.changes, { charm: Pool.charmOf(pid) || w.charm, view: views[w.face], by, placed: placedOf(pid) })
+            .then(info => { if (ear || pid === poolId) records[w.face] = info && info.record; if (info && info.cutChanged) reshaped.add(pid); done.push(w.face); }, e => { face = face || w.face; throw e; }))));
           const bad = runs.find(x => x.status === "rejected"); if (bad) throw bad.reason;
-          await charmEditPairFollow(poolId, mates, by, charm, todo.map(w => w.face));   // (EARPAIR: the other earring takes this one's saved record, mirrored)
         } catch (e) {
           const why = (e && e.refused && e.refused[0] && e.refused[0].why) || (e && e.message) || String(e);
-          try { window.CharmNestMadeThumb?.release(t.poolIds); } catch (_) { /* PICBUSY: a save that did not land: the rings go, the pictures stay as they were */ }
+          try { window.CharmNestMadeThumb?.release(savingPids); } catch (_) { /* PICBUSY: a save that did not land: the rings go, the pictures stay as they were */ }
           if (done.length) {
-            charmEditTell(t, `Saved the ${[...new Set(done)].join(" and ")} only · Not saved · ${why}`, true);
-            charmEditLog("editorSave", { poolId, poolIds: t.poolIds, orderId: order || null, sku, faces: [...new Set(done)], by, from: t.from });
-            charmEditEverywhere(t.poolIds, order);   // (CES1: every view of this piece follows what was kept)
-            afterShown = charmEditAfter(x, t, tok, res, { wentBack, bad: true, partial: true, title: "Saved in part", lines: [`The ${[...new Set(done)].join(" and ")} is saved; the rest is not: ${why}`, "Keep editing opens this piece again, as saved, to save the rest."] });
+            const doneSaid = [...new Set(done)].map(lab).join(" and ");
+            charmEditTell(t, `Saved the ${doneSaid} only · Not saved · ${why}`, true);
+            charmEditLog("editorSave", { poolId, poolIds: ear ? [...new Set(done)].map(f => slot(f).pid) : t.poolIds, orderId: order || null, sku, faces: [...new Set(done)].map(f => slot(f).face), by, from: t.from });
+            charmEditEverywhere(allPids, order);   // (CES1: every view of this piece follows what was kept)
+            afterShown = charmEditAfter(x, t, tok, res, { wentBack, bad: true, partial: true, title: "Saved in part", lines: [`The ${doneSaid} is saved; the rest is not: ${why}`, "Keep editing opens this piece again, as saved, to save the rest."] });
             return { out: { saved: [...new Set(done)], records } };
           }
           // (CES1: a "Save and switch": another charm is in the editor now; this save's failure is said, the editor is not taken from the charm asked for)
           if (res.switched && window.CharmEditor && CharmEditor.current) { charmEditTell(t, `Not saved · ${why} · open this piece again to save it`, true); return { out: null }; }
           // (nothing saved: the editor opens again on the work as it was and says why; the card says it too)
           charmEditTell(t, `Not saved · ${why} · the Charm Editor is open again with your work`, true);
-          for (const id of t.poolIds) if (ART_SAVES.get(String(id)) === savingArt) ART_SAVES.delete(String(id));
+          for (const id of allPids) if (ART_SAVES.get(String(id)) === savingArt) ART_SAVES.delete(String(id));
           savingArt.end(); savingArt = null;
           wentBack = false; return { again: { faces: res.faces, face: face || startFace, notice: { title: "Not saved", text: "The cloud did not keep this save. Everything you made is here: change what is said, or press Save to try again.", lines: [{ face, text: why }] } } };
         }
       if (draft) draft.drop().catch(() => { /* CEAUTOSAVE: saved: the draft is no longer needed (a copy left would only be offered again) */ });
       // DESIGNS (Paul, 28 Oct 2026: "this repository must grow with every new update or change to any charm using the charm editor"): the piece as saved is also a new version of its design
       // in the design library (charm-nest-designs.js), one design per piece (pc-<poolId>), its size its cut line's: one call of its own after the piece's save, never in its way
-      const designP = window.CharmNestDesigns ? window.CharmNestDesigns.put({ id: "pc-" + poolId, name: sku, faces: res.faces, source: { kind: "piece", poolId, sku }, orderId: order || null, by }).catch(e => { console.warn("charm edit: design library", e); agent({ pool: true }, "warn", `${poolId}: its artwork is saved; the design library did not keep this version: ${(e && e.message) || e}`); return null; }) : Promise.resolve(null);
+      const putDesign = (pid, faces) => window.CharmNestDesigns.put({ id: "pc-" + pid, name: sku, faces, source: { kind: "piece", poolId: pid, sku }, orderId: order || null, by }).catch(e => { console.warn("charm edit: design library", e); agent({ pool: true }, "warn", `${pid}: its artwork is saved; the design library did not keep this version: ${(e && e.message) || e}`); return null; });
+      // (EARTABS: each earring saved is a version of ITS design (pc-<its pool id>), its tab as its front; the earring not saved is not touched)
+      const designP = !window.CharmNestDesigns ? Promise.resolve(null) : !ear ? putDesign(poolId, res.faces)
+        : Promise.all([...new Set(done)].map(f => putDesign(slot(f).pid, { front: Object.assign({}, res.faces[f], { face: "front" }) }).then(d => ({ pid: slot(f).pid, d })))).then(list => ((list.find(x => x.pid === String(poolId)) || {}).d) || null);
       // what the save did to the piece's engraving: an approved face is approved again (artChanged's own words), and every face whose drawing changed is fitted again around it, so the work area
       // draws the new art at once
-      let pj = jobsOfPiece(poolId), jobs = [pj.front, pj.back].filter(Boolean);
+      // (EARTABS: the jobs of both earrings; a job's slot is the tab its earring and face are on)
+      const jobsNow = () => (ear ? allPids : [poolId]).flatMap(id => { const q = jobsOfPiece(id) || {}; return [q.front, q.back]; }).filter(Boolean);
+      const slotOfJob = j => (!ear ? faceOf(j) : ["front", "back"].find(f => slot(f).face === faceOf(j) && (j.copies || []).map(String).includes(slot(f).pid)) || null);
+      let pj = jobsOfPiece(poolId), jobs = jobsNow();
       const faces = [...new Set(done)];
       const said = [...new Set(jobs.map(j => j.reason).filter(r => /changed since the words were approved/.test(String(r || ""))))];   // (artChanged's own words, read before the faces are fitted again)
-      const bare0 = jobs.filter(j => j.fit && j.fit.artOnly && j.state === "review" && faces.includes(faceOf(j))).map(j => faceOf(j));   // (EDITOR WORDS: a face its parts engrave on their own: said so, never asked for words)
-      charmEditLog("editorSave", { poolId, poolIds: t.poolIds, orderId: order || null, sku, faces: faces.length ? faces : wordsTodo, by, from: t.from, ...(wordsTodo.length ? { words: wordsTodo } : {}) });   // (who saved which piece's artwork, when: the efficiency count and the order's timeline)
+      const bare0 = jobs.filter(j => j.fit && j.fit.artOnly && j.state === "review" && faces.includes(slotOfJob(j))).map(j => slotOfJob(j));   // (EDITOR WORDS: a face its parts engrave on their own: said so, never asked for words)
+      const savedPids = ear ? [...new Set(faces.concat(wordsTodo).map(f => slot(f).pid))] : t.poolIds;   // (EARTABS: the earrings this Save wrote)
+      charmEditLog("editorSave", { poolId, poolIds: savedPids, orderId: order || null, sku, faces: (faces.length ? faces : wordsTodo).map(f => ear ? slot(f).face : f), by, from: t.from, ...(ear ? { earrings: (faces.length ? faces : wordsTodo).map(f => f === "back" ? "right" : "left") } : {}), ...(wordsTodo.length ? { words: wordsTodo } : {}) });   // (who saved which piece's artwork, when: the efficiency count and the order's timeline)
       const refit = jobs.filter(j => !j.view && !j.fit && j.state === "ready");
       await Promise.all(refit.map(j => fitJob(j).catch(e => console.warn("charm edit: fit", e))));
       // (TYPEWORDS: the words changed in the editor are the ENGRAVING's: its words, font and letter case through the setup, fitted again, where the person put them; never outlines in the art)
       const applied = [];
-      for (const f of wordsTodo) { try { applied.push(await charmEditWordsApply(words[f], wordsNow[f], f, views[f], by)); } catch (e) { console.warn("charm edit: the words", e); applied.push({ face: f, kept: true, why: (e && e.message) || String(e), unkept: [] }); } }
-      pj = jobsOfPiece(poolId); jobs = [pj.front, pj.back].filter(Boolean);
+      for (const f of wordsTodo) { try { applied.push(Object.assign(await charmEditWordsApply(words[f], wordsNow[f], words[f].face || f, views[f], by), { slot: f })); } catch (e) { console.warn("charm edit: the words", e); applied.push({ face: words[f].face || f, slot: f, kept: true, why: (e && e.message) || String(e), unkept: [] }); } }
+      pj = jobsOfPiece(poolId); jobs = jobsNow();
       // (CPX1, Paul 9 Nov 2026, order 4225890898: DOG 9667's back read "Haruki" from the Charm Editor while its card still said "NEEDS A DECISION · Words: Enter the requested inscription". Words the
       //  editor put on a face whose engraving was still asking for them ANSWER that question: the face is engraved as drawn (art only, waiting for its Approve), the open Words card goes, and
       //  the order's head card no longer asks (liveAsks: a line whose faces the editor drew asks no words))
       try {
         for (const j of jobs) {
-          const f = faceOf(j), said = charmEditTextOf(res.faces && res.faces[f]);
+          const f = faceOf(j), said = charmEditTextOf(res.faces && res.faces[slotOfJob(j) || f]);
           if (!said || j.state !== "words" || (j.decision && j.decision.text) || !faceHasEditorArt(j)) continue;
           if (artOnlyPlacement(j)) { j.editorWords = said; j.wordsSource = "charmEditor"; agent({ engrave: true }, "ENGRAVE", `${order}: the ${f} words "${said.replace(/\n/g, " / ")}" were drawn in the Charm Editor by ${by}: the Words question is answered, the ${f} waits for Approve`); }
         }
         for (const j of jobs) if (j.state !== "words") { const it = (Review.items() || []).find(x => x && x.key === "eng:" + j.key); if (it && it.kind === "engraveWords") Review.remove(it.key); }
       } catch (e) { console.warn("charm edit: the words question", e); }
-      const bare = bare0.filter(f => !applied.some(a => a.face === f && !a.kept));
-      const cap = s => s.charAt(0).toUpperCase() + s.slice(1), wordsSaid = applied.map(a => {
+      const bare = bare0.filter(f => !applied.some(a => (a.slot || a.face) === f && !a.kept));
+      const cap = s => s.charAt(0).toUpperCase() + s.slice(1), wordsSaid = applied.map(a0 => {
+        const a = ear ? Object.assign({}, a0, { face: lab(a0.slot || a0.face) }) : a0;   // (EARTABS: said of the earring: "The left earring words …")
         if (a.kept) return `The ${a.face} words were not changed: ${a.why}`;
-        const j = pj[a.face], st = j ? j.state : "";
+        const j0 = ear ? (words[a0.slot] || {}).job : pj[a0.face], j = j0 ? (items().get(j0.key) || j0) : null, st = j ? j.state : "";
         if (a.removed && a.noneFace) return a.mode === "none" ? `The ${a.face} words are taken off: this piece has no engraving now (it is under Approved; choose Front or Back there to engrave it again)` : `The ${a.face} words are taken off: the ${a.face} is not engraved now, the ${a.mode} stays`;   // (CEGONE)
         if (a.removed) return `The ${a.face} engraving's words are taken off: the ${a.face} is engraved as you drew it${st === "review" ? ", approved with this Save" : ""}`;   // (CEREMOVE)   // (SAVEAPPROVES)
-        return `The ${a.face} engraving now reads "${a.text}"${a.font ? ` in ${a.font}` : ""}${a.moved ? ", where you put it" : a.lost && wordsNow[a.face].place ? " (placed by the fit: they do not fit where you put them)" : ""}${st === "review" ? ", approved with this Save" : ""}${a.unkept.length ? ` · ${cap(a.unkept.join(", "))}: the engraving sets its own` : ""}`;
+        return `The ${a.face} engraving now reads "${a.text}"${a.font ? ` in ${a.font}` : ""}${a.moved ? ", where you put it" : a.lost && (wordsNow[a0.slot || a0.face] || {}).place ? " (placed by the fit: they do not fit where you put them)" : ""}${st === "review" ? ", approved with this Save" : ""}${a.unkept.length ? ` · ${cap(a.unkept.join(", "))}: the engraving sets its own` : ""}`;
       });
       // (CESAVE: the cloud seats a changed cut line; the order's timeline says where it lies)
       const cutSaid = [...reshaped].map(pid => Pool.sheetOf(pid)).filter(Boolean).map(sh => `Its shape changed: it stays where it lies on ${sh.fileBase || sheetName(sh)}, as large as its place there allows`);
-      const savedLines = [faces.length ? `${faces.length > 1 ? "Front and back" : faces[0] === "front" ? "Front" : "Back"} artwork saved for this piece` : "", ...[...new Set(cutSaid)], ...wordsSaid, kept.length ? `The ${kept.join(" and ")} words are the engraving's: they stay on the card` : "", ...(said.length ? ["The engraving is fitted again on the new artwork and approved with this Save"] : []), bare.length ? `No words needed on the ${bare.join(" or ")}: approved as drawn with this Save` : "", copied.length ? charmEditCopySaid(copied) : ""].filter(Boolean), savedBad = applied.some(a => a.kept);
+      const savedLines = [faces.length ? (ear ? `${faces.length > 1 ? "Left and right earrings" : faces[0] === "front" ? "Left earring" : "Right earring"} saved${faces.length > 1 ? "" : `: the ${faces[0] === "front" ? "right" : "left"} earring is unchanged`}` : `${faces.length > 1 ? "Front and back" : faces[0] === "front" ? "Front" : "Back"} artwork saved for this piece`) : "", ...[...new Set(cutSaid)], ...wordsSaid, kept.length ? `The ${kept.join(" and ")} words are the engraving's: they stay on the card` : "", ...(said.length ? ["The engraving is fitted again on the new artwork and approved with this Save"] : []), bare.length ? `No words needed on the ${bare.join(" or ")}: approved as drawn with this Save` : "", copied.length ? charmEditCopySaid(copied) : ""].filter(Boolean), savedBad = applied.some(a => a.kept);
       charmEditTell(t, savedLines.join(" · "), savedBad);
       { const lost = refit.filter(j => j.keepLost).map(j => faceOf(j)); if (lost.length && job) charmEditSay(job, `${(ART_NOTES.get(job.key) || {}).text || "Artwork saved"} · The words no longer fit where they were placed on the ${lost.join(" and ")}: placed again, check them`, false); }   // (KEEP: said when the words could not stay)
       // a face that was not fitted again keeps its words and its mask (they stand on the cut line, which a piece on a sheet keeps), but the art it draws is the new one
-      const live = Pool.charmOf(poolId);
       for (const j of jobs) {
+        const live = Pool.charmOf(ear ? String((j.copies || [])[0] || poolId) : poolId);   // (EARTABS: each earring's own charm)
         if (refit.includes(j) || !j.view || !live) continue;
         try { const v = G.backView(live, { res: 6, upAngle: j.view.upAngle, holeOnly: true, ...(j.solidBack ? { solidBack: true } : {}), ...(j.view.face === "front" ? { face: "front" } : {}) }); if (JSON.stringify([v.M, v.R]) === JSON.stringify([j.view.M, j.view.R])) { j.view.dropped = v.dropped; FRONT_ART.delete(j.view); } }
         catch (_) { /* shown as it was until the face is fitted again */ }
@@ -12382,11 +12413,11 @@ const Engrave = window.Engrave = (() => {
       // (FACEVIEW, Paul 28 Oct 2026: "all of the work and updates to a given charm performed in the Charm Editor must 100% be showing and visible in the engraving modal": a save that changed the job's own
       //  face shows that face; one that changed only the piece's other face, which has no engraving of its own, shows that other face in the work area at once, and its thumbnail on the card)
       //  (setViewFace draws the card in front again at once: render() keeps a card whose engraving did not change, and its work area with it)
-      for (const j of jobs) { const own = faceOf(j), other = faces.find(f => f !== own), want = faces.includes(own) || !other ? own : otherFaceOf(j) === other ? other : own; if (want !== viewFaceOf(j) || want !== own) setViewFace(j, want); }   // (the other face shown is drawn again from the new charm)
+      if (!ear) for (const j of jobs) { const own = faceOf(j), other = faces.find(f => f !== own), want = faces.includes(own) || !other ? own : otherFaceOf(j) === other ? other : own; if (want !== viewFaceOf(j) || want !== own) setViewFace(j, want); }   // (the other face shown is drawn again from the new charm)
       try { render(); } catch (_) { /* drawn with the next render */ }
-      charmEditEverywhere(t.poolIds.concat(mates.map(m => m.pid)), order);   // (CES1: every view of this piece and its order shows the save at once; EARPAIR: its other earring too)
+      charmEditEverywhere(ear ? allPids : t.poolIds, order);   // (CES1: every view of this piece and its order shows the save at once; EARTABS: both earrings' views are drawn again, each from its own record)
       afterShown = charmEditAfter(x, t, tok, res, { wentBack, design: designP, bad: savedBad, title: faces.length ? "Saved" : "Saved · the words", lines: savedLines });   // (CES1: the card after every Save)
-      charmEditApprove(poolId, by);   // (SAVEAPPROVES: the Save is the approval)
+      for (const id of ear ? savedPids : [poolId]) charmEditApprove(id, by);   // (SAVEAPPROVES: the Save is the approval; EARTABS: of each earring it saved)
       return { out: { saved: faces, records } };
     };
     try {
@@ -12394,15 +12425,15 @@ const Engrave = window.Engrave = (() => {
         if (host) host.addEventListener("cancel", keepOpen);
         // (TYPEWORDS: what the repair found is said over the work as it opens: a line, not a dialog)
         if (!again && repair.said.length) setTimeout(() => { try { const cur = CE.current; if (cur && cur.ctx && typeof cur.ctx.say === "function") cur.ctx.say([...new Set(repair.said)].join(" · "), 9000); } catch (_) { /* the Layers say it too */ } }, 60);
-        if (t._repo === undefined) { try { t._repo = await charmEditRepo(poolId, charm, sp, sku, order); } catch (_) { t._repo = null; } }   // (REPOEDIT: the repository entry this piece is, told to the editor once)
-        try { res = await CharmEditorHub.editor(Object.assign({ title: sku, subtitle, faces: again ? again.faces : docs, startFace: again ? again.face : startFace, fonts, textToPaths: charmEditText, lockRoles: ["cut"], back, host, check, hold: true }, t._repo ? { repo: t._repo } : {}, draft ? { autosave: draft.autosave } : {}, again ? { base: docs, notice: again.notice } : draft && draft.offer ? { offer: draft.offer, base: docs } : {}), content); }   // (CETEXT: the words open unselected, as everything does: a picture imported first goes into the charm's outline, not into the words' box; a click on them shows their controls)
+        if (t._repo === undefined) { try { t._repo = await charmEditRepo(poolId, charm, sp, sku, order); if (ear && t._repo && !t._repo.why) t._repo.ear = { front: ear.slot.front.pid, back: ear.slot.back.pid }; } catch (_) { t._repo = null; } }   // (REPOEDIT: the repository entry this piece is, told to the editor once; EARTABS: the earring of each tab)
+        try { res = await CharmEditorHub.editor(Object.assign({ title: sku, subtitle, faces: again ? again.faces : docs, startFace: again ? again.face : startFace, fonts, textToPaths: charmEditText, lockRoles: ["cut"], back, host, check, hold: true }, ear ? { faceNames: ear.names, linkFaces: false } : {}, t._repo ? { repo: t._repo } : {}, draft ? { autosave: draft.autosave } : {}, again ? { base: docs, notice: again.notice } : draft && draft.offer ? { offer: draft.offer, base: docs } : {}), content); }   // (CETEXT: the words open unselected, as everything does: a picture imported first goes into the charm's outline, not into the words' box; a click on them shows their controls)
         finally { if (host) setTimeout(() => host.removeEventListener("cancel", keepOpen), 0); }
         if (!res) return null;   // (Cancel, the ×, Esc, Back with nothing kept: nothing is written)
         const step = await CharmEditorHub.save(content, res, savePiece);   // (CEONE: the one save of the editor: for a piece, savePiece above)
         if (step && step.again) { again = step.again; continue; }   // (the plan says no after the check said yes, or the cloud kept nothing: the editor again on the work, never a save lost)
         return step ? step.out : null;
       }
-    } finally { if (tok) tok.after = afterShown; if (savingArt) { for (const id of t.poolIds) if (ART_SAVES.get(String(id)) === savingArt) ART_SAVES.delete(String(id)); savingArt.end(); } if (wentBack) charmEditBack(t); }
+    } finally { if (tok) tok.after = afterShown; if (savingArt) { for (const id of allPids) if (ART_SAVES.get(String(id)) === savingArt) ART_SAVES.delete(String(id)); savingArt.end(); } if (wentBack) charmEditBack(t); }
   }
   /* SAVEAPPROVES (Paul, 28 Nov 2026, order 4238855149, Set-1 2026-11-24 refused for the laser: "When a person presses the Save blue button inside the charm editor that is the equivalent of an approval. You do not
      ask the user to approve it again after that the Save blue button does the same thing as an approval. It updates everything it puts the engraving everywhere"): after a piece's Save, every face of it that
@@ -12441,7 +12472,8 @@ const Engrave = window.Engrave = (() => {
   const draftUngz = async b64 => { const bin = atob(b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream("gzip"))).text(); };
   const draftClock = at => { const d = new Date(at), hm = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); return d.toDateString() === new Date().toDateString() ? hm : d.toLocaleDateString() + " " + hm; };
   /** The draft session of one piece: { autosave (opts.autosave), drop(), offer (opts.offer | null) }. baseAt: the piece's saved art stamp the draft starts from. */
-  async function charmDraftOpen(poolId, by, baseAt) {
+  async function charmDraftOpen(poolId, by, baseAt, o) {
+    const earTabs = !!(o && o.ear);   // (EARTABS: a draft of an earring pair holds its Left and Right tabs; it is offered only to an editor opened the same way, never as a piece's Front and Back)
     let busy = Promise.resolve(), dead = false;
     const call = body => api("charmNestLibrary", Object.assign({ poolId }, body), { quiet: true });
     const drop = () => { const p = busy.catch(() => null).then(() => call({ op: "artDraftDrop", by })); busy = p.catch(() => null); return p; };
@@ -12450,7 +12482,7 @@ const Engrave = window.Engrave = (() => {
         if (dead) return Promise.resolve(Date.now());
         if (!faces) return drop().then(() => 0);
         const p = busy.catch(() => null).then(async () => {
-          const gz = await draftGz(JSON.stringify({ v: 1, faces }));
+          const gz = await draftGz(JSON.stringify(Object.assign({ v: 1, faces }, earTabs ? { ear: true } : {})));
           if (gz.length > 5500000) throw Object.assign(new Error("too large"), { final: true, say: "Draft too large to keep in the cloud" });
           const r = await call({ op: "artDraftPut", by, baseAt, draft: gz });
           if (!r || !r.ok) throw Object.assign(new Error((r && r.error) || "the draft was not kept"), { final: !!(r && r.status === 400) });
@@ -12465,7 +12497,7 @@ const Engrave = window.Engrave = (() => {
       const g = await call({ op: "artDraftGet", full: true }), d = g && g.draft;
       if (d && d.data) {
         const doc = JSON.parse(await draftUngz(d.data)), who = d.by || "someone", when = draftClock(d.at), mine = who === by, stale = Number(d.baseAt || 0) !== Number(baseAt || 0);
-        if (doc && doc.faces && typeof doc.faces === "object") offer = {
+        if (doc && doc.faces && typeof doc.faces === "object" && !!doc.ear === earTabs) offer = {
           faces: doc.faces,
           title: stale ? "Unsaved work from before a newer save" : "Unsaved Charm Editor work",
           text: stale ? `This piece's artwork was saved again since the unsaved Charm Editor work from ${when} (by ${who}) was started. Open that work anyway, or discard it?`

@@ -13,6 +13,8 @@
  *   CharmEditor.open(opts) -> Promise<result | null>       null when the person cancels (Cancel, the ×, Esc with nothing selected); asked first when there are changes
  *     opts.title, opts.subtitle      "CALENDAR 86188 · SS" / "order 4213955608 · piece 2 of 3"
  *     opts.faces                     { front?: FaceDoc, back?: FaceDoc }     opts.startFace 'front' | 'back'
+ *     opts.faceNames                 { front, back } the tab names (EARTABS, Paul 2 Dec 2026: an earring pair opens as 'Left' / 'Right', one earring on each tab); default Front / Back
+ *     opts.linkFaces                 false: the two tabs are two charms (an earring pair), so a cut line changed on one is never made on the other (SHAREDSHAPE is for the faces of ONE charm)
  *     opts.fonts                     [{ key, name }]                         the first is the default for new text
  *                                    (CETEXT, Paul 28 Oct 2026: "I also don't see a way to change the text style and font style and alphabet style inside the charm editor") a font may
  *                                    also say { family (a CSS font-family: its name in the Font menu is drawn in the font itself, as the engraving card's drop-down draws it), kind ("cursive",
@@ -1922,6 +1924,10 @@ dialog.ce-layer.ce-layer::backdrop{ background:transparent; backdrop-filter:none
     }
     if (!S.faces.front && !S.faces.back) S.faces.front = { face: 'front', frame: { x0: 0, y0: 0, wPt: 72, hPt: 72 }, items: [], base: [], docIn: {} };
     S.face = S.faces[opts.startFace] ? opts.startFace : S.faces.front ? 'front' : 'back';
+    // (EARTABS: the tab names: an earring pair's two charms are Left and Right; every other piece's two faces Front and Back)
+    const FN = { front: (opts.faceNames && typeof opts.faceNames.front === 'string' && opts.faceNames.front.trim()) || 'Front', back: (opts.faceNames && typeof opts.faceNames.back === 'string' && opts.faceNames.back.trim()) || 'Back' }, fname = f => FN[f === 'back' ? 'back' : 'front'];
+    S.linkFaces = opts.linkFaces !== false;
+    S.faceNames = FN;   // (the panels name the artboards with it: charm-nest-ce-ai-panels.js)
     { const f = S.faces[S.face].frame; S.textSize = clamp(Math.round(Math.min(f.wPt, f.hPt) / 9 * 2) / 2, 3, 24); }
     try { const v = root.localStorage && root.localStorage.getItem('ce.dock'); if (v === '0') S.dock = false; } catch (e) { /* storage blocked: the panel opens */ }
     if (root.innerWidth && root.innerWidth <= 900) S.dock = false;
@@ -2009,7 +2015,7 @@ dialog.ce-layer.ce-layer::backdrop{ background:transparent; backdrop-filter:none
     const P0 = aiPrefs();
     rootEl.dataset.ui = P0.ui; rootEl.dataset.canvas = P0.canvas;
     let AIS = null;   // (charm-nest-ce-ai-shell.js mounted on this workspace: the menu bar, the right-click menus, Illustrator's keys)
-    const docTab = f => `<button type="button" data-face="${f}" role="tab"${S.faces[f] ? '' : ' disabled'} title="${esc(title)} · ${f === 'back' ? 'Back' : 'Front'}"><span class="ce-dt__n">${esc(title)}</span>: ${f === 'back' ? 'Back' : 'Front'}<span class="ce-dt__z" data-dtz="${f}"></span></button>`;
+    const docTab = f => `<button type="button" data-face="${f}" role="tab"${S.faces[f] ? '' : ' disabled'} title="${esc(title)} · ${esc(fname(f))}"><span class="ce-dt__n">${esc(title)}</span>: ${esc(fname(f))}<span class="ce-dt__z" data-dtz="${f}"></span></button>`;
     const FS = [6, 7, 8, 9, 10, 11, 12, 14, 18, 21, 24, 36, 48, 60, 72];
     rootEl.innerHTML = `
 <div class="ce-win" tabindex="-1" role="dialog" aria-modal="true" aria-label="${esc(title)}">
@@ -2160,7 +2166,7 @@ dialog.ce-layer.ce-layer::backdrop{ background:transparent; backdrop-filter:none
     <div class="ce-abnav" role="group" aria-label="Artboard navigation">
       <button type="button" data-ai-face="first" title="First" aria-label="First artboard"><svg viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><path d="M2 1.5v7M8 1.5 4 5l4 3.5Z" fill="currentColor" stroke="currentColor" stroke-width=".9"/></svg></button>
       <button type="button" data-ai-face="prev" title="Previous" aria-label="Previous artboard"><svg viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><path d="M7 1.5 3 5l4 3.5Z" fill="currentColor"/></svg></button>
-      <button type="button" class="ce-abnav__cur" data-ai-face="toggle" title="The face shown: Front or Back" aria-label="Artboard"><span data-ai-facename>1 Front</span><i class="ce-caret"></i></button>
+      <button type="button" class="ce-abnav__cur" data-ai-face="toggle" title="The face shown: ${esc(fname('front'))} or ${esc(fname('back'))}" aria-label="Artboard"><span data-ai-facename>1 ${esc(fname('front'))}</span><i class="ce-caret"></i></button>
       <button type="button" data-ai-face="next" title="Next" aria-label="Next artboard"><svg viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><path d="M3 1.5 7 5l-4 3.5Z" fill="currentColor"/></svg></button>
       <button type="button" data-ai-face="last" title="Last" aria-label="Last artboard"><svg viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><path d="M8 1.5v7M2 1.5 6 5l-4 3.5Z" fill="currentColor" stroke="currentColor" stroke-width=".9"/></svg></button>
     </div>
@@ -2170,8 +2176,8 @@ dialog.ce-layer.ce-layer::backdrop{ background:transparent; backdrop-filter:none
   </footer>
   <aside class="ce-dock" aria-label="Layers">
     <div class="ce-dock__tabs" role="tablist">
-      <button class="ce-dock__tab" type="button" data-face="front" role="tab"${S.faces.front ? '' : ' disabled'}>Front<b data-count="front">0</b></button>
-      <button class="ce-dock__tab" type="button" data-face="back" role="tab"${S.faces.back ? '' : ' disabled'}>Back<b data-count="back">0</b></button>
+      <button class="ce-dock__tab" type="button" data-face="front" role="tab"${S.faces.front ? '' : ' disabled'}>${esc(fname('front'))}<b data-count="front">0</b></button>
+      <button class="ce-dock__tab" type="button" data-face="back" role="tab"${S.faces.back ? '' : ' disabled'}>${esc(fname('back'))}<b data-count="back">0</b></button>
       <button class="ce-dock__x" type="button" data-act="dock" aria-label="Fold the layers away" title="Fold the layers away">&raquo;</button>
     </div>
     <div class="ce-pane__bar">
@@ -2236,7 +2242,7 @@ dialog.ce-layer.ce-layer::backdrop{ background:transparent; backdrop-filter:none
       const A = S.faces[f]; if (!A) return;
       const now = cutLeaves(A.items, geo), was = A._cuts; A._cuts = now;
       const g = f === 'front' ? 'back' : 'front', B = S.faces[g];
-      if (!B || !was || !A.toCharm || !B.toCharm) return;
+      if (!S.linkFaces || !B || !was || !A.toCharm || !B.toCharm) return;   // (EARTABS: two charms, never one coin)
       const moved = [], gone = [];
       for (const [id, e] of now) { const w = was.get(id); if (!w || w.it !== e.it || mkey(w.P) !== mkey(e.P)) moved.push(id); }
       for (const id of was.keys()) if (!now.has(id)) gone.push(id);
@@ -2975,7 +2981,7 @@ dialog.ce-layer.ce-layer::backdrop{ background:transparent; backdrop-filter:none
         $$('[data-tsize]').forEach(el => el.classList.toggle('is-on', Math.abs(+el.dataset.tsize - sz) < 1e-6));
       }
       $$('[data-refpt]').forEach(el => { const on = el.dataset.refpt === S.ref.join(','); el.classList.toggle('is-on', on); el.setAttribute('aria-checked', String(on)); });
-      const fn = $('[data-ai-facename]'), fl = (S.face === 'back' ? '2 Back' : '1 Front'); if (fn.textContent !== fl) fn.textContent = fl;
+      const fn = $('[data-ai-facename]'), fl = (S.face === 'back' ? '2 ' + fname('back') : '1 ' + fname('front')); if (fn.textContent !== fl) fn.textContent = fl;
       const has = ['front', 'back'].filter(f => S.faces[f]);
       for (const b of $$('[data-ai-face]')) { const a = b.dataset.aiFace; b.disabled = a === 'toggle' ? has.length < 2 : (a === 'first' || a === 'prev') ? S.face === has[0] : (a === 'next' || a === 'last') ? S.face === has[has.length - 1] : false; }
       $$('[data-face]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.face === S.face)));
@@ -4186,7 +4192,7 @@ dialog.ce-layer.ce-layer::backdrop{ background:transparent; backdrop-filter:none
       const box = doc.createElement('div'); box.className = 'ce-ask ce-refuse';
       const title = no.title || 'Not saved yet';
       box.innerHTML = `<div class="ce-ask__card" role="alertdialog" aria-modal="true" aria-label="${esc(title)}"><h3>${esc(title)}</h3>`
-        + `<ul class="ce-refuse__list">${lines.map(l => `<li>${l.face ? `<b>${l.face === 'back' ? 'Back' : 'Front'}</b> · ` : ''}${esc(l.text)}</li>`).join('')}</ul>`
+        + `<ul class="ce-refuse__list">${lines.map(l => `<li>${l.face ? `<b>${esc(fname(l.face))}</b> · ` : ''}${esc(l.text)}</li>`).join('')}</ul>`
         + `<p>${esc(no.text || 'Everything you made is still here. Change or delete what is listed, then press Save again.')}</p><div class="ce-ask__b"><button class="ce-btn ce-btn--ink" type="button" data-ask="yes">Keep editing</button>${no.proceed && r ? `<button class="ce-btn ce-btn--gold" type="button" data-ask="go">${esc(String(no.proceed))}</button>` : ''}</div></div>`;
       win.appendChild(box);
       S.ask = { done: () => { if (!S.ask) return; S.ask = null; box.remove(); try { win.focus({ preventScroll: true }); } catch (e) { /* fine */ } } };

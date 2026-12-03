@@ -132,11 +132,14 @@
   async function drawingNow(cur, id) {
     const CM = root.CharmNestCeMasters, CP = root.CharmNestCustomPool, D = root.CharmNestDesigns, P = root.CharmNestPDF;
     if (!CM || !CP || !D || !P || typeof D.leaves !== 'function') throw new Error('the page has not finished loading: reload it');
-    const res = cur.result(), front = res && res.faces && res.faces.front;
-    if (!front || !Array.isArray(front.items)) throw new Error('the front of the charm is not open here');
+    /* EARTABS (Paul, 2 Dec 2026): an earring pair opens with its Left and Right earrings as the editor's two tabs (id.ear: the earring of each tab). The repository's drawing is the one the tab SHOWN
+       holds: the left as drawn, the right turned back from its mirror image below (mirroredPiece), since the repository keeps the design as drawn and makes every pair from it */
+    const tab = id.ear && cur && typeof cur.face === 'function' && cur.face() === 'back' ? 'back' : 'front', piece = id.ear ? id.ear[tab] : id.piece;
+    const res = cur.result(), front = res && res.faces && res.faces[tab];
+    if (!front || !Array.isArray(front.items)) throw new Error(id.ear ? `the ${tab === 'back' ? 'right' : 'left'} earring is not open here` : 'the front of the charm is not open here');
     const items = charmParts(front.items);
     if (!items.length) throw new Error('nothing of the charm is left on its front');
-    const face = Object.assign({}, front, { items });
+    const face = Object.assign({}, front, { items, face: 'front' });   // (EARTABS: the Right tab's charm is read as a front, as every repository drawing is)
     const design = CM.model.designOf({ faces: { front: face } }, { name: id.sku, faces: { front: face }, source: { kind: 'master', sku: id.sku } }, whoNow());
     let d2 = { name: id.sku, faces: { front: design.faces.front } };
     if (Array.isArray(front.toCharm)) {
@@ -149,7 +152,7 @@
     let c = read.charm;
     /* EARPAIR (Paul, 30 Nov 2026): opened from the right earring of a pair, the editor shows the mirror image of the design; the repository keeps the design as drawn, so it is turned back first
        (every pair is made from it again: its left as drawn, its right mirrored) */
-    if (mirroredPiece(id.piece)) { const Pr = root.CharmNestPair; if (!Pr || typeof Pr.mirrorOf !== 'function') throw new Error('the earring pair module did not load: reload the page'); c = Object.assign(Pr.mirrorOf(c), { thumb: '' }); }
+    if (mirroredPiece(piece)) { const Pr = root.CharmNestPair; if (!Pr || typeof Pr.mirrorOf !== 'function') throw new Error('the earring pair module did not load: reload the page'); c = Object.assign(Pr.mirrorOf(c), { thumb: '' }); }
     let thumb = c.thumb || ''; if (!thumb && typeof P.thumbnail === 'function') { try { thumb = await P.thumbnail(c, 168); } catch (_) { thumb = ''; } }
     return { charm: c, parsed: read.parsed, thumb, widthPt: c.widthPt, heightPt: c.heightPt, drawnPt: c.drawnPt || null };
   }
