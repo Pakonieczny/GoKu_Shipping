@@ -245,7 +245,11 @@
    *  clear sent from here lands) is never shown: its line shows the Vector design, in the same tick. */
   function plainNow(poolId) {
     const pj = jobsOf(poolId), js = [pj.front, pj.back].filter(Boolean), charm = safe(() => host.charmOf && host.charmOf(poolId), null);
-    return !!charm && js.length > 0 && js.every(j => j.state === 'none' || j.state === 'skipped') && !editKey(charm, 'front') && !editKey(charm, 'back') && !faceAdds(charm, 'front') && !backAdds(charm);
+    // (EARUNDO, Paul 2 Dec 2026, order 4260276309: an earring's Charm Editor edit undone kept its edited picture everywhere: an earring has no engraving job (never engraved), so "no job"
+    //  read as "not plain" and the cloud's last picture won. An earring (its pool row says Left or Right) with no edit of its own on its row and none on its charm is plain)
+    const rows = safe(() => (host.poolRows ? host.poolRows(poolId) : []), []) || [];
+    const ear = !js.length && rows.some(r => r && (r.side === 'L' || r.side === 'R')) && !rows.some(r => r && r.artEdit && typeof r.artEdit === 'object' && Object.values(r.artEdit).some(Boolean));
+    return !!charm && (js.length > 0 ? js.every(j => j.state === 'none' || j.state === 'skipped') : ear) && !editKey(charm, 'front') && !editKey(charm, 'back') && !faceAdds(charm, 'front') && !backAdds(charm);
   }
   /** Which picture a piece shows: { kind: 'local', sig, st, made } | { kind: 'cloud', made } | null. A cloud picture drawn by an older drawing than this page's never wins over this page's own. */
   function pick(poolId) {
@@ -395,13 +399,15 @@
   const short = (made, st) => !!(made && st && Array.isArray(made.faces) && Array.isArray(st.faces) && made.faces.length < st.faces.length);
   function sweep() {
     sweepT = 0; IDX = null;
-    const ids = new Set([...index().keys(), ...touched]); touched.clear();
+    const saved = new Set(touched), ids = new Set([...index().keys(), ...touched]); touched.clear();   // (EARUNDO: the pieces this page was told just changed (a save here))
     const moved = [], states = new Map();
     for (const id of ids) {
       const st = stateOf(id), sig = st ? st.sig : '', prev = SIGS.get(id); states.set(id, st);
       if (UNSENT.has(id) && known(id)) { UNSENT.delete(id); if (sig) want(id, true); }   // (PREMADE: pooled since: its picture goes now)
       if (prev === undefined) {
         SIGS.set(id, sig);
+        // (EARUNDO: a piece this page just saved back to plain, seen here for the first time (the page was opened after its edit), whose cloud picture still shows the edit: that picture goes)
+        if (!sig && saved.has(id) && !isQuiet(id) && cloudOf(id) && known(id)) { mine.add(id); want(id, false); moved.push(id); continue; }
         if (!sig || isQuiet(id)) continue;
         // (first seen on this page: sent only when the cloud has no picture of it while its row is held here, or the cloud's was sent from here and is older: never over another computer's)
         const made = cloudOf(id);
