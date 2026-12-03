@@ -290,6 +290,9 @@
   /** The charm to draw for `o`: the piece's pool charm, else the master drawing of its design (when that has been read). */
   function charmAny(o) {
     const c = charmFor(o); if (c) return c;
+    // (EARTHUMB, Paul 2 Dec 2026, order 4260276309: the right earring saved in the Charm Editor read "No vector available" in its order window: its run is carried by the cloud, so this page holds no
+    //  pool charm for it, and an earring has no engraving job to find its line by. The caller that holds the piece's charm as saved (charm-nest-made-thumb.js: host.charmOf) hands it in)
+    if (o && o.charm && Array.isArray(o.charm.members) && o.charm.members.length) return o.charm;
     const row = (o && o.row) || (o && o.job && o.job.row) || null, e = row ? masterOf(row) : null;
     return e && e.status === 'ready' ? e.charm : null;
   }

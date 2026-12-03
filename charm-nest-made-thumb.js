@@ -119,7 +119,7 @@
   //  pool id, so the picture was the back alone after its retries; that face is framed from the piece's own engraving job, which knows the charm and its turn)
   const frameOf = (poolId, t) => safe(() => {
     const E = EP(); if (t.job) return E.frameFor({ job: t.job, face: t.face });
-    const F = E.frameFor({ row: { poolIds: [poolId] }, face: t.face }); if (F && F.box) return F;
+    const F = E.frameFor({ row: { poolIds: [poolId] }, face: t.face, charm: safe(() => host.charmOf && host.charmOf(poolId), null) }); if (F && F.box) return F;   // (EARTHUMB: the piece's charm as saved when the page holds no pool charm for it)
     // (FRONTART, Paul 13 Nov 2026: "Why is the front engraving not showing up in the thumbnails"): a job's frame is always ITS face (frameFor reads the face from the job), so the back's job asked for the front gave the back's bare outline: the front was drawn blank on every
     //  piece not on a sheet. The face is framed from the piece's own charm (its preview), never from another face; a piece whose charm is not here yet has its preview made and the boxes look again
     const pj = jobsOf(poolId), j = pj.front || pj.back, line = j && j.row && (j.row.parentRow || j.row);
