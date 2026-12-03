@@ -127,6 +127,17 @@ const R = require('./_engraveRealWorld.cjs');
     check(`E4 Right only: the right earring written (${puts(Rt).length - r4}), the left NOT (${puts(L).length - l4}); right ${JSON.stringify(recR4)}, left still ${JSON.stringify(recL4)}; card "${said.replace(/\s+/g, ' ').slice(0, 120)}"`,
       puts(Rt).length - r4 >= 1 && puts(L).length === l4 && !!recR4 && recR4.n === 1 && !recR4.added.includes(recL3.added[0]) && JSON.stringify(recL4) === JSON.stringify(recL3) && /Right earring saved/.test(said), JSON.stringify({ recL4, recR4 }));
 
+    /* E4t · EARTHUMB: the live case of 2 Dec 2026 (order 4260276309): a page that holds no pool charm for the earring (its run carried by the cloud) still draws the saved earring's picture */
+    const e4t = await page.evaluate(Rt => {
+      const P = window.Pool, oc = P.charmOf, op = P.previewCharmOf, saved = window.CharmNestSavedCharms;
+      if (saved && !saved.has(Rt)) saved.set(Rt, oc.call(P, Rt));   // (as on that page: the save's charm kept in SAVEDNOW, no pool charm)
+      P.charmOf = function (id) { return String(id) === Rt ? null : oc.apply(this, arguments); };
+      if (op) P.previewCharmOf = function (id) { return String(id) === Rt ? null : op.apply(this, arguments); };
+      try { const MT = CharmNestMadeThumb, st = MT.stateOf(Rt), pic = st ? MT.pictureOf(Rt, st, { tile: 133, ar: 1.07, px: 117 }) : null; return { held: !!(MT.host().charmOf(Rt)), st: !!st, pic: !!(pic && pic.url) }; }
+      finally { P.charmOf = oc; if (op) P.previewCharmOf = op; }
+    }, Rt);
+    check(`E4t a page holding no pool charm for the right earring (its run carried by the cloud) still draws its saved picture (charm held as saved: ${e4t.held}, state ${e4t.st}, picture ${e4t.pic})`, e4t.held && e4t.st && e4t.pic, JSON.stringify(e4t));
+
     /* E5 · both */
     e = await open(L);
     const l5 = puts(L).length, r5 = puts(Rt).length, s5a = await all();
