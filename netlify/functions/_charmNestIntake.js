@@ -204,6 +204,10 @@ async function saveMarker(c, patch) { await fencedWrite(c.db, c.fence, [[c.db.co
 
 /* ═══ 4 · the gate (C5; bridge processPending) ═══ */
 const operatorStop = r => r.status === "stopped" && (r.stopKind === "operator" || r.stoppedBy === "stopped by the operator");
+/* NESTLOOP (Paul, 2 Dec 2026, order 4260276309: its earrings, placed on GF Draft 48 at 7:47 PM, read "Updating…" for ten minutes and more): a sheet's nestOwed mark is the REASON a nest was asked, never
+   cleared by the nest (_charmNestCmdExec.js NESTOWEDREAD); this pass asked a nest of every sheet still carrying it, so a draft whose pieces were all placed was nested again on each pass (a new
+   layout each time: a new nest, never done). A nest is asked only when the nest's own rule says one is owed: a piece not placed and not turned away, or a change since the last nest. */
+const owesNestNow = (s, run) => { try { return !!require("./_charmNestNest").owedNest(s, run || null, Date.now()).owed; } catch (_) { return !!s.nestOwed; } };
 const GATHER_NOW = { at: 0 }, GATHER_NOW_MS = 5 * 60000;   // (GATHER NOW: when this instance last put split orders back together)
 const waitsAtEnd = r => r.status === "running" && (r.step === "revalidate" || r.step === "labels" || r.step === "commit");   // (NOWCMD: the three steps behind the Etsy freshness gate)
 const parkedAt = (r, step) => r.status === "stopped" && (r.stopKind === "parked" || /^The cloud parked this run/.test(String(r.stoppedBy || ""))) && r.step === step;
@@ -548,7 +552,7 @@ async function passIntake(env) {
             const pl = await require("./_charmNestPlaceUnit").placeAll(Object.assign({}, env, { run: Object.assign({}, fr, { runId: c.runId }) }));
             summary.placed = (pl && pl.placed) || 0;
             const sh = await sheetsOfRun(c.db, c.runId), asked = [];
-            for (const s of (sh.sheets ? sh.sheets.values() : [])) if (s && s.nestOwed && !s.archived && !busySheet(s) && !s.setId) { await c.call({ op: "nestStart", runId: c.runId, sheetId: s.id, fresh: false, why: "New orders placed while the run waits at " + run.step }, `intake|nest|${s.id}|${num(s.contentRev)}`); asked.push(s.id); }
+            for (const s of (sh.sheets ? sh.sheets.values() : [])) if (s && owesNestNow(s, fr) && !s.archived && !busySheet(s) && !s.setId) { await c.call({ op: "nestStart", runId: c.runId, sheetId: s.id, fresh: false, why: "New orders placed while the run waits at " + run.step }, `intake|nest|${s.id}|${num(s.contentRev)}`); asked.push(s.id); }
             if (asked.length) summary.nestAsked = asked;
           }
         }
@@ -566,7 +570,7 @@ async function passIntake(env) {
         if (pl.gathered) {
           summary.gathered = pl.gathered;
           const sh = await sheetsOfRun(c.db, c.runId), asked = [];
-          for (const s of (sh.sheets ? sh.sheets.values() : [])) if (s && s.nestOwed && !s.archived && !busySheet(s) && !s.setId) { await c.call({ op: "nestStart", runId: c.runId, sheetId: s.id, fresh: false, why: "A split order was put back together on it" }, `intake|gather|${s.id}|${num(s.nestOwed)}`); asked.push(s.id); }
+          for (const s of (sh.sheets ? sh.sheets.values() : [])) if (s && owesNestNow(s, fr) && !s.archived && !busySheet(s) && !s.setId) { await c.call({ op: "nestStart", runId: c.runId, sheetId: s.id, fresh: false, why: "A split order was put back together on it" }, `intake|gather|${s.id}|${num(s.nestOwed)}`); asked.push(s.id); }
           if (asked.length) summary.nestAsked = asked;
         }
       }
