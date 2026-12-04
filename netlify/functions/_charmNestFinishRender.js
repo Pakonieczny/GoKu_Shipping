@@ -160,7 +160,8 @@ function roseCutsOf(sh, hist) {
   let cuts = roseCurrent(hist.cuts);
   const ownAny = sh.roseCutAt ? cuts.find(c => c.sheetId === (sh.id || sh.sheetId)) : null;
   if (ownAny) cuts = cuts.filter(c => (+c.revision || 0) <= (+ownAny.revision || 0));
-  const own = sh.roseCutAt && !(+sh.laserDoneAt > 0) ? ownAny : null;
+  // (RGOWN, Paul 4 Dec 2026: "Why are pieces being removed from a sheet after they're cut?": lasered or not, a sheet's own cut is never its history; its pieces are drawn as they are, as a Gold or Silver sheet's)
+  const own = ownAny;
   const prior = own ? cuts.filter(c => c !== own && (+c.revision || 0) < (+own.revision || 0)).sort((a, b) => (+b.revision || 0) - (+a.revision || 0))[0] : null;
   const profile = own ? parseJ(prior && prior.plan && prior.plan.profile) : parseJ(hist.stock && hist.stock.profileJson);
   return { cuts, own, profile };
@@ -228,7 +229,7 @@ function previewPng(sh, st, hist) {
     if (hist) { try { roseHistory(ctx, sh, hist, k); } catch (e) { /* the sheet is drawn without its history */ } }   // (RGHISTORY)
     ctx.strokeStyle = "rgba(176,86,63,.9)"; ctx.lineWidth = Math.max(1, 0.5 * k); ctx.strokeRect(0.5, 0.5, Wc - 1, Hc - 1);
     const byId = new Map((sh.charms || []).map(c => [c.id, c])), fronts = savedFronts(sh.backPool);
-    for (const p of sh.roseCutAt && +sh.laserDoneAt > 0 ? [] : sh.placements || []) {
+    for (const p of sh.placements || []) {   // (RGOWN: a Rose Gold sheet the laser cut keeps its pieces in its picture, as every other sheet)
       const c = byId.get(p.id); if (!c || !c.centerPt) continue;
       ctx.save(); ctx.translate(p.cxPt * k, p.cyPt * k); ctx.rotate((+p.angle || 0) * Math.PI / 180); if (p.scale) ctx.scale(p.scale, p.scale);
       const cx = c.centerPt[0], cy = c.centerPt[1], tx = (x, y) => [(x - cx) * k, (cy - y) * k];

@@ -159,9 +159,22 @@ async function prepare(ctx) {
       items = items.filter(c => placedIds.has(String(c.id)) || unit.has(String(c.id)));
       view.feedWait = [...new Set((view.feedWait || []).map(String).concat(later))];
     } }
-  const onSheet = new Set(items.map(c => c.id)), kept = view.placements.filter(p => onSheet.has(p.id));
+  const onSheet = new Set(items.map(c => c.id));
+  let kept = view.placements.filter(p => onSheet.has(p.id));
   view.nestInitial = kept.length ? kept.map(p => Object.assign({}, p)) : null;
   view.appendOnly = view.intakeAppend = !!view.nestInitial;   // (a saved layout that takes new pieces places them around itself, as the page's intake appends)
+  /* OFFMETAL (Paul, 4 Dec 2026: "the orca is overlapping ... completely unacceptable"): a piece held where it lies that covers metal the green line already took (or lies off the plate) is
+     placed again by this nest, on the metal that is there; every other piece stays exactly where it is (NestPlan.offMetalIds, the solver's own check) */
+  let offMetal = [];
+  if (kept.length && !whole) {
+    try { offMetal = NestPlan.offMetalIds(NestPlan.buildJob(view, env), Solver, { res: [4, 6, 8].includes(+S.settings.verifyRes) ? +S.settings.verifyRes : 6 }); } catch (e) { offMetal = []; }
+    if (offMetal.length) {
+      const off = new Set(offMetal);
+      view.placements = view.placements.filter(p => !off.has(String(p.id))); kept = kept.filter(p => !off.has(String(p.id)));
+      view.nestInitial = kept.length ? kept.map(p => Object.assign({}, p)) : null; view.appendOnly = view.intakeAppend = !!view.nestInitial;
+      try { console.log(`[nest] ${rec.fileBase || rec.id}: ${offMetal.length} piece(s) on metal the green line took or off the plate, placed again: ${offMetal.join(", ")}`); } catch (_) { /* a note only */ }
+    }
+  }
   const solverJob = NestPlan.buildJob(view, env);
   // NQ: the whole layout searches as 10K and 14K do (several careful searches side by side, each its own placing order, KEEPSEARCH, the least wasteful kept); a saved layout
   // that would lose none of its pieces by appending is searched too, in a slot of its own (altJob), so the whole layout never seats fewer of the pieces already on the sheet
@@ -184,7 +197,7 @@ async function prepare(ctx) {
   const meta = { charms: all.map(c => metaCharm(c, infoOf.get(c.id) ? flat(infoOf.get(c.id)) : null, c.pinned ? flat(c.pinned) : null)), feedWait: (view.feedWait || []).map(String), appendOnly: view.appendOnly,
     nestInitial: view.nestInitial ? view.nestInitial.map(flat) : null, noDrop, protectedIds: roseProtected ? (roseProtected.placements || []).map(p => String(p.id)) : [], topup: view.topup || null,
     stock: flat(Nest.stockFor(S, rec.metal, view)), usablePt2: Nest.usableArea(S, view), clearancePt: +S.settings.clearancePt || 0, maxFill: +S.settings.maxFill || 0.8, nospread: S.settings.nospread !== "off",
-    missing, verifyRes: [4, 6, 8].includes(+S.settings.verifyRes) ? +S.settings.verifyRes : 6 };
+    missing, verifyRes: [4, 6, 8].includes(+S.settings.verifyRes) ? +S.settings.verifyRes : 6, ...(offMetal.length ? { offMetal } : {}) };
   if (whole) Object.assign(meta, { whole: true, seated, altSlot, altNestInitial: alt ? alt.lockedPlacements.filter(p => seated.includes(p.id)).map(flat) : null });
   return { input: Object.assign({ v: 1, jobId: job.id, sheetId: rec.id, metal: rec.metal, n, keepMax: keep ? keep.max : 0, job: packJob(solverJob), meta }, alt ? { alt: packJob(alt), altSlot } : {}), n, keep, items: items.length, missing, feedWait: meta.feedWait, solverJob, altJob: alt };
 }
