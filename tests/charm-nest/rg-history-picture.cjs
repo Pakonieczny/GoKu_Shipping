@@ -4,6 +4,8 @@
 //   1  the 22 Nov sheet (its own line cut): the 18 Nov pieces are grey left of its line; nothing grey right of 18 Nov's line where its own pieces are; both green lines drawn
 //   2  a sheet of no stock (no history) is drawn as before: no grey, no green
 //   3  the writer reads the stock and its cuts and hands them to the picture
+//   4  RGOWN (Paul, 4 Dec 2026: "Why are pieces being removed from a sheet after they're cut?"): the same sheet once the laser marked it cut: its own cut is still no history (nothing grey right of
+//      18 Nov's line) and its own pieces are still drawn
 //   NODE_PATH=<deps> node tests/charm-nest/rg-history-picture.cjs  (OUT=<png> to keep the picture)
 'use strict';
 const fs = require('fs'), path = require('path');
@@ -32,6 +34,19 @@ let img = null; try { const { loadImage, createCanvas } = (() => { try { return 
     const plain = R.previewPng(Object.assign({}, sheet, { roseCutAt: 0 }), st, null), p2 = decode(plain, require('zlib'));
     let g2 = 0, gr2 = 0; for (let i = 0; i < p2.data.length; i += 4) { const c = [p2.data[i], p2.data[i + 1], p2.data[i + 2]]; if (isGrey(c)) g2++; if (isGreen(c)) gr2++; }
     ok('2 · a sheet of no stock is drawn as before: no grey, no green', g2 < 50 && gr2 === 0, { g2, gr2 });
+  }
+  if (px) {
+    // 4 · RGOWN: lasered, the sheet's own cut is still no history, and its pieces are still handed to the drawing
+    const lasered = Object.assign({}, sheet, { laserDoneAt: 1795500000000 });
+    const p4 = decode(R.previewPng(lasered, st, hist), require('zlib')), W4 = p4.width, k4 = W4 / st.wPt;
+    const at4 = (xmm, ymm) => { const x = Math.round(xmm / MM * k4), y = Math.round(ymm / MM * k4), i = (y * W4 + x) * 4; return [p4.data[i], p4.data[i + 1], p4.data[i + 2]]; };
+    const isGrey4 = c => Math.abs(c[0] - c[1]) < 12 && Math.abs(c[1] - c[2]) < 12 && c[0] < 245 && c[0] > 150;
+    let greyRight4 = 0; for (let x = 60; x < 98; x += 0.5) for (let y = 2; y < 48; y += 0.5) if (isGrey4(at4(x, y))) greyRight4++;
+    ok('4 · lasered: nothing grey where the sheet\'s own pieces stand (its own cut is no history)', greyRight4 < 50, { greyRight4 });
+    const src = fs.readFileSync(path.join(root, 'netlify/functions/_charmNestFinishRender.js'), 'utf8');
+    ok('4 · lasered: its pieces are drawn (no "laser cut: no pieces" branch)', !/roseCutAt && \+sh\.laserDoneAt > 0 \? \[\] : sh\.placements/.test(src) && !/const own = sh\.roseCutAt && !\(\+sh\.laserDoneAt > 0\)/.test(src));
+    const ui = fs.readFileSync(path.join(root, 'charm-nest-rose-ui.js'), 'utf8');
+    ok('4 · the page\'s plate history the same: a lasered sheet\'s own cut is no history', /const own=sh\.roseCutAt\?cuts\.find\(c=>c\.sheetId===sh\.sheetId\):null;/.test(ui));
   }
   const fin = fs.readFileSync(path.join(root, 'netlify/functions/_charmNestFinish.js'), 'utf8');
   ok('3 · the writer reads the stock and its cuts and hands them to the picture', /collection\("Charm_Nest_Rose_Stock"\)\.doc\(String\(X\.rec\.roseStockId\)\)[\s\S]{0,200}collection\("cuts"\)\.orderBy\("revision", "desc"\)/.test(fin) && /X\.Render\.previewPng\([\s\S]{0,300}X\.st, hist\)/.test(fin));
