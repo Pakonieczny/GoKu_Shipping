@@ -3152,6 +3152,33 @@ async function op_backInvalidate(b) {
     text: `${g.face === "front" ? "Front engraving" : "Engraving"} approval (${str(g.o.approvedBy, 60)}) taken back${why ? ": " + why : ""}`.slice(0, 200), data: { poolId: g.id, face: g.face, approvedAt: num(g.o.approvedAt), approvedBy: str(g.o.approvedBy, 80), why: why || null } })), "engraving withdrawn");
   return {ok:true};
 }
+/* RESTORE (Paul, 4 Dec 2026, order 4248686254 BEADY BUTTON on GF_Nov.27.26_Set-1_Sheet-1: its approved back was withdrawn when its art changed, nobody approved it again, and the sheet was cut
+   with no back for it; "Nothing should be reversed until the user presses the approve button": "Yes, restore it"). One withdrawn approval put back as it was: the same record (its words, its
+   files, who approved it and when), valid again and on its sheet's list of backs. Only when the record was withdrawn, holds an approval and its file, and its sheet still lists the piece and
+   holds no other approval of that face; otherwise nothing is written. Who restored it and the withdrawal it undid are kept on the record, and one line goes on the order's timeline. */
+async function op_backRestore(b) {
+  const id = b.poolId, face = b.face === "front" ? "front" : "back", by = str(b.by, 80).trim();
+  if (!isPoolId(id)) return { error: "poolId required", status: 400 };
+  if (!by) return { error: "who restores it is required", status: 400 };
+  const key = Faces.recKey(id, face); let r = null, label = "";
+  try { await db.runTransaction(async tx => {
+    const ref = col(BACK).doc(key), sn = await tx.get(ref); r = sn.exists ? sn.data() : null;
+    if (!r) throw Object.assign(new Error("no engraving record for this piece"), { status: 404 });
+    if (r.invalidated !== true) throw Object.assign(new Error("this approval was not withdrawn"), { status: 409 });
+    if (!(num(r.approvedAt) > 0) || !str(r.approvedBy, 80).trim() || !(r.outputs && r.outputs.ai && r.outputs.ai.path)) throw Object.assign(new Error("the record holds no approval with its file"), { status: 409 });
+    if (!isId(r.sheetId)) throw Object.assign(new Error("the record names no sheet"), { status: 409 });
+    const sr = col(SHEETS).doc(r.sheetId), ss = await tx.get(sr); if (!ss.exists) throw Object.assign(new Error("its sheet is gone"), { status: 409 });
+    const d = ss.data(), pool = d.backPool || [];
+    if (!(d.poolIds || []).includes(id)) throw Object.assign(new Error("its sheet no longer holds this piece"), { status: 409 });
+    if (pool.some(x => x && x.poolId === id && Faces.faceOf(x) === face)) throw Object.assign(new Error("its sheet already holds an approval for this face"), { status: 409 });
+    label = sheetLabel(d);
+    tx.set(ref, { invalidated: false, invalidatedAt: null, restoredAt: Date.now(), restoredBy: by, invalidatedWas: { at: num(r.invalidatedAt) || null, by: str(r.invalidatedBy, 80) || null, why: str(r.invalidatedWhy, 160) || null }, updatedAt: FV.serverTimestamp() }, { merge: true });
+    tx.set(sr, { backPool: pool.concat([sheetBack(Object.assign({}, r, { invalidated: false }))]), updatedAt: FV.serverTimestamp() }, { merge: true });
+  }); } catch (e) { return { error: e.message || String(e), status: e.status || 500 }; }
+  await stamp(() => [{ orderId: String(r.order || orderOfKey(id)), type: "note", at: Date.now(), by, station: "sorter", lineKey: lineOfCopy(id), id: `${key}-restored-${num(r.approvedAt)}`, sheetId: r.sheetId, sheet: label,
+    text: `${face === "front" ? "Front engraving" : "Engraving"} approval (${str(r.approvedBy, 60)}) restored`.slice(0, 200), data: { poolId: id, face, approvedAt: num(r.approvedAt), approvedBy: str(r.approvedBy, 80) } }], "engraving restored");
+  return { ok: true, poolId: id, face, sheetId: r.sheetId, approvedAt: num(r.approvedAt), approvedBy: str(r.approvedBy, 80) };
+}
 async function op_backList(b) {
   let q = col(BACK);
   if (b.sheetId) q = q.where("sheetId", "==", str(b.sheetId, 80)); else if (b.setId) q = q.where("setId", "==", str(b.setId, 80)); else if (b.runId) q = q.where("runId", "==", str(b.runId, 80)); else return { error: "sheetId, setId or runId required" };
@@ -5903,7 +5930,7 @@ function cancelCopy(r) {
 }
 const OPS = { ...RoseStock, ...Remnants.ops, nestDebugGet: op_nestDebugGet, laserDone: op_laserDone, laserDoneList: op_laserDoneList, findSheets: op_findSheets, listingPhotos:op_listingPhotos, getShapeGuidance:op_getShapeGuidance, putShapeGuidance:op_putShapeGuidance, laserStatus:op_laserStatus, archiveEmptySheet: op_archiveEmptySheet, sheetPdf: op_sheetPdf, arrivalRecord: op_arrivalRecord, getOrderDays: op_getOrderDays, startAgent: op_startAgent, getAgent: op_getAgent, customReadGet: op_customReadGet, customDecide: op_customDecide, ping: op_ping, lookupCharms: op_lookupCharms, putCharms: op_putCharms, renameCharm: op_renameCharm, listCharms: op_listCharms, putSheet: op_putSheet, sheetLayoutPatch: op_sheetLayoutPatch, manualClaim: op_manualClaim, listSheets: op_listSheets, getSheet: op_getSheet, getMany: op_getMany, changes: op_changes, getChanges: op_changes, backPreview: op_backPreview, deleteSheet: op_deleteSheet, purgeHistory: op_purgeHistory, restoreSheet: op_restoreSheet, putCalibration: op_putCalibration, getCalibration: op_getCalibration, startJob: op_startJob, getJob: op_getJob, stopJob: op_stopJob,
   masterPutIndex: op_masterPutIndex, masterEditorPut: op_masterEditorPut, masterGet: op_masterGet, masterGetMany: op_masterGetMany, masterList: op_masterList, masterPatch: op_masterPatch, masterPutFile: op_masterPutFile, masterListFiles: op_masterListFiles, masterRemoveFile: op_masterRemoveFile, masterRemoveSku: op_masterRemoveSku, masterRemoveSkus: op_masterRemoveSkus, startMaster: op_startMaster,
-  jobList: op_jobList, poolPut: op_poolPut, poolUpdate: op_poolUpdate, poolList: op_poolList, poolGet: op_poolGet, backPut: op_backPut, backInvalidate: op_backInvalidate, backList: op_backList, sandboxPut: op_sandboxPut, sandboxPullOrders: op_sandboxPullOrders, sandboxPullLimitSet: op_sandboxPullLimitSet, sandboxStatus: op_sandboxStatus, sandboxReset: op_sandboxReset, sandboxStream: op_sandboxStream,
+  jobList: op_jobList, poolPut: op_poolPut, poolUpdate: op_poolUpdate, poolList: op_poolList, poolGet: op_poolGet, backPut: op_backPut, backInvalidate: op_backInvalidate, backRestore: op_backRestore, backList: op_backList, sandboxPut: op_sandboxPut, sandboxPullOrders: op_sandboxPullOrders, sandboxPullLimitSet: op_sandboxPullLimitSet, sandboxStatus: op_sandboxStatus, sandboxReset: op_sandboxReset, sandboxStream: op_sandboxStream,
   setAllocate: op_setAllocate, setUpdate: op_setUpdate, setGet: op_setGet, setList: op_setList, runPut: op_runPut, runArchive: op_runArchive, runGet: op_runGet, runList: op_runList, history: op_history, releaseGet: op_releaseGet, releasePut: op_releasePut, bridgeLog: op_bridgeLog,
   cancelPut: op_cancelPut, cancelList: op_cancelList, cancelRestore: op_cancelRestore, cancelSweep: op_cancelSweep, sandboxCancel: op_sandboxCancel, cancelFates: op_cancelFates, timelineAdd: op_timelineAdd, timelineGet: op_timelineGet, shippedByUs: op_shippedByUs, shipUndo: op_shipUndo, cancelCheck: op_cancelCheck,
   listingSkus: op_listingSkus, aliasGet: op_aliasGet, aliasPut: op_aliasPut, listingKindPut: op_listingKindPut, noDesignGet: op_noDesignGet, noDesignPut: op_noDesignPut, noDesignDelete: op_noDesignDelete, optionMapGet: op_optionMapGet, optionMapPut: op_optionMapPut,

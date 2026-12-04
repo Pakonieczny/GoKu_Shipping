@@ -28,7 +28,7 @@ const PRODUCTION = new Set(words(`runPut runArchive runLinesAdd runLinesRetire p
   putCalibration archiveEmptySheet cancelFates timelineAdd startJob roseClaim roseRelease rosePlan roseRecordCut roseTakeOff roseReopen roseDemo partialClaim
   partialRelease partialUse partialPlan partialBackfill remnantMark remnantBackfill runCmdStep runCmdDone arrivalRecord`));
 
-const PRESS = new Set(words(`activityPut aliasPut artDraftDrop artDraftPut artPut bridgeLog browserBackupPut cancelPut cancelRestore cancelSweep computerReport
+const PRESS = new Set(words(`activityPut aliasPut artDraftDrop artDraftPut artPut backRestore bridgeLog browserBackupPut cancelPut cancelRestore cancelSweep computerReport
   customDecide customDelete customEtsySkuWrite customPiecePut customPut customReopen customSaveCommit customSaveIntent customSaveRepair customSheetPut
   deleteSheet designLog designPut editSkuEtsy engraveSyncPut etsyResume etsyStopNow flowApply keepOverrideUndo laserDone listingEtsySkuWrite listingKindPut
   madeThumbPut manualClaim masterEditorPut masterPatch masterPutFile masterPutIndex masterRemoveFile masterRemoveSku masterRemoveSkus noDesignDelete noDesignPut
