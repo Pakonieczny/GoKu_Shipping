@@ -210,7 +210,11 @@
       const all = ofRun(run.runId).filter(s => !/^superseded/.test(String(s.status || "")));
       return core.greenHomes(W.sheets, { green: n => { const p = W.page.get(n.id); return !!p && goldFamily(p.metal); }, rank: sid => { const st = all.find(s => s.setId === sid); return st ? [String(st.day || ""), +st.seq || 0] : ["~", Infinity]; },
         open: sid => { const st = all.find(s => s.setId === sid); return !!st && !(SR && SR.exempt(st)); }, matched: n => { const p = W.page.get(n.id); return p && p.autoMatched ? String(p.autoMatched) : null; },
-        fixed: n => { const p = W.page.get(n.id); if (!p || !inSetNow(p)) return null; const st = all.find(s => s.setId === p.setId); return (+p.laserDoneAt > 0 || (st && ((SR && SR.exempt(st)) || st.processReady || st.laserSetPending || st.laserDoneAt))) ? String(p.setId) : null; } });
+        fixed: n => { const p = W.page.get(n.id); if (!p || !inSetNow(p)) return null; const st = all.find(s => s.setId === p.setId); return (+p.laserDoneAt > 0 || (st && ((SR && SR.exempt(st)) || st.processReady || st.laserSetPending || st.laserDoneAt))) ? String(p.setId) : null; },
+        // (NOCUTSPLIT, Paul 4 Dec 2026, RG Draft 13: "a cut sheet should never be able to split an order"; one that did is split for good: a partner the laser cut, or one in a set committed
+        //  or completed (SetRules.exempt), is no set a green-line sheet can join, so it never holds it ("in no set yet: it joins their set once it forms"). The set check reads it the same way:
+        //  charm-nest-set-invariants.js, "a sheet the laser cut moves to no set: the order is split for good")
+        gone: n => { const p = W.page.get(n.id); if (!p) return false; if (+p.laserDoneAt > 0) return true; const st = inSetNow(p) ? all.find(s => s.setId === p.setId) : null; return !!(st && ((SR && SR.exempt(st)) || +st.laserDoneAt > 0)); } });
     }
     function formationOf(W, anchored, choices) {
       const core = W.SO.core;
@@ -294,7 +298,7 @@
         const home = h.home ? open.find(s => s.setId === h.home) || null : null, mates = h.partners.filter(i => { const q = W.page.get(i); return q && h.home && q.setId === h.home && !q.draft; });
         const mineOrders = [...new Set(mates.flatMap(i => h.orders[i] || []))].sort(), here = homeOf(p), tell = tellOf(W, [id].concat(mates));
         const splitSet = i => { const q = W.page.get(i); return q && q.setId && !q.draft ? setName(q.setId) : ""; }, splitDay = i => { const q = W.page.get(i), st = q && all.find(s => s.setId === q.setId); try { return st && st.day ? new Date(st.day + "T12:00:00").toLocaleDateString("locale" in V ? V.locale : "en-US", { month: "short", day: "numeric" }) : ""; } catch (_) { return (st && st.day) || ""; } };
-        const split = h.split.length ? `${sheetNameOf(p)} belongs to ${setName(h.home)} only: ${W.SO.core.splitWords ? W.SO.core.splitWords(h.split, { name: i => named([i])[0] || i, set: splitSet, day: splitDay }) : `${ordersWords([...new Set(h.split.flatMap(x => x.orders))].sort())} it shares with ${named(h.split.map(x => x.sheet)).join(", ")} ${h.split.flatMap(x => x.orders).length === 1 ? "ships" : "ship"} in two parts`} (a ${labelOf(p.metal)} sheet is in one set)` : "";
+        const split = h.split.length ? `${h.home ? `${sheetNameOf(p)} belongs to ${setName(h.home)} only: ` : ""}${W.SO.core.splitWords ? W.SO.core.splitWords(h.split, { name: i => named([i])[0] || i, set: splitSet, day: splitDay }) : `${ordersWords([...new Set(h.split.flatMap(x => x.orders))].sort())} it shares with ${named(h.split.map(x => x.sheet)).join(", ")} ${h.split.flatMap(x => x.orders).length === 1 ? "ships" : "ship"} in two parts`}${h.home ? ` (a ${labelOf(p.metal)} sheet is in one set)` : " (its other piece was cut already)"}` : "";
         if (inSetNow(p)) {
           if (here && h.home && h.home !== here.setId && !(+p.laserDoneAt > 0) && !(here.processReady || here.laserSetPending || here.laserDoneAt)) { p.greenAway = `Its orders are with the sheets of ${setName(h.home)}: a ${labelOf(p.metal)} sheet is in one set, so it leaves ${here.name || "this set"}`; continue; }
           if (here && mates.length && !basePolicy(p, here.seq, choices).include && !cannotJoin(p, ready)) p.cardinalPull = `Shares ${ordersWords(mineOrders, tell)} with ${named(mates).join(", ")}`;

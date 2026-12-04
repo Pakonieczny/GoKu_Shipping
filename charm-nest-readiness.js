@@ -150,7 +150,17 @@
    * after it, or moved to another set, is read as any other. */
   const overridden=s=>!!(s && s.laserOverride && +s.laserOverride.at>0 && (!s.laserOverride.setId || s.laserOverride.setId===s.setId) && !(held(s) && +s.laserHold.at>=+s.laserOverride.at));
   const cutBefore=s=>+s.laserDoneAt>0 || (s.processSeals || []).some(x=>x.how==='laserDone' && +x.at>0);
-  const completedBefore=s=>cutBefore(s) || overridden(s);
+  /* NOCUTSPLIT (Paul, 4 Dec 2026: "a cut sheet should never be able to split an order"): the Override approves a set as it stands, and its press is refused when the cut would split
+   * an order (_charmNestSplitGuard.js). A piece of one of its orders that lands OUTSIDE the set afterwards (on no sheet, or on a sheet of another set that is no known split) would be
+   * split by the cut all the same, so from then on the Override no longer counts as the sheet's approval: its own steps and its orders decide again, and the set leaves Laser cutting
+   * until the piece is with it (or that order is off it). Holds the Override released, and a piece listed twice, are read as the Override reads them. The server checks the orders of
+   * an overridden sheet not yet cut for this (charmNestLibrary.js productionReadiness asks by cutBefore); a record with no order report keeps its Override. */
+  const overrideSplit=s=>{
+    if(!overridden(s) || cutBefore(s) || !s.orderReadiness)return false;
+    const sid=s.id || s.sheetId;
+    return orderIds(s).some(id=>{const r=forSheet(s.orderReadiness[id],sid,setOf(s),s.metal);return !!(r && r.ready!==true && Array.isArray(r.blocks) && r.blocks.some(b=>b.key==='otherSheetNotReady' || (!b.sheetId && !(Array.isArray(b.sheetIds) && b.sheetIds.length) && b.key!=='doubled')));});
+  };
+  const completedBefore=s=>cutBefore(s) || (overridden(s) && !overrideSplit(s));
   function laserSheet(s){
     const report=sheet(s);
     return {...report,ready:report.included && (completedBefore(s) || report.ready)};
@@ -861,5 +871,5 @@
     if(!done && rules.applies && !rules.ok){e.nextText=sentence(rules.line);e.rules=rules;}
     return e;
   }
-  return {idsOf,orderIds,decisions,held,overridden,waitingPieces,lineMissing,isHand,handOf,setRules,sheet,set,cutBefore,completedBefore,laserSheet,laserGroup,setGate,approveBlock,softGap,softNote,setOf,orderReports,forSheet,pieces,issues,copyIds,orderBlockers,blockText,reviewReport,reviewHolds,filed,processStamps,STEP_LOG,STEPS_FROM,stepFacts,stepStamps,stepsRecord,stepTimes,seal,counter,explain,lookup:names,STEPS:STEPS.map(([key,label])=>({key,label})),stepKey,sheetLabel};
+  return {idsOf,orderIds,decisions,held,overridden,overrideSplit,waitingPieces,lineMissing,isHand,handOf,setRules,sheet,set,cutBefore,completedBefore,laserSheet,laserGroup,setGate,approveBlock,softGap,softNote,setOf,orderReports,forSheet,pieces,issues,copyIds,orderBlockers,blockText,reviewReport,reviewHolds,filed,processStamps,STEP_LOG,STEPS_FROM,stepFacts,stepStamps,stepsRecord,stepTimes,seal,counter,explain,lookup:names,STEPS:STEPS.map(([key,label])=>({key,label})),stepKey,sheetLabel};
 });

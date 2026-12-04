@@ -189,12 +189,18 @@
     const seen = []; for (const s of sheets) if (s.setId && !seen.includes(String(s.setId))) seen.push(String(s.setId));
     const rank = o.rank || (sid => seen.indexOf(sid)), open = o.open || (() => true), cmp = byRank(rank);
     const fixed = o.fixed || (s => (s.laserDone && s.setId ? String(s.setId) : null)), matched = o.matched || (s => (s.matched ? String(s.matched) : null));
+    // (NOCUTSPLIT, Paul 4 Dec 2026, RG Draft 13: a partner the laser has cut, or one in a set that is closed for good, is no set this sheet can still join: the orders it shares with it are
+    //  split for good, a known split, and they hold the sheet nowhere. o.gone(partner) says so; without it every partner counts as before)
+    const gone = o.gone || (() => false);
     for (const [id, h] of out) {
       const s = byId.get(id), own = s.setId ? String(s.setId) : null;
+      const away = h.partners.filter(c => gone(byId.get(c)) && String(byId.get(c).setId || '') !== own);
+      if (away.length) h.partners = h.partners.filter(c => !away.includes(c));
       h.sets = [...new Set(h.partners.map(c => byId.get(c).setId).filter(Boolean).map(String))].sort(cmp);
       const fx = fixed(s), mt = matched(s);
       h.home = fx || (mt && h.sets.includes(mt) ? mt : null) || (own && h.sets.includes(own) ? own : null) || h.sets.find(open) || own || null;
-      h.split = h.home ? h.partners.filter(c => String(byId.get(c).setId || '') !== h.home).map(c => ({ sheet: c, orders: h.orders[c].slice().sort() })) : [];
+      h.split = (h.home ? h.partners.filter(c => String(byId.get(c).setId || '') !== h.home) : []).concat(away).map(c => ({ sheet: c, orders: h.orders[c].slice().sort() }));
+      if (away.length) h.away = away.slice();
     }
     return out;
   }

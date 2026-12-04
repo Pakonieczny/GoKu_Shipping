@@ -36,6 +36,8 @@ dialog.ovDlg{width:min(620px,95vw)}
   function items(L) {
     const out = [], nums = (list, n) => list.slice(0, n).join(", ") + (list.length > n ? ` and ${list.length - n} more` : "");
     if (!L) return out;
+    // (NOCUTSPLIT, Paul 4 Dec 2026: "a cut sheet should never be able to split an order": an Override never sets an order's own pieces aside; the cloud refuses it and says why here first)
+    if (L.split && L.split.line) out.push(["It would split an order, so it cannot be cut", L.split.line]);
     if (L.engravings && L.engravings.n) out.push([`${plural(L.engravings.n, "engraving")} not approved`, `${nums(L.engravings.orders, 12)} · ${L.engravings.n === 1 ? "it is" : "they are"} not cut`]);
     for (const s of L.sheets || []) out.push([s.label, s.why]);
     if ((L.waits || []).length) out.push([`${plural(L.waits.length, "order")} with a piece not ready`, nums(L.waits, 12)]);
@@ -58,8 +60,10 @@ dialog.ovDlg{width:min(620px,95vw)}
       (doc.body || doc.documentElement).appendChild(d);
       let over = false;
       const end = yes => { if (over) return; over = true; state.changed = null; try { if (d.open) d.close(); } catch (_) { d.removeAttribute("open"); } d.remove(); resolve(yes); };
-      state.changed = () => { const ul = d.querySelector(".ovList"); if (ul) ul.innerHTML = listHtml(state.look, state.err); };
-      d.querySelector("[data-k=yes]").onclick = () => end(true);
+      const gate = () => { const b = d.querySelector("[data-k=yes]"), no = !!(state.look && state.look.split); if (b) { b.disabled = no; b.title = no ? "A cut sheet never splits an order" : ""; } };   // (NOCUTSPLIT)
+      state.changed = () => { const ul = d.querySelector(".ovList"); if (ul) ul.innerHTML = listHtml(state.look, state.err); gate(); };
+      d.querySelector("[data-k=yes]").onclick = () => { if (state.look && state.look.split) return; end(true); };
+      gate();
       d.querySelector("[data-k=no]").onclick = () => end(false);
       d.addEventListener("cancel", e => { e.preventDefault(); end(false); });
       try { d.showModal(); } catch (_) { d.setAttribute("open", ""); }
