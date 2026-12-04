@@ -243,8 +243,9 @@ async function partB(kit) {
     const off0 = await peekOf();
     check('B7b the back has no "Show front": none of the front\'s art is laid over it, HI is drawn in its blue', !off0.show && !off0.peek && off0.front === 0 && off0.n > 30, JSON.stringify({ off0 }));
     const fb = st.doc('Charm_Pool_Back', PID);
-    check('B8 the approved back is withdrawn in Engrave.artChanged\'s words: its record invalidated, the face fitted again and waiting for Approve, and the work area\'s note says so',
-      fb && fb.invalidated === true && after.approvedAt == null && after.state === 'review' && after.fitted && after.note.includes("This charm's back changed since the words were approved — fit the words again") && /^Back artwork saved for this piece/.test(after.note),
+    // (STANDS, Paul 4 Dec 2026: "if somebody changes the engraving, but never presses the approved button then the prior approval still stands")
+    check('B8 the approved back STANDS (its record is not withdrawn) while the face is fitted again and waits for Approve, and the work area\'s note says so',
+      fb && fb.invalidated !== true && after.approvedAt == null && after.state === 'review' && after.fitted && after.note.includes("This charm's back changed since the words were approved — fit the words again") && /^Back artwork saved for this piece/.test(after.note),
       JSON.stringify({ invalidated: fb && fb.invalidated, state: after.state, note: after.note }));
     const clear = await page.evaluate(([id, oldWords]) => {
       const j = __cb.backJob(id), G = CharmNestGeom, ch = Pool.charmOf(id), art = ch.artBack.map(s => G.transformSeg(G.transformSeg(s, j.view.M), j.view.R));
