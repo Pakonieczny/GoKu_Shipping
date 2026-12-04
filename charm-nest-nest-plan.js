@@ -318,12 +318,33 @@
     const mates = sh.placements.filter(p => locked.has(p.id) && !lifted.includes(p) && !fixed.has(p.id) && badKeys.has(key(p.id)) && !(byId.get(p.id)?.pinned && !byId.get(p.id)?.arrivalPin) && (area.get(key(p.id)) || 0) <= room);
     return mates.length && sh.placements.length - lifted.length - mates.length > 0 ? mates : [];
   }
+  /* WHOLEMOVE (Paul, 4 Dec 2026, order 4262023870: its unicorn did not fit on SS Set-3 Sheet 1 and went to SS Draft 25 alone, its other three pieces left behind: "any order whether it's
+     Custom or not that if it has several pieces on it and not all of those pieces fit on a given sheet then all of those pieces for a given order need to be put on the next sheet in line").
+     The pieces `turned` (ids) a sheet turned away while it kept its saved layout as it was (the cloud's NODROP, _charmNestNestSlot.js: a sheet in a set, released or approved): the SAVED
+     pieces of each of their orders on the sheet leave with them, so the whole order goes on to the next sheet in line (the writer's move-on, moveOn / finishOverflow). Custom or not; the
+     same exceptions as every lift of an order's saved pieces (orderMatesOf): never a protected Rose Gold piece or one a person pinned, never an order bigger than one sheet (its chunks fill
+     sheets one after another by design), never the last pieces of a sheet. Changes `sh` (placements, rejects, nestInitial) as keepOrdersWhole does. → the placements lifted */
+  function turnedAwayMates(sh, byId, turned, env) {
+    env = env || {};
+    if (!turned || !turned.length || !(sh.placements || []).length) return [];
+    const key = fnOf(env, "orderKey", orderKey), orderOf = id => { const c = byId.get(id); return c ? key(c) : id; };
+    const bad = new Set(turned.map(id => String(orderOf(String(id)))));
+    const locked = new Set(sh.placements.map(p => p.id)), fixed = new Set(((sh.roseProtected && sh.roseProtected.placements) || []).map(p => p.id));
+    const mates = orderMatesOf(sh, byId, bad, orderOf, locked, fixed, [], env);
+    if (!mates.length) return [];
+    const ids = new Set(mates.map(p => p.id));
+    sh.placements = sh.placements.filter(p => !ids.has(p.id));
+    sh.rejects = [...new Set((sh.rejects || []).concat([...ids]))];
+    if (sh.nestInitial) sh.nestInitial = sh.nestInitial.filter(q => !ids.has(q.id));
+    fnOf(env, "agent", () => null)({ metal: sh.metal }, "nest", `Orders kept whole: ${mates.length} saved piece(s) of ${new Set(mates.map(p => String(orderOf(p.id)))).size} order(s) leave with the piece(s) that did not fit — the order moves to the next sheet as one`);
+    return mates;
+  }
 
   return {
     CHARM_SCALE, CAREFUL_ANGLES, FEED_ORDERS, ORDER_ROOM, KEEP_MAX, GOLD_METALS, TIGHT_METALS,
     manualSize, carefulNest, orderKey, orderRank, gapFilling, orderSizes, turnOrder, activeCharms, nestItems, feedTurn,
     handLocks, withHandLocks, multiStartFor, buildJob, offMetalIds,
     searchCount, slotJob, keepPlan, keepOpts, pickOpts, keepResult, keepAgain, keepJob, keepNext, pickLayout, finalPick, resumeJob,
-    keepOrdersWhole, orderMatesOf
+    keepOrdersWhole, orderMatesOf, turnedAwayMates
   };
 });

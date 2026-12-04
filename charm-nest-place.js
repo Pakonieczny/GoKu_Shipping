@@ -464,7 +464,7 @@
      "breaks your rules" with a Rebuild that could not mend it. R16 says what to do instead: the WHOLE order passes on. gatherPlanRec finds each order whose Gold Filled or Sterling
      Silver pieces lie on two or more sheets of the run, where every one of those sheets may still give them up; the placement unit takes them off and places the order whole.
      A sheet gives them up when it is not cut (laser, green line), not recalled, not marked with a problem, not changed by hand now, not being nested, written or saved, and not in a set
-     that is committed, approved for laser cutting, labelled, sent or cut. Never a piece a person pinned by hand, a custom piece, or an order bigger than one sheet (its chunks fill
+     that is committed, approved for laser cutting, labelled, sent or cut. Never a piece a person pinned by hand, one made by hand, or an order bigger than one sheet (its chunks fill
      consecutive sheets by design). */
   const GATHER_BUSY = new Set(["nesting", "finishing", "queued", "saving"]);
   const lockedSet = x => !!x && !!(x.committedAt || x.processReady || x.laserSetPending || num(x.laserDoneAt) > 0 || String(x.status || "") === "labelled" || (x.labels && x.labels.pdf));
@@ -494,7 +494,7 @@
         if (!c || !c.poolId || !listed.has(String(c.poolId)) || c.excluded) continue;
         const oid = orderOf(c) || String(c.poolId).split("_")[0]; if (!/^\d{4,30}$/.test(oid)) continue;
         const k = oid + "|" + r.metal;
-        if ((c.pinned && !c.arrivalPin) || c.hand || c.custom || c.chunk) bad.add(k);
+        if ((c.pinned && !c.arrivalPin) || c.hand || c.chunk) bad.add(k);   // (WHOLEMOVE, Paul 4 Dec 2026: "whether it's Custom or not": a custom piece's order is gathered too)
         if (!byKey.has(k)) byKey.set(k, new Map());
         const m = byKey.get(k); if (!m.has(id)) m.set(id, []); m.get(id).push(String(c.poolId));
       }
