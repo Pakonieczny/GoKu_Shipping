@@ -96,7 +96,13 @@ module.exports = function (d) {
     return { ok: true, setId, name: got.set.name || "", day: got.set.day || "", approved: Readiness.overridden(got.set), engravings: { n: waiting.length, orders: [...new Set(waiting.map(x => String(x.id).split("_")[0]))], pieces: waiting.map(x => x.id).slice(0, 300) },
       sheets, waits: [...waits], holds: [...holds].map(([orderId, h]) => ({ orderId, why: h.why })), orders: orders.length, _: { orders, rows, runIds, gone } };
   }
-  async function setOverrideGet(b) { const r = await look(str(b.setId, 80)); if (!r.error) delete r._; return r; }
+  async function setOverrideGet(b) {
+    const setId = str(b.setId, 80), r = await look(setId); if (r.error) return r;
+    delete r._;
+    // NOCUTSPLIT: an order its cut would split is said before the password is asked; the press is refused for it all the same (setOverride)
+    if (typeof d.cutSplitRefusal === "function") { const split = await d.cutSplitRefusal([setId], []); if (split) r.split = { line: split.error, orders: (split.splits || []).map(x => x.orderId) }; }
+    return r;
+  }
 
   /** A run line of a released order, free of every hold (as Release Hold leaves it: _charmNestHoldRelease.js releaseLines). */
   function freed(k, cur, o) {
@@ -118,6 +124,10 @@ module.exports = function (d) {
     const setId = str(b.setId, 80), by = str(b.by, 80).trim(), dev = str(b.dev, 60);
     if (!by) return { error: "A name is needed for the record: sign in, then press Override again", status: 400 };
     const L = await look(setId); if (L.error) return L;
+    // NOCUTSPLIT (Paul, 4 Dec 2026: "a cut sheet should never be able to split an order. This should not be allowed."): the Override sets aside what a set waits for, never an order's own pieces.
+    // A set whose cut would split an order (one of its orders has a piece on a sheet outside it that is not cut, on no sheet, or not made yet) is refused, in words, whoever presses it
+    // (Order 4251306418, Nov 27 Set-1: its silver piece cut on Dec 3 by this Override while its Rose Gold piece was on RG Draft 13)
+    if (typeof d.cutSplitRefusal === "function") { const split = await d.cutSplitRefusal([setId], []); if (split) return split; }
     const { orders, rows, runIds, gone } = L._, at = Date.now();
     const mark = { id: `override-${setId}-${at}`, at, by, setId };
     const said = { engravings: L.engravings.n, pieces: L.engravings.pieces, sheets: L.sheets.map(x => `${x.label}: ${x.why}`).slice(0, 60), holds: L.holds.map(x => x.orderId).slice(0, 400), waits: L.waits.slice(0, 400) };

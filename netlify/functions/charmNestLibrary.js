@@ -406,7 +406,8 @@ async function productionReadiness(records,{tx=null,revs=null}={}) {
       seen.set(id,new Set([...had,...orders]));
     }
   };
-  const asking=[...new Set(records.filter(s=>!Readiness.completedBefore(s)).flatMap(Readiness.orderIds))];
+  // (NOCUTSPLIT: an overridden sheet not yet cut is asked too: a piece of its order placed outside its set since the Override takes that approval back, Readiness.overrideSplit)
+  const asking=[...new Set(records.filter(s=>!Readiness.cutBefore(s)).flatMap(Readiness.orderIds))];
   try{await crossRuns(asking);}catch(e){console.warn('[charmNestLibrary] the runs of these orders could not be read:',e && e.message);for(const o of asking)unverified.add(o);}
   const evidence=new Map(records.map(s=>[s.id || s.sheetId,s]));
   // an order whose pieces are not all on these sheets: the sheets that hold the rest are read too. A line that lost its pool ids is read by the ids the pool gives
@@ -430,7 +431,7 @@ async function productionReadiness(records,{tx=null,revs=null}={}) {
   }
   // a sheet that carries one of these orders can carry pieces of other orders whose lines are in another run: its engraving evidence is read there too, or its plain
   // pieces would read as undecided and the sheet as not ready (a failed read leaves them undecided, which holds the order back)
-  try{await crossRuns([...new Set(dependencies.filter(s=>!Readiness.completedBefore(s)).flatMap(Readiness.orderIds))]);}catch(e){console.warn('[charmNestLibrary] the runs of the other sheets\' orders could not be read:',e && e.message);}
+  try{await crossRuns([...new Set(dependencies.filter(s=>!Readiness.cutBefore(s)).flatMap(Readiness.orderIds))]);}catch(e){console.warn('[charmNestLibrary] the runs of the other sheets\' orders could not be read:',e && e.message);}
   /* A piece a person completed by hand (Review → Complete Order, or its QR label printed from Custom Orders) needs no sheet, whatever the run's copy of its line
      says. A run saves its lines when it pools and nests, not when a card is completed: its record can still say 'unmatched', 'held' or 'waiting' (a SKU no
      master has) long after the completion, and used to hold every sheet of the order back for a piece nobody can place (Paul, 5 Oct). The custom order's own
@@ -6141,9 +6142,47 @@ OPS.worldGet = op_worldGet; OPS.worldBuild = op_worldBuild; ["worldGet", "worldB
    learns of it from the feed (p:<order>, r:<run>) and the world built again (worldSoon, as after runLinesPatch); the computer that carries the run makes the pieces up through its intake. */
 { const HoldRelease = require("./_charmNestHoldRelease").make({ db, FV, col, prefix: () => PREFIX, marked: () => MARKED, fenceTx: tx => fenceTx(tx), liveParts, stamp, revTouch, feedOrders, ops: () => OPS });
   OPS.releaseAsk = HoldRelease.releaseAsk; OPS.releaseJobGet = HoldRelease.releaseJobGet; NO_GEN_BUMP.add("releaseJobGet"); WORLD_TRIGGERS.add("releaseAsk"); }
+/* NOCUTSPLIT (Paul, 4 Dec 2026: "a cut sheet should never be able to split an order. This should not be allowed."): the approval for laser cutting (approveGate) and the owner's Override
+   refuse a set whose cut would split an order (a piece of one of its orders on a sheet outside it that is not cut, on no sheet, or not made yet): _charmNestSplitGuard.js */
+const SplitGuard = require("./_charmNestSplitGuard");
+const splitGuard = SplitGuard.create({ db, col, str, isId, readOrderPieces, CANCELLED });
+const SPLIT_FIELDS = [...new Set(SLIM_SHEET.concat(["placements", "laserDoneAt", "archived", "runId", "setId", "setSeq", "draft", "solidIncluded", "metal", "metalLabel", "page", "sheetIndex", "fileBase", "folder"]))];
+/** NOCUTSPLIT: the order check's own blocks of pieces on NO sheet (orderReadiness, readinessRecords: a piece completed by hand, a line with nothing to cut and the custom orders' records
+ *  read as the Order check step reads them), per order, for the uncut sheets of a group: Map(orderId → [block]). */
+async function offSheetBlocks(members) {
+  const out = new Map(), uncut = (members || []).filter(m => m && !m.archived && !(num(m.laserDoneAt) > 0));
+  if (!uncut.length) return out;
+  for (const r of await readinessRecords(uncut.map(m => ({ ...m })))) for (const [oid, rd] of Object.entries(r.orderReadiness || {})) {
+    if (!rd || rd.ready !== false || !Array.isArray(rd.blocks)) continue;
+    for (const b of rd.blocks) if (b && !b.sheetId && !(Array.isArray(b.sheetIds) && b.sheetIds.length)) { const l = out.get(String(oid)) || []; if (!l.some(x => (x.poolId || x.lineKey) === (b.poolId || b.lineKey))) l.push(b); out.set(String(oid), l); }
+  }
+  return out;
+}
+/** NOCUTSPLIT: the refusal of an approval whose cut would split an order, or null. setIds: the sets being approved; looseIds: sheets approved in no set. A read that fails is logged and
+ *  answers null (the page's own checks and the other rules of this gate still stand). opt.onSheetsOnly (the Approve press, whose readiness seal already turns away a set with a
+ *  piece on no sheet): only pieces on other sheets are read; the Override, which skips that seal, reads both. */
+async function cutSplitRefusal(setIds, looseIds, opt = {}) {
+  try {
+    const groups = [];
+    for (const id of [...new Set(setIds || [])].filter(isId).slice(0, 20)) {
+      const sd = await col(SETS).doc(id).get(); if (!sd.exists) continue;
+      const set = sd.data() || {}; if (num(set.laserDoneAt) > 0) continue;
+      const ids = [...new Set((set.sheetIds || []).map(String))].filter(isId).slice(0, 300); if (!ids.length) continue;
+      const members = []; for (let i = 0; i < ids.length; i += 100) for (const x of await db.getAll(...ids.slice(i, i + 100).map(m => col(SHEETS).doc(m)), { fieldMask: SPLIT_FIELDS })) if (x.exists) members.push({ ...x.data(), id: x.id });
+      groups.push({ setId: id, name: set.name || (set.seq ? "Set " + set.seq : "This set"), members });
+    }
+    const loose = [...new Set(looseIds || [])].filter(isId).slice(0, 40);
+    for (let i = 0; i < loose.length; i += 100) for (const x of await db.getAll(...loose.slice(i, i + 100).map(m => col(SHEETS).doc(m)), { fieldMask: SPLIT_FIELDS })) if (x.exists && !x.data().archived) groups.push({ setId: null, name: sheetLabel(x.data()) || "This sheet", members: [{ ...x.data(), id: x.id }] });
+    for (const g of groups) {
+      const r = await splitGuard.check(g.members, { setId: g.setId || null, offSheet: opt.onSheetsOnly ? null : offSheetBlocks });
+      if (r.splits.length) return { error: SplitGuard.splitLine(r.splits, g.name), status: 409, refused: "orderSplit", setId: g.setId, splits: r.splits.slice(0, 40) };
+    }
+  } catch (e) { console.warn("[charmNestLibrary] NOCUTSPLIT: the orders of the sheets being approved could not be read (the other checks stand):", e && e.message); }
+  return null;
+}
 /* OVERRIDE (Paul, 23 Nov 2026): setOverride, the owner's approval of a set whatever it waits for, with his password (RepoAuth SETTINGS_OPS), every hold of its orders released; setOverrideGet, what it sets aside: _charmNestSetOverride.js */
 { const Override = require("./_charmNestSetOverride")({ db, FV, col, prefix: () => PREFIX, str, isId, Readiness, SetRules: require("../../charm-nest-set-rules.js"), SETS, SHEETS, FIELDS: SLIM_SHEET.concat(["topup", "flowHistory"]), sheetLabel: x => sheetLabel(x), processHistory, processEvent, processRecord,
-    readinessRecords, withPlacements, liveParts, withLiveLines, stamp, revTouch, feedOrders, fenceTx: tx => fenceTx(tx), ops: () => OPS });
+    readinessRecords, withPlacements, liveParts, withLiveLines, stamp, revTouch, feedOrders, fenceTx: tx => fenceTx(tx), ops: () => OPS, cutSplitRefusal });
   OPS.setOverride = Override.setOverride; OPS.setOverrideGet = Override.setOverrideGet; NO_GEN_BUMP.add("setOverrideGet"); WORLD_TRIGGERS.add("setOverride"); }
 /* (S2, Paul 21 Nov 2026: "staff keep FULL use of every input, saved in the cloud, seen on every computer"): Review's Resolved decisions, kept in the cloud (_charmNestReviewSettled.js):
    reviewSettledPut, a person's answer (PRESS), named in the feed (g:review-settled) and read into the cloud world's Review (its settled list: the world is built again soon);
@@ -6810,6 +6849,10 @@ async function approveGate(steps) {
     const reviewing = await openReviews(got.flatMap(g => g.orders));
     for (const g of got) { const rid = g.orders.find(r => reviewing.has(r)); if (rid) return { error: `Order ${rid} is in Review, so the sheet it is on cannot go on until it is resolved in the Review tab`, status: 409, orderId: rid, sheetId: g.id }; }
   }
+  // NOCUTSPLIT (Paul, 4 Dec 2026): a cut never splits an order: the sets being approved, and a sheet approved in no set, with every live piece of their orders in them (or cut already)
+  { const loose = [...asked].filter(([, x]) => x && !x.archived && !(num(x.laserDoneAt) > 0) && !(x.setId && !x.draft && x.solidIncluded !== false)).map(([id]) => id).filter(id => sheetIds.has(id));
+    // (a piece on NO sheet is the order check's: the readiness seal below already records nothing for that set. What it lets through is a piece on ANOTHER sheet, not cut, outside it)
+    const split = await cutSplitRefusal([...setIds], loose, { onSheetsOnly: true }); if (split) return split; }
   for (const [id, { set, gate, breaks: b }] of await setGatesFor([...setIds], null)) {
     // a set that breaks the owner's rules is never approved (SETREPAIR): the plain line of the rules it breaks, and the way out, the one press that puts it right (SETFIX A, Paul 17 Oct 2026:
     // "Cut RG Sheet 16" for a sheet whose green line is not cut, else "Rebuild this set correctly", on its card)
