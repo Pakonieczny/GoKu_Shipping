@@ -59,7 +59,9 @@ function pieceWords(x, setName) {
 /** The refusal's one line for these splits ([{ orderId, pieces }]), or "". */
 function splitLine(splits, setName) {
   if (!splits.length) return "";
-  const list = splits.slice(0, 4).map(s => `order ${s.orderId}: ${s.pieces.slice(0, 2).map(x => pieceWords(x, setName)).join("; ")}`).join(" · ");
+  // (two copies of one line say the same words: said once, with how many)
+  const said = s => { const n = new Map(); for (const x of s.pieces) { const w = pieceWords(x, setName); n.set(w, (n.get(w) || 0) + 1); } return [...n].slice(0, 2).map(([w, k]) => (k > 1 ? `${w} (${k} of them)` : w)).join("; "); };
+  const list = splits.slice(0, 4).map(s => `order ${s.orderId}: ${said(s)}`).join(" · ");
   const more = splits.length > 4 ? ` · and ${splits.length - 4} more order${splits.length - 4 === 1 ? "" : "s"}` : "";
   return `${setName} cannot be cut: it would split ${splits.length === 1 ? "an order" : splits.length + " orders"} (${list}${more}). A cut sheet never splits an order: put the sheet with the other pieces in ${setName}, wait until they are placed, or take ${splits.length === 1 ? "that order" : "those orders"} off ${setName}'s sheets, then approve again`;
 }
