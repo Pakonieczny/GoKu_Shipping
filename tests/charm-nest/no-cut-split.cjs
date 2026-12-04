@@ -43,6 +43,8 @@ const G = require(path.join(root, 'netlify/functions/_charmNestSplitGuard.js'));
   /* C2 */
   const line = G.splitLine([{ orderId: '4251306418', pieces: [{ state: 'sheet', metal: 'rose', sku: 'MEMORIAL_0437', sheetLabel: 'RG Draft 13' }] }], 'Set-1');
   ok('C2 the words name the order, the piece, where it is and the way out', /Set-1 cannot be cut/.test(line) && /order 4251306418/.test(line) && /Rose Gold piece MEMORIAL_0437 is on RG Draft 13, which is not in Set-1/.test(line) && /never splits an order/.test(line), line);
+  const twice = G.splitLine([{ orderId: '4257732707', pieces: [{ state: 'waiting', metal: 'rose', sku: 'SEATURTLE3' }, { state: 'waiting', metal: 'rose', sku: 'SEATURTLE3' }] }], 'Set-2');
+  ok('C2 two copies of one line are said once, with how many', (twice.match(/SEATURTLE3/g) || []).length === 1 && /SEATURTLE3 is not on a sheet yet \(2 of them\)/.test(twice), twice);
   ok('C2 nothing to say: ""', G.splitLine([], 'Set-1') === '');
 
   /* C3 */
