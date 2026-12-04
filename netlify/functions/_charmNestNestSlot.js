@@ -349,8 +349,9 @@ async function finishCheck(ctx) {
     const sh = { metal, sheetId: input.sheetId, placements: pick.placements.map(p => Object.assign({}, p)), rejects: (pick.rejects || []).map(String), charms: meta.charms, feedWait: meta.feedWait || [],
       topup: meta.topup || null, roseProtected: (meta.protectedIds || []).length ? { placements: meta.protectedIds.map(id => ({ id })) } : null, appendOnly: appended || !!meta.appendOnly, nestInitial: (appended ? meta.altNestInitial : meta.nestInitial) || null };
     const S = { settings: { clearancePt: meta.clearancePt, maxFill: meta.maxFill } };
-    const whole = NestPlan.keepOrdersWhole(sh, turn, new Set(pick.pocketFilled || []), { groupOf: Nest.groupOf, Orders: O, usableArea: () => num(meta.usablePt2), inflatedArea: c => Nest.inflatedArea(S, c),
-      settings: S.settings, nospread: () => (meta.nospread ? NoSpread : null), agent: (scope, kind, text) => notes.push(String(text).slice(0, 400)) });
+    const wholeEnv = { groupOf: Nest.groupOf, Orders: O, usableArea: () => num(meta.usablePt2), inflatedArea: c => Nest.inflatedArea(S, c),
+      settings: S.settings, nospread: () => (meta.nospread ? NoSpread : null), agent: (scope, kind, text) => notes.push(String(text).slice(0, 400)) };
+    const whole = NestPlan.keepOrdersWhole(sh, turn, new Set(pick.pocketFilled || []), wholeEnv);
     /* NODROP (see prepare): on a released, set or approved sheet the layout that made room is kept only if every charm that was on the sheet is still on it. Otherwise the sheet keeps the
        layout it had, exactly (its record's own placements), and the pieces that came to it are turned away: the writer moves them on to the next draft of the metal (moveOn). */
     let noDropKept = false;
@@ -366,6 +367,9 @@ async function finishCheck(ctx) {
           whole.behind = [];
           noDropKept = true;
           notes.push(`NODROP: ${dropped.length ? `making room would have taken ${dropped.length} charm(s) off the sheet` : "the piece did not fit"}: the sheet keeps its layout; ${arriving.length} piece(s) go on to the next draft`);
+          /* WHOLEMOVE (Paul, 4 Dec 2026, order 4262023870: its unicorn went on alone from SS Set-3 Sheet 1 and its three other pieces stayed): the saved pieces of each order a turned-away
+             piece belongs to leave with it, custom or not, so the whole order goes on to the next sheet in line (charm-nest-nest-plan.js turnedAwayMates; the writer moves them on) */
+          whole.wholeMates = NestPlan.turnedAwayMates(sh, byId, arriving, wholeEnv);
         } else if (dropped.length) { status = "error"; error = "NODROP: the sheet changed while it was nested, so its layout could not be kept whole: nothing was changed, it is nested again"; }   // (never a layout that drops a charm)
       }
     }

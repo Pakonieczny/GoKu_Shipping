@@ -294,11 +294,21 @@ async function seatChanged(X, rec) {
     let view = Object.assign({}, rec, { charms: (rec.charms || []).map(c => (c && keys.includes(lineOf(c)) && checked[String(c.poolId)] != null ? P.fullSize(Object.assign({}, c, c.manual && c.manual.fit === "inplace" ? { pinned: null } : {})) : c)) });
     for (const lineKey of keys) {
       const all = view.charms.filter(c => lineOf(c) === lineKey), charms = all.filter(c => !c.excluded && poseOf.has(String(c.id)));
+      if (!all.length) continue;   // (WHOLEMOVE: the line already left with another line of its order)
       const got = await Seat.seat({ db: X.db, bucket: X.bucket, rec: view, lineKey, charms, rows: [], changed: new Set(Object.keys(checked)), say: X.log, inPlace: true });   // (INPLACE, Paul 28 Nov 2026: a Charm Editor change stays in its place, as large as the place allows)
       const by = (rec.cutCheck[(charms.find(c => checked[String(c.poolId)] != null) || {}).poolId] || {}).by || "a person", at = Math.max(...charms.map(c => checked[String(c.poolId)] || 0));
       if (got.poses) { const at2 = new Map(got.poses.map(p => [String(p.id), p])), off2 = got.poses.filter(p => checked[String(p.poolId)] != null || !same(p, poseOf.get(String(p.id)))); seats.push(...off2); view = Object.assign({}, view, { placements: view.placements.map(p => (at2.has(String(p.id)) ? Object.assign({}, p, at2.get(String(p.id))) : p)) });
         said.push({ lineKey, by, at, size: Math.min(1, ...got.poses.map(p => num(p.size) || 1)), here: off2.every(p => { const w = poseOf.get(String(p.id)); return Math.hypot(p.cxPt - w.cxPt, p.cyPt - w.cyPt) < 0.01; }) }); }
-      else { const ids = all.map(c => String(c.id)); off.push(...ids); said.push({ lineKey, by, at, off: true }); view = Object.assign({}, view, { charms: view.charms.filter(c => lineOf(c) !== lineKey), placements: view.placements.filter(p => !ids.includes(String(p.id))) }); }
+      else {
+        /* WHOLEMOVE (Paul, 4 Dec 2026: "any order whether it's Custom or not that if it has several pieces on it and not all of those pieces fit on a given sheet then all of those pieces for a
+           given order need to be put on the next sheet in line"): the order's other pieces on this sheet go with the line, custom or not; a protected green-line piece or one a person pinned stays */
+        const orderOfC = c => String((c && c.order) || String((c && c.poolId) || "").split("_")[0] || "").split("/")[0], rid = orderOfC(all[0]) || lineKey.split("_")[0];
+        let prot = new Set(); try { const g = rec.roseProtectedJson ? JSON.parse(rec.roseProtectedJson) : null; prot = new Set(((g && g.placements) || []).map(p => String(p.id))); } catch (_) { prot = new Set(); }
+        const mates = view.charms.filter(c => c && !c.excluded && lineOf(c) !== lineKey && orderOfC(c) === rid && poseOf.has(String(c.id)) && !prot.has(String(c.id)) && !(c.pinned && !c.arrivalPin) && (c.chunk || null) === (all[0].chunk || null));
+        const ids = all.concat(mates).map(c => String(c.id)), gone = new Set(ids);
+        off.push(...ids); said.push({ lineKey, by, at, off: true, mates: mates.length });
+        view = Object.assign({}, view, { charms: view.charms.filter(c => !gone.has(String(c.id))), placements: view.placements.filter(p => !gone.has(String(p.id))) });
+      }
     }
     const r = await X.call({ op: "finishSeat", id: X.sheetId, layoutBase: num(rec.layoutRev), checked, seats, off }, `seat|${num(rec.layoutRev)}|${sha(JSON.stringify([checked, seats, off]), 12)}`);
     if (r && r.conflict) { rec = await readSheet(X.db, X.sheetId); continue; }
@@ -307,7 +317,7 @@ async function seatChanged(X, rec) {
     rec = await readSheet(X.db, X.sheetId);
     if (off.length) { const m = await moveOn(X, rec, rec.charms.filter(c => c && off.includes(String(c.id))), "its new shape did not fit", "seat"); if (m && m.ok && m.moved) to = P.labelOf(await readSheet(X.db, m.to.sheetId)) || to; rec = await readSheet(X.db, X.sheetId); }
     await X.call({ op: "timelineAdd", events: said.map(z => ({ orderId: z.lineKey.split("_")[0], type: z.off ? "moved" : "note", id: `${z.lineKey}.ceseat.${z.at}`, at: Date.now(), by: z.by, station: "sorter", sheetId: X.sheetId, sheet: String(z.off ? to : name).slice(0, 80), lineKey: z.lineKey,
-      text: `Charm Editor save · ${z.off ? `moved to ${to}: its new shape did not fit` : `on ${name}, ${z.here ? "in its place" : "in free room of the sheet"}${z.size < 1 ? `, resized to ${Math.round(z.size * 100)}% to fit` : ""}`}` })) }, `seat-tl|${base}|${Object.values(checked).join(",")}`).catch(e => { if (e && e.fenced) throw e; });
+      text: `Charm Editor save · ${z.off ? `moved to ${to}: its new shape did not fit${z.mates ? `; the order's ${z.mates} other piece(s) on the sheet went with it` : ""}` : `on ${name}, ${z.here ? "in its place" : "in free room of the sheet"}${z.size < 1 ? `, resized to ${Math.round(z.size * 100)}% to fit` : ""}`}` })) }, `seat-tl|${base}|${Object.values(checked).join(",")}`).catch(e => { if (e && e.fenced) throw e; });
   }
   return rec;
 }
