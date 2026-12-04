@@ -127,6 +127,21 @@
     for (const p of fnOf(env, "handLocks", (s, it) => handLocks(s, it, env))(sh, items) || []) if (!have.has(p.id)) list.push(p);
     return list.length ? list : null;
   }
+  /* OFFMETAL (Paul, 4 Dec 2026, RG Draft 13 of Nov 30, order 4258298676 KILLER WHALE 2: the orca lay on the part of the plate the earlier green-line cut had already taken, every append nest
+     since held it there (lockedPlacements), the nest's own check failed (removedPx) and the sheet, its five orders turned away notwithstanding, was never full, never cut, never in a set).
+     The held placements of a job that cover removed metal (the leftover's taken part: sheet.remnant) or lie partly off the plate, by the solver's own check (Solver.verify, the resolution the
+     nest checks at): their ids, so the caller places those pieces again. A protected green-line piece is never named. One check of them all first; one by one only when it finds any. */
+  function offMetalIds(job, Solver, o) {
+    if (!job || !Solver || typeof Solver.verify !== "function") return [];
+    const prot = new Set(((job.protectedRose && job.protectedRose.placements) || []).map(p => String(p.id)));
+    const held = (job.lockedPlacements || []).filter(p => p && p.id != null && !prot.has(String(p.id)));
+    if (!held.length) return [];
+    const res = (o && +o.res) || 6, check = list => Solver.verify(Object.assign({}, job, { lockedPlacements: list, protectedRose: null }), list, res, undefined, { noGap: true });
+    try { const all = check(held); if (!(all.removedPx > 0) && !(all.outsidePx > 0)) return []; } catch (_) { return []; }
+    const out = [];
+    for (const p of held) { try { const v = check([p]); if (v.removedPx > 0 || v.outsidePx > 0) out.push(String(p.id)); } catch (_) { /* a piece the check cannot read stays held */ } }
+    return out;
+  }
   /** (GOLDOPT, Paul 12 Nov 2026) how many careful searches a fresh 10K, 14K or Rose Gold nest runs side by side: one fewer than the processors, three to six. */
   const multiStartFor = cores => Math.min(6, Math.max(3, (cores || 4) - 1));
   /** The solver job of a sheet: its stock and settings, the pieces it places (nestItems), the placements it holds still, and the way it searches. */
@@ -307,7 +322,7 @@
   return {
     CHARM_SCALE, CAREFUL_ANGLES, FEED_ORDERS, ORDER_ROOM, KEEP_MAX, GOLD_METALS, TIGHT_METALS,
     manualSize, carefulNest, orderKey, orderRank, gapFilling, orderSizes, turnOrder, activeCharms, nestItems, feedTurn,
-    handLocks, withHandLocks, multiStartFor, buildJob,
+    handLocks, withHandLocks, multiStartFor, buildJob, offMetalIds,
     searchCount, slotJob, keepPlan, keepOpts, pickOpts, keepResult, keepAgain, keepJob, keepNext, pickLayout, finalPick, resumeJob,
     keepOrdersWhole, orderMatesOf
   };

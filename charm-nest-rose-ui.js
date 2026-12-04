@@ -562,8 +562,11 @@
     if(!hasLine(sh))return;
     ctx.save();const cuts=before(sh.roseHistory||[],sh);
     if(phase==='history'){
-      // a sheet whose own line is cut (and not lasered yet): grey is what was used BEFORE its cut (the cut just before its own), never its own pieces, which are drawn as they are
-      const own=sh.roseCutAt&&!(+sh.laserDoneAt>0)?cuts.find(c=>c.sheetId===sh.sheetId):null;
+      // a sheet whose own line is cut: grey is what was used BEFORE its cut (the cut just before its own), never its own pieces, which are drawn as they are
+      // (RGOWN, Paul 4 Dec 2026: "Why are pieces being removed from a sheet after they're cut? ... why is the rose gold sheet different?": once the laser marked the sheet cut, its OWN cut was drawn
+      //  as the metal already cut away, its own pieces grey under their lines and the plain ones lost in it, as if taken off; a Gold or Silver sheet cut by the laser shows its pieces as they are.
+      //  Lasered or not, a sheet's own cut is never its history)
+      const own=sh.roseCutAt?cuts.find(c=>c.sheetId===sh.sheetId):null;
       const prior=own?cuts.filter(c=>c!==own&&(+c.revision||0)<(+own.revision||0)).sort((a,b)=>(+b.revision||0)-(+a.revision||0))[0]:null;
       const pp=prior&&prior.plan&&prior.plan.profile;
       const p=own?(pp?(typeof pp==='string'?parse(pp):pp):null):parse(sh.roseStock?.profileJson);
