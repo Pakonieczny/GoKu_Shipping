@@ -198,6 +198,10 @@
       const ids = new Set([].concat(orderIds == null ? [] : orderIds).map(String).filter(x => x && !free.has(x))); if (!ids.size) return true;
       const skip = o.skip || null, heldHere = ordersHeld(page, skip); for (const x of free) heldHere.delete(x);
       const mine = sheetsHolding(other, heldHere, run, skip), theirs = sheetsHolding(other, ids, run, skip);
+      // (NOTIE, 5 Dec 2026, SS Draft 26: tied to four GF sheets by orders moved on to them, it refused EVERY order, silver-only ones too, and 198 Sterling Silver lines waited for it to fill while it
+      //  could take nothing: no sheet was filling, no new draft was opened. The rule is about the ties an order ADDS: one whose pieces of the other metal lie only on this sheet's partners already
+      //  (or on none), and none still to come, ties this sheet to nothing new, so it may go on, even on a sheet already over the limit)
+      if ([...theirs].every(q => mine.has(q)) && !linesToCome(ids, other)) return true;
       // (PAIR2, Paul 20 Nov 2026: sets of 2 GF + 1 SS are normal; "I'm afraid this new rule is gonna … create endless chains of sheets in one set"): a GF or SS sheet shares orders with at most TWO
       //  sheets of the other metal, and only when neither of them shares orders with another sheet of this one's metal, so a unit is at most 2 + 1 sheets and never chains on
       const partners = new Set([...mine, ...theirs]);
@@ -374,7 +378,9 @@
         const was = page, room = p => hasRoom(p) && (!H.topupTakes || H.topupTakes(p, list, info));
         const alt = pagesOf(metal).find(p => p !== was && p.charms.length && !shut(p) && inRun(p) && pairFits(p, [rid], run) && room(p));
         const home16 = orderHome(metal, run, rid, { skip: list });
-        const nx = alt || home16 || H.addPage(metal, { ok: p => pairFits(p, [rid], run), wait: byMetalSize === 1 && settingsOf().onesheet !== "off" });
+        // (NEXTDRAFT, Paul 5 Dec 2026: "Orders that tie this sheet to more sets should just go onto the next SS draft sheet and not be held": no line waits for the sheet still filling;
+        //  it goes on the next draft of its metal that keeps the rule, else a new one)
+        const nx = alt || home16 || H.addPage(metal, { ok: p => pairFits(p, [rid], run) });
         if (!nx) { const f = (H.fillingPage ? H.fillingPage(metal) : null) || was; return { page: was, back: null, wait: { kind: "pair", sheet: f }, events }; }
         page = nx;
         events.push({ kind: "pair", alt: !!alt, page });

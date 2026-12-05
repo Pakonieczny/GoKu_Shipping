@@ -5075,8 +5075,7 @@ const Pool = window.Pool = (() => {
     //  wait.sheetId, saved with the run's lines in the cloud, so any computer that carries the run reads the same queue; the page's own memory (pairWaits) is only for a sheet not saved yet
     const due = rows.filter(r => {
       const w = pairWaits.get(r.key), metal = r.wait.material || (w && w.metal), f = metal ? fill(metal) : null, sid = r.wait.sheetId || (w && w.page && w.page.sheetId) || null;
-      if (sid) return !f || f.sheetId !== sid;
-      return !w || !pagesOf(w.metal).includes(w.page) || f !== w.page;
+      return true;   // (NEXTDRAFT, Paul 5 Dec 2026: never held for the sheet still filling: it goes on that sheet when it takes it (NOTIE), else the next draft)
     });
     if (!due.length) return 0;
     for (const r of due) { pairWaits.delete(r.key); r.state = "pulled"; r.wait = null; r.reason = null; }
