@@ -103,7 +103,7 @@ async function placeAll(ctx) {
     const w = l.wait, metal = w.material || l.material;
     let due;
     if (w.kind === "green") { const was = W.views().find(v => v.sheetId && v.sheetId === w.sheetId); due = !was || !R.greenOpen(was, run); }
-    else { const f = W.fillingPage(metal); due = !w.sheetId || !f || f.sheetId !== w.sheetId; }
+    else due = true;   // (NEXTDRAFT, Paul 5 Dec 2026: a line is never held for the sheet still filling: every "pair" wait goes on now, onto that sheet when it takes it (NOTIE), else the next draft)
     if (!due) continue;
     patchLine(key, { state: (l.poolIds || []).length ? "pooled" : "pulled", wait: null, reason: null }); out.resumed++;   // (a line that kept its pieces goes on now; one that kept none is made up again by the intake, as on the page)
   }
@@ -208,7 +208,10 @@ async function placeAll(ctx) {
   const totals = Place.pieceTotalsRec(lines, W.views());
   // the order lines are put on their sheets in (attachOrder): GF / SS lines before Rose Gold / 10K / 14K lines (Decision 2), an order with a line still to come after the others (NOSPREAD), oldest first
   const metalOf = x => x.rows[0].material || x.rows[0].metal, behind = x => { if (world.settings.nospread === "off") return 0; const m = metalOf(x), info = Place.orderInfoRec(String(x.l.orderId), m, x.rows.map(pieceOf), batch, totals); return info.expected > info.pieces.length + info.placed ? 1 : 0; };
-  const firstAt = x => num(x.l.arrivedAt) || num(x.l.createTs) || 0;
+  // (BYPURCHASE, Paul 5 Dec 2026: "the orders get nested based on when they were purchased … only the oldest orders and then work your way through based on date": the Etsy purchase time
+  //  (createTs, seconds) first, then when the line reached the run; a line that waited is never passed by a newer purchase)
+  const msOf = v => { const n = num(v); return n > 0 && n < 1e12 ? n * 1000 : n; };
+  const firstAt = x => msOf(x.l.createTs) || num(x.l.arrivedAt) || 0;
   const ordered = todo.map(x => [x, Place.CUT_METALS.includes(metalOf(x)) ? 1 : 0, behind(x)]).sort((a, b) => a[1] - b[1] || a[2] - b[2] || firstAt(a[0]) - firstAt(b[0]) || String(a[0].key).localeCompare(String(b[0].key))).map(a => a[0]);
 
   /* one line's pieces of one metal onto the chosen sheet: "ok" | "retry" (the sheet changed or refused: read again, choose again) | "skip" */
