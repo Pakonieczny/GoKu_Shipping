@@ -242,6 +242,7 @@
     "_charmNestRoseShapes.js",
     "_charmNestRoseStock.js",
     "_charmNestRunView.js",
+    "_charmNestRunSheets.js",
     "_charmNestSandboxOrders.js",
     "_charmNestSandboxPull.js",
     "_charmNestSkuCheck.js",
