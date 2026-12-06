@@ -552,7 +552,7 @@ const OP_READS = new Set(["runGet", "worldGet", "getSheet", "getOrderPieces", "p
 const torontoDay = t => { try { return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Toronto", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(t)); } catch (_) { return new Date(t).toISOString().slice(0, 10); } };
 async function worldAt(db) { try { const s = await db.collection("Charm_World").doc("summary").get(); return s.exists ? ms((s.data() || {}).at) : 0; } catch (_) { return 0; } }
 async function freshControl(db, runId) { const [s] = await db.getAll(db.collection(RUNS).doc(runId), { fieldMask: ["control"] }); return s && s.exists ? (s.data() || {}).control || null : null; }
-async function sheetsOf(db, runId) { try { const q = await db.collection("Charm_Nest_Sheets").where("runId", "==", runId).get(); return q.docs.map(d => Object.assign({ id: d.id }, d.data())); } catch (_) { return []; } }
+async function sheetsOf(db, runId) { try { return await require("./_charmNestRunSheets").recordsOfRun(db, runId); } catch (_) { return []; } }   // (CHANGEDONLY: a sheet nobody wrote since the last look is not sent again)
 
 /** The run's presses not yet acknowledged, oldest first (RunCtl operatorStop, resume, next, commitNow, releaseRun), then the acknowledgement. */
 async function control(run, k) {

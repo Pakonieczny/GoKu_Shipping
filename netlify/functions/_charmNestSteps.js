@@ -58,7 +58,7 @@ tryUnits("./_charmNestHoldRelease", () => { let m; try { m = require("./_charmNe
 
 // build step 7b: lane "files" (the one sheet writer, _charmNestFinishLane.js) is built: its pass item makes it so (the driver's defaultLanes read the pass items' lanes, and readiness with
 // them). The driver looks at the lane itself every pass (its own block in pass, build step 7a: a stopped run's sheets too) and skips this item in a pass that did: one files look a pass.
-tryUnits("./_charmNestFinishLane", () => { const m = require("./_charmNestFinishLane"); return { passItems: [{ name: "files", lane: "files", order: 60, unit: async ctx => { const q = await ctx.db.collection("Charm_Nest_Sheets").where("runId", "==", ctx.runId).get(); await m.driveUnit({ db: ctx.db, runId: ctx.runId, sheets: q.docs.map(d => Object.assign({ id: d.id }, d.data())), call: ctx.call, log: ctx.say }); return undefined; } }] }; });
+tryUnits("./_charmNestFinishLane", () => { const m = require("./_charmNestFinishLane"); return { passItems: [{ name: "files", lane: "files", order: 60, unit: async ctx => { const sheets = await require("./_charmNestRunSheets").recordsOfRun(ctx.db, ctx.runId); await m.driveUnit({ db: ctx.db, runId: ctx.runId, sheets, call: ctx.call, log: ctx.say }); return undefined; } }] }; });
 
 /** The driver's shadow plans, one call: each module's, in load order. → { [path]: answer } */
 async function shadow(o) { const out = {}; for (const [p, f] of Object.entries(shadows)) { try { out[p] = await f(o); } catch (e) { out[p] = { error: String((e && e.message) || e).slice(0, 200) }; } } return out; }

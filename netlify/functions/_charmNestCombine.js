@@ -63,7 +63,7 @@ function notDraft(rec, sets, run, now) {
 /** The run's records, its sets and the shared settings, as the placement reads them (PlaceUnit.readWorld, full records: the hold marks are read too). */
 async function look(ctx) {
   const PlaceUnit = require("./_charmNestPlaceUnit");
-  const sq = await ctx.db.collection(SHEETS).where("runId", "==", ctx.runId).get();
+  const sq = { docs: await require("./_charmNestRunSheets").docsOfRun(ctx.db, ctx.runId) };   // (CHANGEDONLY)
   const records = sq.docs.map(d => Object.assign({}, d.data(), { id: d.id })).filter(r => !r.archived);
   const world = await PlaceUnit.readWorld(ctx, { records });
   const run = Object.assign({}, ctx.run || {}, { runId: ctx.runId }), now = Date.now();
@@ -150,7 +150,7 @@ function markPass(ctx) { const k = passKey(ctx); if (!k) return; PASSES.set(k, D
 async function renumberAfter(ctx, gone, keyOf) {
   const out = [];
   try {
-    const sq = await ctx.db.collection(SHEETS).where("runId", "==", ctx.runId).get(), tq = await ctx.db.collection(SETS).where("runId", "==", ctx.runId).get();
+    const sq = { docs: await require("./_charmNestRunSheets").docsOfRun(ctx.db, ctx.runId) }, tq = await ctx.db.collection(SETS).where("runId", "==", ctx.runId).get();
     const sets = tq.docs.map(d => Object.assign({ setId: d.id }, d.data())), fixed = r => sets.some(x => x && (x.committedAt || x.processReady || x.laserSetPending) && ((x.sheetIds || []).includes(r.id) || x.setId === r.setId));
     const later = sq.docs.map(d => Object.assign({}, d.data(), { id: d.id })).filter(q => !q.archived && q.id !== gone.id && q.metal === gone.metal && num(q.page) > num(gone.page) && !(q.roseCutAt || num(q.laserDoneAt) > 0) && !fixed(q))
       .sort((a, b) => num(a.page) - num(b.page));

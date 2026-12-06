@@ -88,7 +88,7 @@ async function getAll(db, coll, ids, mask) {
 }
 async function setsOf(db, runId) { const q = await db.collection(SETS).where("runId", "==", runId).get(); return q.docs.map(d => Object.assign({}, d.data() || {}, { setId: (d.data() || {}).setId || d.id })); }
 async function journalsOf(db, runId) { const q = await db.collection(COMMITS).where("runId", "==", runId).get(), out = new Map(); for (const d of q.docs) { const j = d.data() || {}; if (j.setId) out.set(String(j.setId), j); } return out; }
-async function sheetsOfRun(db, runId) { const q = await db.collection(SHEETS).where("runId", "==", runId).get(); return q.docs.map(d => Object.assign({ id: d.id }, d.data() || {})); }
+async function sheetsOfRun(db, runId) { return require("./_charmNestRunSheets").recordsOfRun(db, runId); }   // (CHANGEDONLY)
 /** The shop's shared settings as values (shareGet answers each field as the store keeps it, { j: JSON text, ... }: _charmNestPieceHost.js sharedValues reads them). */
 async function settingsOf(ctx) { try { const r = await ctx.read({ op: "shareGet", names: ["sorter-settings"] }), it = r && r.items && r.items["sorter-settings"]; return require("./_charmNestPieceHost").sharedValues(it && it.f); } catch (_) { return {}; } }
 function linesByOrder(lines) { const by = new Map(); for (const [k, l] of Object.entries(lines || {})) { if (!l || typeof l !== "object") continue; const rid = ridOf(k, l); if (!by.has(rid)) by.set(rid, []); by.get(rid).push(Object.assign({ key: k }, l)); } return by; }

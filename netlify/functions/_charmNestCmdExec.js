@@ -53,8 +53,7 @@ const wait = (text, work, pct) => ({ wait: Object.assign({ text: str(text, 160),
 const has = op => OpClass.isCloudOp(op);
 const lane = (ctx, l) => (ctx.cloudSteps || []).includes(l);
 async function runSheets(ctx, metal) {
-  let q = ctx.db.collection(SHEETS).where("runId", "==", ctx.runId); if (metal) q = q.where("metal", "==", metal);
-  const s = await q.get(); return s.docs.map(d => Object.assign({ id: d.id }, d.data())).filter(r => !r.archived);
+  return (await require("./_charmNestRunSheets").recordsOfRun(ctx.db, ctx.runId)).filter(r => !r.archived && (!metal || r.metal === metal));   // (CHANGEDONLY)
 }
 /* CMDFAST (Paul, 23 Nov 2026: "You have a budget of 30 sec", "I cannot wait. This is taking too long"): a person's change of one order read every sheet of the run, whole (50 records of hundreds of KB, seconds), at each of
    its steps, only to find the one or two sheets that list the order's pieces. Those sheets are asked for by their pieces (the query placeOnSheet already runs). */

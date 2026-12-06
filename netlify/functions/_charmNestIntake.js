@@ -72,7 +72,7 @@ async function completedOf(db, rids) {
 const SLIM = ["runId", "archived", "poolIds", "cleanup", "roseCutAt", "laserDoneAt"];
 async function sheetsOfRun(db, runId, slim) {
   const sheets = new Map(), listed = new Set(), cleared = new Set();
-  const [ss, st] = await Promise.all([(slim ? db.collection(SHEETS).where("runId", "==", runId).select(...SLIM) : db.collection(SHEETS).where("runId", "==", runId)).get(), db.collection(SETS).where("runId", "==", runId).get().catch(() => ({ docs: [] }))]);
+  const [ss, st] = await Promise.all([slim ? db.collection(SHEETS).where("runId", "==", runId).select(...SLIM).get() : require("./_charmNestRunSheets").docsOfRun(db, runId).then(docs => ({ docs })), db.collection(SETS).where("runId", "==", runId).select("cleanup").get().catch(() => ({ docs: [] }))]);   // (CHANGEDONLY: the sheets a pass did not change are not sent again; of a set only its cleanup is read here)
   for (const d of ss.docs) { const s = Object.assign({ id: d.id }, d.data() || {}); sheets.set(d.id, s); if (!s.archived) for (const id of s.poolIds || []) listed.add(String(id)); if (s.cleanup) for (const id of [].concat(s.cleanup.removedPoolIds || [])) cleared.add(String(id)); }
   for (const d of st.docs) { const x = d.data() || {}; if (x.cleanup) for (const id of [].concat(x.cleanup.removedPoolIds || [])) cleared.add(String(id)); }
   return { sheets, listed, cleared };

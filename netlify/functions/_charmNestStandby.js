@@ -245,7 +245,7 @@ async function reconcile(o) {
   const out = { runId, since, at: now, from: took ? { dev: str(took.dev, 60), by: str(took.by, 80), at: num(took.at) } : null, nest: [], files: [], owed: [], cmds: 0, pulled: 0, done: false };
   // 1. the run's sheets that the computer left in the middle of something: nested again or written again by the cloud when it does that, else said
   let sheets = [];
-  try { const q = await db.collection(SHEETS).where("runId", "==", runId).get(); sheets = q.docs.map(d => Object.assign({ id: d.id }, d.data() || {})); } catch (e) { say("[drive] reconcile: sheets not read: " + (e && e.message)); }
+  try { sheets = await require("./_charmNestRunSheets").recordsOfRun(db, runId); /* CHANGEDONLY */ } catch (e) { say("[drive] reconcile: sheets not read: " + (e && e.message)); }
   for (const s of sheets) {
     if (s.archived || num(s.laserDoneAt) > 0 || s.roseCutAt) continue;
     const name = str(s.fileBase || s.metalLabel || s.id, 80);

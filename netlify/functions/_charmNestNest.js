@@ -161,7 +161,7 @@ async function roseStockOf(db, rec) {
   if (!rec || !CutLine.cuts(rec.metal) || !isId(rec.roseStockId)) return null;
   const s = await db.collection(STOCKS).doc(rec.roseStockId).get(); return s.exists ? Object.assign({ id: s.id }, s.data() || {}) : null;
 }
-async function sheetsOfRun(db, runId) { const q = await db.collection(SHEETS).where("runId", "==", runId).get(); return q.docs.map(d => Object.assign({ id: d.id }, d.data() || {})).filter(s => !s.archived); }
+async function sheetsOfRun(db, runId) { return (await require("./_charmNestRunSheets").recordsOfRun(db, runId)).filter(s => !s.archived); }   // (CHANGEDONLY)
 /** The run's nest jobs, their bookkeeping only (a job's result is read by the writer, never by every pass of the driver). */
 const JOB_FIELDS = ["kind", "status", "sheetId", "sheetName", "layoutBase", "contentBase", "lane", "createdMs", "stopRequested", "stopFor", "auto", "slots", "attempt", "inputPath", "error", "preparedMs", "endedBy", "roseStockId"];   // (LEFTOVERNOROOM: how a nest ended and on which plate)
 /* READCUT (Paul, 25 Nov 2026: "this is costing me about $60 per day … cut down the usage several fold without affecting usability or real time"; Query Insights: this run's
