@@ -58,17 +58,18 @@ module.exports = function install(opts = {}) {
 
   /* ── the store ── */
   const store = new Map(), ver = new Map(), colVer = new Map();
+  const utime = new Map(); let uclock = 0;   // (CHANGEDONLY: Firestore's update time, from one clock that never goes back, not even at reset(): a record written again never repeats one)
   const stats = { reads: 0, writes: 0, readPaths: [], writePaths: [], txRuns: 0, txRetries: 0 };
   const hooks = { failRead: null, beforeCommit: null, skip: 0 };
   const collOf = p => p.slice(0, p.lastIndexOf('/'));
   function put(p, d) {
     if (d === null) store.delete(p); else { if (bytesOf(d) > 1048576) throw new Error(`INVALID_ARGUMENT: ${p} is past the 1 MiB a document holds`); store.set(p, d); }
-    ver.set(p, (ver.get(p) || 0) + 1); colVer.set(collOf(p), (colVer.get(collOf(p)) || 0) + 1);
+    ver.set(p, (ver.get(p) || 0) + 1); colVer.set(collOf(p), (colVer.get(collOf(p)) || 0) + 1); utime.set(p, ++uclock);
     stats.writes++; stats.writePaths.push(p);
   }
   function snap(p, d, fields) {
     const id = p.slice(p.lastIndexOf('/') + 1), data = d ? clone(d) : undefined, shown = data && fields ? Object.fromEntries(Object.entries(data).filter(([k]) => fields.includes(k))) : data;
-    return { id, exists: !!d, ref: docRef(p), data: () => (shown ? clone(shown) : undefined), get: f => (shown ? shown[f] : undefined), createTime: null, updateTime: null };
+    return { id, exists: !!d, ref: docRef(p), data: () => (shown ? clone(shown) : undefined), get: f => (shown ? shown[f] : undefined), createTime: null, updateTime: d && (opts.updateTimes || process.env.FAKE_UPDATE_TIMES === '1') ? { seconds: utime.get(p) || 0, nanoseconds: 0 } : null };   // (CHANGEDONLY: with updateTimes, a record's write count stands for Firestore's update time)
   }
   function readDoc(p, fields) {
     if (hooks.failRead && hooks.failRead.test(p)) throw new Error('UNAVAILABLE: the read of ' + p + ' failed (test)');
@@ -219,7 +220,7 @@ module.exports = function install(opts = {}) {
   const browserGlobals = () => ['document', 'localStorage', 'sessionStorage', 'indexedDB', 'OffscreenCanvas', 'HTMLElement'].filter(k => typeof globalThis[k] !== 'undefined');
 
   const doc = p => (store.has(p) ? clone(store.get(p)) : null);
-  const seed = (p, d) => { store.set(p, resolve(d)); ver.set(p, (ver.get(p) || 0) + 1); colVer.set(collOf(p), (colVer.get(collOf(p)) || 0) + 1); };
+  const seed = (p, d) => { store.set(p, resolve(d)); ver.set(p, (ver.get(p) || 0) + 1); utime.set(p, ++uclock); colVer.set(collOf(p), (colVer.get(collOf(p)) || 0) + 1); };
   const list = coll => [...store.entries()].filter(([k]) => collOf(k) === coll).map(([k, d]) => Object.assign({ _id: k.slice(coll.length + 1) }, clone(d)));
   const count = () => ({ reads: stats.reads, writes: stats.writes, writePaths: stats.writePaths.length, readPaths: stats.readPaths.length });
   const since = mark => ({ reads: stats.reads - mark.reads, writes: stats.writes - mark.writes, writePaths: stats.writePaths.slice(mark.writePaths), readPaths: stats.readPaths.slice(mark.readPaths) });
