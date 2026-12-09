@@ -195,6 +195,7 @@
     "_charmNestCanvas.js",
     "_charmNestCheckpoint.js",
     "_charmNestCloudSetOps.js",
+    "_charmNestCloudRoute.js",
     "_charmNestCmdExec.js",
     "_charmNestCmdOps.js",
     "_charmNestCmdUnit.js",
