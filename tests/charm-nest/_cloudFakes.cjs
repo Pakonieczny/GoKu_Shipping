@@ -59,17 +59,27 @@ module.exports = function install(opts = {}) {
   /* ── the store ── */
   const store = new Map(), ver = new Map(), colVer = new Map();
   const utime = new Map(); let uclock = 0;   // (CHANGEDONLY: Firestore's update time, from one clock that never goes back, not even at reset(): a record written again never repeats one)
+  /* CHANGEFEED (opts.feed or FAKE_FEED=1): the write stamp, as _writeStamp.js makes it in production: every write of a stamped collection carries `_u` (here: its update time, the
+     same clock), never in data(), readable by get("_u") and queryable (where "_u" > t, orderBy "_u"); a delete leaves its marker Ops_Gone_<coll>/<id> { c, id }; every read says
+     when it was made (readTime, that clock). The readers (_charmNestFeed.js) then trust it: this process "stamps". Off by default: every other test reads as before. */
+  const FEED = opts.feed === false ? false : !!(opts.feed || process.env.FAKE_FEED === '1');   // (a test of the reads without it says feed: false)
+  const WS = FEED ? require(path.join(fnDir, '_writeStamp.js')) : null;
+  if (FEED) global.__writeStamp = Object.assign(global.__writeStamp || {}, { ok: true, epochOk: true, fake: true });
+  const tsOf = n => ({ seconds: n, nanoseconds: 0 });
+  const ustamp = new Map();   // (the `_u` each record carries: its update time, unless hooks.noStamp matched the write: a write that went around the stamp)
   const stats = { reads: 0, writes: 0, readPaths: [], writePaths: [], txRuns: 0, txRetries: 0 };
-  const hooks = { failRead: null, beforeCommit: null, skip: 0 };
+  const hooks = { failRead: null, beforeCommit: null, skip: 0, noStamp: null, stampLag: 0 };
   const collOf = p => p.slice(0, p.lastIndexOf('/'));
   function put(p, d) {
     if (d === null) store.delete(p); else { if (bytesOf(d) > 1048576) throw new Error(`INVALID_ARGUMENT: ${p} is past the 1 MiB a document holds`); store.set(p, d); }
     ver.set(p, (ver.get(p) || 0) + 1); colVer.set(collOf(p), (colVer.get(collOf(p)) || 0) + 1); utime.set(p, ++uclock);
+    if (FEED && !(hooks.noStamp && hooks.noStamp.test(p))) ustamp.set(p, uclock - (hooks.stampLag || 0));   // (stampLag: a stamp that reads earlier than the write became visible: the millisecond the stamp is kept to)
     stats.writes++; stats.writePaths.push(p);
+    if (FEED && d === null && WS.stampedColl(p) && !p.startsWith(WS.GONE)) { const g = WS.GONE + collOf(p) + '/' + p.slice(p.lastIndexOf('/') + 1); store.set(g, { c: collOf(p), id: p.slice(p.lastIndexOf('/') + 1) }); utime.set(g, ++uclock); ustamp.set(g, uclock); colVer.set(collOf(g), (colVer.get(collOf(g)) || 0) + 1); }
   }
   function snap(p, d, fields) {
     const id = p.slice(p.lastIndexOf('/') + 1), data = d ? clone(d) : undefined, shown = data && fields ? Object.fromEntries(Object.entries(data).filter(([k]) => fields.includes(k))) : data;
-    return { id, exists: !!d, ref: docRef(p), data: () => (shown ? clone(shown) : undefined), get: f => (shown ? shown[f] : undefined), createTime: null, updateTime: d && (opts.updateTimes || process.env.FAKE_UPDATE_TIMES === '1') ? { seconds: utime.get(p) || 0, nanoseconds: 0 } : null };   // (CHANGEDONLY: with updateTimes, a record's write count stands for Firestore's update time)
+    return { id, exists: !!d, ref: docRef(p), data: () => (shown ? clone(shown) : undefined), get: f => (FEED && f === '_u' ? (d && ustamp.get(p) ? tsOf(ustamp.get(p)) : undefined) : shown ? shown[f] : undefined), createTime: null, updateTime: d && (FEED || opts.updateTimes || process.env.FAKE_UPDATE_TIMES === '1') ? { seconds: utime.get(p) || 0, nanoseconds: 0 } : null, readTime: FEED ? tsOf(uclock) : undefined };   // (CHANGEDONLY: with updateTimes, a record's write count stands for Firestore's update time)
   }
   function readDoc(p, fields) {
     if (hooks.failRead && hooks.failRead.test(p)) throw new Error('UNAVAILABLE: the read of ' + p + ' failed (test)');
@@ -98,24 +108,26 @@ module.exports = function install(opts = {}) {
       where: (f, op, v) => next({ filters: q.filters.concat([[typeof f === 'object' && f && f._id ? '__name__' : f, op, v]]) }),
       orderBy: (f, dir) => next({ order: q.order.concat([[typeof f === 'object' && f && f._id ? '__name__' : f, dir || 'asc']]) }),
       limit: n => next({ lim: n }), select: (...fs) => next({ fields: fs }), startAfter: (...v) => next({ after: v }),
-      count: () => ({ get: async () => { const s = await api.get(); return { data: () => ({ count: s.size }) }; } }),
+      count: () => ({ get: async () => { const r0 = stats.reads, s = await api.get(); if (FEED) stats.reads = r0 + Math.max(1, Math.ceil(s.size / 1000)); return { data: () => ({ count: s.size }), readTime: FEED ? tsOf(uclock) : undefined }; } }),   // (CHANGEFEED: Firestore charges a count one read per 1,000 documents counted)
       async get() {
         if (hooks.failRead && hooks.failRead.test(coll + '/')) throw new Error('UNAVAILABLE: the query of ' + coll + ' failed (test)');
         let rows = [...store.entries()].filter(([k]) => collOf(k) === coll).map(([k, d]) => ({ p: k, id: k.slice(coll.length + 1), d }));
+        if (FEED) rows.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));   // (CHANGEFEED: Firestore's own order, document id, under any orderBy)
+        const fieldOf = (r, f) => (FEED && f === '_u' ? ustamp.get(r.p) : val(field(r.d, f, r.id)));
         for (const [f, op, v0] of q.filters) {
-          const v = val(v0);
-          rows = rows.filter(r => { const x = val(field(r.d, f, r.id));
+          const v = FEED && f === '_u' && v0 && typeof v0.seconds === 'number' ? v0.seconds : val(v0);
+          rows = rows.filter(r => { const x = fieldOf(r, f);
             switch (op) { case '==': return same(x, v); case '!=': return !same(x, v); case '<': return x < v; case '<=': return x <= v; case '>': return x > v; case '>=': return x >= v;
               case 'in': return v.some(y => same(val(y), x)); case 'not-in': return !v.some(y => same(val(y), x)); case 'array-contains': return Array.isArray(x) && x.some(y => same(val(y), v));
               case 'array-contains-any': if (!Array.isArray(v) || v.length < 1 || v.length > 30) throw new Error('array-contains-any takes 1 to 30 values'); return Array.isArray(x) && x.some(y => v.some(w => same(val(y), val(w))));
               default: throw new Error('unsupported operator ' + op); } });
         }
-        if (q.order.length) rows.sort((a, b) => { for (const [f, dir] of q.order) { const x = val(field(a.d, f, a.id)), y = val(field(b.d, f, b.id)); if (x === y) continue; const c = x == null ? -1 : y == null ? 1 : x > y ? 1 : -1; return dir === 'desc' ? -c : c; } return 0; });
+        if (q.order.length) rows.sort((a, b) => { for (const [f, dir] of q.order) { const x = fieldOf(a, f), y = fieldOf(b, f); if (x === y) continue; const c = x == null ? -1 : y == null ? 1 : x > y ? 1 : -1; return dir === 'desc' ? -c : c; } return 0; });
         if (q.after) rows = rows.filter(r => { for (let i = 0; i < q.after.length && i < q.order.length; i++) { const [f, dir] = q.order[i], x = val(field(r.d, f, r.id)), y = val(q.after[i]); if (x === y) continue; return dir === 'desc' ? x < y : x > y; } return false; });
         if (q.lim) rows = rows.slice(0, q.lim);
         stats.reads += Math.max(1, rows.length); stats.readPaths.push(coll + '/*');
         const docs = rows.map(r => snap(r.p, r.d, q.fields));
-        return { size: docs.length, empty: !docs.length, docs, forEach: f => docs.forEach(f) };
+        return { size: docs.length, empty: !docs.length, docs, forEach: f => docs.forEach(f), readTime: FEED ? tsOf(uclock) : undefined };
       },
       async listDocuments() { return [...new Set([...store.keys()].filter(k => k.startsWith(coll + '/')).map(k => k.slice(coll.length + 1).split('/')[0]))].map(id => docRef(coll + '/' + id)); },
       async add(d) { const r = api.doc(); await r.set(d); return r; }
@@ -220,7 +232,7 @@ module.exports = function install(opts = {}) {
   const browserGlobals = () => ['document', 'localStorage', 'sessionStorage', 'indexedDB', 'OffscreenCanvas', 'HTMLElement'].filter(k => typeof globalThis[k] !== 'undefined');
 
   const doc = p => (store.has(p) ? clone(store.get(p)) : null);
-  const seed = (p, d) => { store.set(p, resolve(d)); ver.set(p, (ver.get(p) || 0) + 1); utime.set(p, ++uclock); colVer.set(collOf(p), (colVer.get(collOf(p)) || 0) + 1); };
+  const seed = (p, d) => { store.set(p, resolve(d)); ver.set(p, (ver.get(p) || 0) + 1); utime.set(p, ++uclock); if (FEED) ustamp.set(p, uclock); colVer.set(collOf(p), (colVer.get(collOf(p)) || 0) + 1); };   // (CHANGEFEED: a record a test puts is stamped, as every write in production is)
   const list = coll => [...store.entries()].filter(([k]) => collOf(k) === coll).map(([k, d]) => Object.assign({ _id: k.slice(coll.length + 1) }, clone(d)));
   const count = () => ({ reads: stats.reads, writes: stats.writes, writePaths: stats.writePaths.length, readPaths: stats.readPaths.length });
   const since = mark => ({ reads: stats.reads - mark.reads, writes: stats.writes - mark.writes, writePaths: stats.writePaths.slice(mark.writePaths), readPaths: stats.readPaths.slice(mark.readPaths) });
@@ -231,6 +243,6 @@ module.exports = function install(opts = {}) {
     const ls = lib.ops.listingSkus; lib.ops.listingSkus = b => { listingSkus.push(JSON.parse(JSON.stringify(b || {}))); return ls(b); };
     return { ops, listingSkus };
   }
-  const reset = () => { store.clear(); ver.clear(); colVer.clear(); blobs.clear(); signed.length = 0; net.kicks.length = 0; net.ours.length = 0; };   // (net.other and net.tripwire are kept: every test asserts them at its end)
+  const reset = () => { store.clear(); ver.clear(); colVer.clear(); blobs.clear(); signed.length = 0; net.kicks.length = 0; net.ours.length = 0; if (FEED) { ustamp.clear(); const fp = path.join(fnDir, '_charmNestFeed.js'); if (require.cache[require.resolve(fp)]) require(fp)._reset(db); } };   // (CHANGEFEED: a cloud started again is a new process: the feed's copies go with it)   // (net.other and net.tripwire are kept: every test asserts them at its end)
   return { db, admin, store, bucket, blobs, signed, clock, stats, hooks, etsy, net, drain, stopWrites, browserGlobals, doc, seed, list, count, since, spy, load, reset, Timestamp, FieldValue, fnDir };
 };

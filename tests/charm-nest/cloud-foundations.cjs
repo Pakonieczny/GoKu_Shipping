@@ -58,7 +58,8 @@ const storeText = (skip = []) => JSON.stringify([...F.store.entries()].filter(([
     const lib = F.load('charmNestLibrary.js', { fresh: true });
     if (variant === 'off') setDrive(lib, 'off');
     const answers = await scenario(lib); determinism(false);
-    runs[variant] = { answers: JSON.stringify(answers), store: storeText(['Charm_Nest_Open/drive']), kicks: F.net.ours.filter(k => k.name === 'charmNestDrive-background').length };
+    runs[variant] = { answers: JSON.stringify(answers).replace(/"rev":"\d+\.\d+"/g, '"rev":"(its update time)"'), store:   // (CHANGEFEED: with update times (FAKE_FEED) the two runs' revisions differ by construction: the fake's clock goes on)
+      storeText(['Charm_Nest_Open/drive']), kicks: F.net.ours.filter(k => k.name === 'charmNestDrive-background').length };
   }
   ok('1d · drive absent and drive "off" give the same answers and leave the same cloud', runs.absent.answers === runs.off.answers && runs.absent.store === runs.off.store, { a: runs.absent.answers.slice(0, 300), b: runs.off.answers.slice(0, 300) });
   ok('1d · with the drive off nothing kicks the cloud driver and no cloud carrier is written', runs.absent.kicks === 0 && runs.off.kicks === 0 && !runs.off.store.includes('"dev":"cloud"'), runs);

@@ -1,7 +1,7 @@
 // CHANGEDONLY (Paul, 6 Dec 2026: Firestore cost): _charmNestRunSheets.js gives the run's sheets exactly as a whole query would, but sends again only the records written since the last look.
 'use strict';
 const assert = require('assert');
-const F = require('./_cloudFakes.cjs')({ now: 1790000000000, updateTimes: true });
+const F = require('./_cloudFakes.cjs')({ now: 1790000000000, updateTimes: true, feed: false });   // (CHANGEFEED: this tests the reads without the feed; feed-reads.cjs tests them with it)
 const RS = require(F.fnDir + '/_charmNestRunSheets.js');
 const db = F.db, S = 'Charm_Nest_Sheets';
 const big = n => Array.from({ length: n }, (_, i) => ({ id: 'c' + i, x: i, y: i * 2 }));
