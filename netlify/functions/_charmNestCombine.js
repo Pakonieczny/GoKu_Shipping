@@ -150,7 +150,7 @@ function markPass(ctx) { const k = passKey(ctx); if (!k) return; PASSES.set(k, D
 async function renumberAfter(ctx, gone, keyOf) {
   const out = [];
   try {
-    const sq = { docs: await require("./_charmNestRunSheets").docsOfRun(ctx.db, ctx.runId) }, tq = await ctx.db.collection(SETS).where("runId", "==", ctx.runId).get();
+    const sq = { docs: await require("./_charmNestRunSheets").docsOfRun(ctx.db, ctx.runId) }, tq = { docs: await require("./_charmNestRunSheets").docsOfRun(ctx.db, ctx.runId, SETS) };   // (SETSCHANGED: a set sent again only when written since the last look)
     const sets = tq.docs.map(d => Object.assign({ setId: d.id }, d.data())), fixed = r => sets.some(x => x && (x.committedAt || x.processReady || x.laserSetPending) && ((x.sheetIds || []).includes(r.id) || x.setId === r.setId));
     const later = sq.docs.map(d => Object.assign({}, d.data(), { id: d.id })).filter(q => !q.archived && q.id !== gone.id && q.metal === gone.metal && num(q.page) > num(gone.page) && !(q.roseCutAt || num(q.laserDoneAt) > 0) && !fixed(q))
       .sort((a, b) => num(a.page) - num(b.page));

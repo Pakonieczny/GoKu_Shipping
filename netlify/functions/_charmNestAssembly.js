@@ -38,7 +38,7 @@ const passKeyed = ctx => (ctx && !ctx.passKeyed && ctx.fence && ctx.fence.nonce 
 async function loadView(o) {
   const { db, run } = o, runId = run.runId, now = num(o.now) || Date.now();
   const sheetDocs = async () => { if (!Array.isArray(o.ids)) return require("./_charmNestRunSheets").docsOfRun(db, runId); return require("./_charmNestRunSheets").docsByIds(db, o.ids); };   // (CHANGEDONLY: the run's sheets, or these, sent again only when written since the last look)
-  const [sdocs, tdocs, js] = await Promise.all([sheetDocs(), o.sets ? Promise.resolve(null) : db.collection(SETS).where("runId", "==", runId).get().then(q => q.docs), db.collection(COLLECTIONS.ASSEMBLY).doc(runId).get()]);
+  const [sdocs, tdocs, js] = await Promise.all([sheetDocs(), o.sets ? Promise.resolve(null) : require("./_charmNestRunSheets").docsOfRun(db, runId, SETS), db.collection(COLLECTIONS.ASSEMBLY).doc(runId).get()]);
   const sets = (o.sets ? o.sets.map(s => Core.asSet(s)) : tdocs.map(d => Core.asSet(Object.assign({ setId: d.id }, d.data())))).filter(s => !/^superseded/.test(String(s.status || "")));
   const setsById = new Map(sets.map(s => [String(s.setId), s]));
   const recs = sdocs.map(d => Object.assign({ id: d.id }, d.data())).filter(r => r.archived !== true && r.runId === runId);

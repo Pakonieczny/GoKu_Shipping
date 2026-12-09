@@ -77,7 +77,8 @@ async function driveUnit(ctx) {
 async function tickWhy(db, runId, now) {
   if (!runId) return null;
   now = now || Date.now();
-  const q = await db.collection(FINISH).where("runId", "==", runId).get();
+  /* TICKLEAN (Paul, 8 Dec 2026: the bill; READMETER 7 Dec: the minute's tick read 194k task records a day, 0.8 GB, whole): only the fields the two checks below read */
+  const q = await db.collection(FINISH).where("runId", "==", runId).select("nonce", "state", "at", "startedAt", "heartbeat", "beatAt", "job").get();
   return q.docs.some(d => { const t = d.data() || {}; return Lease.stale(t, now) || (midway(t) && !Lease.held(t, now)); }) ? "a sheet's files task went quiet" : null;
 }
 

@@ -51,7 +51,7 @@ async function finishUnit(ctx) {
 /** 5 · every set of the run that is not committed: "awaiting review" (the page saved each with Sets.save) */
 async function reviewUnit(ctx) {
   ctx = Assembly.passKeyed(ctx);
-  const run = ctx.run, q = await ctx.db.collection("Charm_Nest_Sets").where("runId", "==", run.runId).get();
+  const run = ctx.run, q = { docs: await require("./_charmNestRunSheets").docsOfRun(ctx.db, run.runId, "Charm_Nest_Sets") };   // (SETSCHANGED)
   for (const d of q.docs) {
     const s = d.data() || {}; if (s.committedAt || /^superseded/.test(String(s.status || "")) || s.status === "awaiting review") continue;
     const r = await ctx.call({ op: "setUpdate", setId: d.id, patch: { status: "awaiting review" } }, `review|${d.id}|${s.status || ""}`);
@@ -83,7 +83,7 @@ async function archiveUnit(ctx) {
 }
 /** 7 · the run's sets (r.setIds = Sets.ofRun(...).map(setId); r.setId = the first) */
 async function setIdsUnit(ctx) {
-  const run = ctx.run, q = await ctx.db.collection("Charm_Nest_Sets").where("runId", "==", run.runId).get();
+  const run = ctx.run, q = { docs: await require("./_charmNestRunSheets").docsOfRun(ctx.db, run.runId, "Charm_Nest_Sets") };   // (SETSCHANGED)
   const sets = q.docs.map(d => Object.assign({ setId: d.id }, d.data())).sort((a, b) => String(a.day || "").localeCompare(String(b.day || "")) || num(a.seq) - num(b.seq));
   run.setIds = sets.map(s => s.setId); run.setId = run.setIds[0] || run.setId || null;
   return undefined;

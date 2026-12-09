@@ -378,10 +378,16 @@ async function openReviews(rids,tx=null){
 }
 /* CUSTOMPOOL: the pool ids op_customPiecePut gives (its serial is the day it was sent and a 4-digit count), and what this instance has read of them (custom or not never changes for a pool row) */
 const CUSTOM_POOL_ID=/^(?:\d{5,20}|CUSTOM-\d{8}-\d{1,6})_20\d{6}\d{4}_\d{1,3}$/,CUSTOM_PIECES=new Set(),PLAIN_PIECES=new Set();
+/* RUNMASK (Paul, 8 Dec 2026: "find out why it's costing me so much money"; READMETER 7 Dec: laserStatus read 117k run records, 4.5 GB, and listSheets / getSheet / setReadiness
+   another 2.8 GB): a run record is mostly what readiness never looks at (its orders list, sheets, holds, errors: ~40-225 KB). Readiness takes from it only its lines (in the record
+   for an older run, or the names of its live parts) and whether it has a line archive, so outside a transaction it is read for those three fields alone. The documents and their
+   update times (revs) are the same; only the bytes sent change. A transaction (a seal written on the answer) still reads the whole record, exactly as before. */
+const RUN_READY_FIELDS=["lines","liveLines","lineArchive"];
 async function productionReadiness(records,{tx=null,revs=null}={}) {
   const get=ref=>tx?tx.get(ref):ref.get(),runs=new Map(),lines=new Map(),wanted=new Set(records.flatMap(Readiness.orderIds)),unverified=new Set();
+  const getRun=id=>tx?tx.get(col(RUNS).doc(id)):db.getAll(col(RUNS).doc(id),{fieldMask:RUN_READY_FIELDS}).then(([s])=>s);   // (RUNMASK)
   for(const id of [...new Set(records.map(s=>s.runId).filter(isId))]){
-    const snap=await get(col(RUNS).doc(id)),run=snap.exists?await withLiveLines(id,snap.data()):null;
+    const snap=await getRun(id),run=snap.exists?await withLiveLines(id,snap.data()):null;
     if(revs)revs['r:'+id]=revOf(snap);
     runs.set(id,run || {});
     const archived=run?.lineArchive?await archivedLines(id,{orders:wanted}):{lines:{}};
@@ -400,7 +406,7 @@ async function productionReadiness(records,{tx=null,revs=null}={}) {
       const had=seen.get(id) || new Set(),orders=new Set([...asked].filter(o=>!had.has(o)));
       if(!orders.size)continue;
       let run=runs.get(id);
-      if(!run){const snap=await get(col(RUNS).doc(id));run=snap.exists?await withLiveLines(id,snap.data()):null;if(revs)revs['r:'+id]=revOf(snap);runs.set(id,run || {});}
+      if(!run){const snap=await getRun(id);run=snap.exists?await withLiveLines(id,snap.data()):null;if(revs)revs['r:'+id]=revOf(snap);runs.set(id,run || {});}
       const archived=run?.lineArchive?await archivedLines(id,{orders}):{lines:{}};
       for(const [key,l] of Object.entries({...archived.lines,...run?.lines})){const order=String(l.orderId || key.split('_')[0]);if(orders.has(order) && !lines.has(key))lines.set(key,{...l,key,orderId:order});}
       seen.set(id,new Set([...had,...orders]));
@@ -423,7 +429,7 @@ async function productionReadiness(records,{tx=null,revs=null}={}) {
   // otherwise its plain pieces would incorrectly become "unknown" just because this view shows another set.
   const dependencies=[...evidence.values()].filter(s=>!records.includes(s));
   for(const id of [...new Set(dependencies.map(s=>s.runId).filter(isId))]){
-    if(!runs.has(id)){const snap=await get(col(RUNS).doc(id));if(revs)revs['r:'+id]=revOf(snap);runs.set(id,snap.exists?await withLiveLines(id,snap.data()):{});}
+    if(!runs.has(id)){const snap=await getRun(id);if(revs)revs['r:'+id]=revOf(snap);runs.set(id,snap.exists?await withLiveLines(id,snap.data()):{});}
     const run=runs.get(id),orders=new Set(dependencies.filter(s=>s.runId===id).flatMap(Readiness.orderIds));
     const archived=run?.lineArchive?await archivedLines(id,{orders}):{lines:{}};
     for(const [key,l] of Object.entries({...archived.lines,...run?.lines}))if(orders.has(String(l.orderId || key.split('_')[0])))lines.set(key,{...l,key,orderId:String(l.orderId || key.split('_')[0])});

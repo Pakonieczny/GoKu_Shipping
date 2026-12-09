@@ -239,7 +239,7 @@ async function nowFill(o) {
   let beatAt = Date.now(); const beat = async () => { if (Date.now() - beatAt > 15000) { beatAt = Date.now(); await ref.set({ beatAt }, { merge: true }).catch(() => {}); } };
   try {
     const read = b => Lib.call(b, {}), now = Date.now();
-    const [got, dv, all, tq] = await Promise.all([read({ op: "runGet", runId }), db.collection("Charm_Nest_Open").doc("drive").get(), require("./_charmNestRunSheets").docsOfRun(db, runId).then(docs => ({ docs })), db.collection(SETS).where("runId", "==", runId).get()]);   // (CHANGEDONLY)
+    const [got, dv, all, tq] = await Promise.all([read({ op: "runGet", runId }), db.collection("Charm_Nest_Open").doc("drive").get(), require("./_charmNestRunSheets").docsOfRun(db, runId).then(docs => ({ docs })), require("./_charmNestRunSheets").docsOfRun(db, runId, SETS).then(docs => ({ docs }))]);   // (CHANGEDONLY, SETSCHANGED)
     const run = got && got.run ? Object.assign({}, got.run, { runId }) : null, drive = dv.exists ? dv.data() || {} : {};
     if (!run || ["abandoned", "complete"].includes(String(run.status || ""))) return end("refused", "the run is closed");
     if (drive.mode !== "on" && drive.mode !== "standby") return end("none", "the drive is off");

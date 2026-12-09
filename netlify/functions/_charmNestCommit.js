@@ -86,7 +86,7 @@ async function getAll(db, coll, ids, mask) {
   }
   return out;
 }
-async function setsOf(db, runId) { const q = await db.collection(SETS).where("runId", "==", runId).get(); return q.docs.map(d => Object.assign({}, d.data() || {}, { setId: (d.data() || {}).setId || d.id })); }
+async function setsOf(db, runId) { const docs = await require("./_charmNestRunSheets").docsOfRun(db, runId, SETS); return docs.map(d => Object.assign({}, d.data() || {}, { setId: (d.data() || {}).setId || d.id })); }
 async function journalsOf(db, runId) { const q = await db.collection(COMMITS).where("runId", "==", runId).get(), out = new Map(); for (const d of q.docs) { const j = d.data() || {}; if (j.setId) out.set(String(j.setId), j); } return out; }
 async function sheetsOfRun(db, runId) { return require("./_charmNestRunSheets").recordsOfRun(db, runId); }   // (CHANGEDONLY)
 /** The shop's shared settings as values (shareGet answers each field as the store keeps it, { j: JSON text, ... }: _charmNestPieceHost.js sharedValues reads them). */

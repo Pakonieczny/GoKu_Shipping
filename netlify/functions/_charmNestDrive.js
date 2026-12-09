@@ -634,7 +634,10 @@ async function tick(env) {
       if (autoResumable(Object.assign({ runId }, run), { runMode: drive.runMode, stop: sr, cloudSteps: owned })) { const r = S.retry && S.retry.runId === runId ? S.retry : null; if (stopKindOf(run) !== "transient" || !r || now >= num(r.next)) why.push("a stop may be taken up"); }
     }
     if (["processed", "paused", "review"].includes(run.status) && ms(W.at) > num(S.seenWorldAt)) why.push("the world moved");   // (review: a run in review at engraving takes new orders too, build step 4's gate)
-    if (cloudCarries && cloudSteps.includes("files")) { const w = await require("./_charmNestFinishLane").tickWhy(db, runId, now).catch(() => null); out.reads++; if (w) why.push(w); }   // (build step 7a: a sheet writer's task that went quiet)
+    /* TICKLEAN (Paul, 8 Dec 2026: the bill): the look at the sheet writers' tasks reads one record per sheet of the run (~135), every minute. A task counts as quiet only after
+       2 to 14 minutes (Lease.held), and every pass looks at them itself (the files lane), so in the live cloud the tick looks every FINISH_LOOK_MS; a look that finds one quiet
+       keeps looking every minute until none is. */
+    if (cloudCarries && cloudSteps.includes("files") && finishLookDue(now)) { const w = await require("./_charmNestFinishLane").tickWhy(db, runId, now).catch(() => null); out.reads++; if (w) why.push(w); else FINISH_LOOK.at = now; }   // (build step 7a: a sheet writer's task that went quiet)
     // (build step 8, C5: a run the cloud parked at the checkpoint step keeps placing new orders: a new world is a reason to look)
     if (run.status === "stopped" && run.stopKind === "parked" && run.step === "checkpoint" && (owned.includes("pool") || owned.includes("nest")) && ms(W.at) > num(S.seenWorldAt)) why.push("new orders for a parked run");
     if (cloudCarries || !carrier) {
@@ -682,6 +685,9 @@ async function tick(env) {
   return out;
 }
 
+/** TICKLEAN: when the tick looks at the sheet writers' tasks again (every minute offline: a test runs the same as before). */
+const FINISH_LOOK = { at: 0 }, FINISH_LOOK_MS = 3 * 60000;
+function finishLookDue(now) { if (!process.env.AWS_LAMBDA_FUNCTION_NAME && !process.env.NETLIFY) return true; return now - FINISH_LOOK.at >= FINISH_LOOK_MS; }
 /** NIGHTQUIET: 9 PM to 7 AM in Toronto, when nobody works; what a person waits on is never held back. */
 const WAIT_GAP_MS = 5 * 60000, NIGHT_GAP_MS = 15 * 60000, NIGHT_URGENT = /press waits|request waits|request is under way|label ask|asked again|change of mode|lift|release|a take-off waits|cancel was recorded|engraving file/i;
 function nightNow(t) { const f = String(process.env.CN_NIGHT || "").toLowerCase(); if (f === "on" || f === "off") return f === "on";   // (CN_NIGHT=on|off: a test, or the owner, decides)
