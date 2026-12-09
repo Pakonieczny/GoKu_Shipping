@@ -161,7 +161,7 @@ const A = '9100000001', B = '9100000002';
   data.set('sets/setA', { setId: 'setA', sheetIds: ['sheet1', 'sheet2'] });
   data.set('sheets/sheet2', { ...clone(sheet1), id: 'sheet2', orders: ['9200000002'], poolIds: ['9200000002_1_1'] });
   data.set('sheets/sheet1', { ...clone(sheet1), setId: 'setA' });
-  const gctx = vm.createContext({ Readiness: R, console: { warn() {}, error() {}, log() {} }, str: (v, n) => String(v == null ? '' : v).slice(0, n || 1e6), num: Number, isId: () => true, SETS: 'sets', SHEETS: 'sheets', col: colFake, db: { getAll: async (...refs) => refs.filter(x => x.path).map(snap) }, setGatesFor: async () => new Map(), cutSplitRefusal: async () => null });
+  const gctx = vm.createContext({ Readiness: R, console: { warn() {}, error() {}, log() {} }, str: (v, n) => String(v == null ? '' : v).slice(0, n || 1e6), num: Number, isId: () => true, SETS: 'sets', SHEETS: 'sheets', col: colFake, db: { getAll: async (...refs) => refs.filter(x => x.path).map(snap) }, readDocs: async refs => refs.filter(x => x.path).map(snap), setGatesFor: async () => new Map(), cutSplitRefusal: async () => null });   // (readDocs: the Library's plain read outside a transaction, CHANGEFEED)
   vm.runInContext(fnText('openReviews') + fnText('approveGate'), gctx);
   reviewDocs.get(rid1).review.state = 'open';
   let refusal = await gctx.approveGate([{ type: 'seal', kind: 'sheet', id: 'sheet1' }]); assert.ok(refusal && refusal.status === 409 && refusal.orderId === rid1 && /in Review/.test(refusal.error), 'the sheet itself: ' + JSON.stringify(refusal));
