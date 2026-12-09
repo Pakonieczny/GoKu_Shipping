@@ -1,6 +1,6 @@
 /*  netlify/functions/_charmNestCloudRoute.js — where a charm-nest background function is reached (CLOUDRUN, Paul, 8 Dec 2026: "this cannot go on").
  *  Firestore bills every byte it sends outside Google Cloud as internet egress, and every Netlify function runs outside it. A function moved to the Cloud Run
- *  service in cloud-run/charm-nest/ (us-central1, beside the nam5 database) reads the same documents for no egress at all.
+ *  service in cloud-run/charm-nest/ (us-central1, beside the nam7 database: Iowa and Virginia) reads the same documents for no egress at all.
  *
  *  Default, and whenever the switch below is incomplete: this Netlify site, exactly as before (URL, then DEPLOY_PRIME_URL, then goldenspike.app).
  *  The switch, all three in the calling environment (Netlify's, and the Cloud Run service's own for the calls it makes):
