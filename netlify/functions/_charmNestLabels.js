@@ -257,7 +257,11 @@ async function askList(db, runId) {
   const q = await db.collection(COLLECTIONS.LABEL_ASKS).where("state", "in", ["asked", "working"]).limit(100).get();
   const now = Date.now();
   // (an ask of another run, a Library edit of an older run's set, is answered too, with that run's records)
-  return q.docs.map(d => d.data()).filter(a => a && (a.state === "asked" || (a.state === "working" && now - num(a.at) > 10 * 60000))).sort((a, b) => (a.runId === runId ? 0 : 1) - (b.runId === runId ? 0 : 1) || num(a.at) - num(b.at));
+  // (ASKORDER, 9 Dec 2026: a sheet put into a set asks for its relabel, then for the set's files (SetEdit.askCloud), each stamped with the time it was asked. Asked in the same
+  //  millisecond, the two tied, and the tie fell to the documents' ids, "set-…" before "sheet-…": the set's files were made first, without the new sheet's label (a committed set's
+  //  setFiles does not draw a missing label). A tie now puts a sheet's ask (relabel, complete) before a set's files; then the key, so the order never depends on how a query returns.)
+  const late = a => (a.kind === "setFiles" ? 1 : 0);
+  return q.docs.map(d => d.data()).filter(a => a && (a.state === "asked" || (a.state === "working" && now - num(a.at) > 10 * 60000))).sort((a, b) => (a.runId === runId ? 0 : 1) - (b.runId === runId ? 0 : 1) || num(a.at) - num(b.at) || late(a) - late(b) || String(a.key || "").localeCompare(String(b.key || "")));
 }
 async function answer(ctx, ask, patch) { await ctx.call({ op: "labelsAskPut", key: ask.key, seq: ask.seq, patch }, `label-ask|${ask.key}|${ask.seq}|${patch.state}`); }
 /** A run's record: the open run's own (ctx.run), or another run's, read (its lines too); a run the cloud no longer has reads as an empty one of today's rules. */
@@ -418,7 +422,7 @@ async function stepLook(ctx) {
   return undefined;
 }
 
-module.exports = { passUnit, stepUnit, drawSheet, ownLabel, finalize, releaseIssue, evaluate, labelPlan, labelsReady, pairNotes, fenceCheck, upload, doAsk, withOwnRuns, askRunId };
+module.exports = { askList, passUnit, stepUnit, drawSheet, ownLabel, finalize, releaseIssue, evaluate, labelPlan, labelsReady, pairNotes, fenceCheck, upload, doAsk, withOwnRuns, askRunId };
 /* the steps file's entry (_charmNestSteps.js): the pass item "labels" (lane "labels"), and the run's labels step: the automatic Rose Gold cut first (as the page's Gate.flush ran it
    before the labels), only while the lane "rosecut" is the cloud's, then each set's release check and files */
 module.exports.units = reg => ({ passItems: [{ name: "labels", lane: "labels", unit: passUnit, runless: true }], labels: [ctx => ((ctx.cloudSteps || []).includes("rosecut") && typeof reg.named.greenAuto === "function" ? reg.named.greenAuto(ctx) : undefined), stepUnit] });
