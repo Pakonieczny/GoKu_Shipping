@@ -254,7 +254,7 @@ async function currentFlagReady() {
 /** The flagged sheets, with what decides them (FILTER_SHEET and filingRecords): { rows, stale } — stale: the ids flagged and not current.
     seen (LOCAL, a Map): each sheet's update time and its set's, as the read found them (listSheets with since). */
 async function flaggedSheets(seen) {
-  const snap = await col(SHEETS).where("current", "==", true).limit(CURRENT_CAP).select(...FILTER_SHEET).get();
+  const snap = await keptQuery(SHEETS, "current|" + CURRENT_CAP, col(SHEETS).where("current", "==", true).limit(CURRENT_CAP).select(...FILTER_SHEET));   // (CHANGEFEED)
   if (seen) for (const d of snap.docs) seen.set(d.id, revOf(d));
   const rows = await filingRecords(snap.docs.map(d => ({ ...d.data(), id: d.id })), seen && new Map());
   return { rows, stale: rows.filter(sheetUnflagged).map(s => s.id) };
@@ -282,12 +282,12 @@ async function clearStale(kind, ids) {
     list beside them (sourcesLite) and the live read takes it instead. A record saved before that has no short list, so its sources are read, as they always were. */
 async function withSources(records) {
   const want = records.filter(r => !Array.isArray(r.sourcesLite)), byId = new Map(want.map(r => [r.id, r]));
-  for (let i = 0; i < want.length; i += 100) for (const s of await db.getAll(...want.slice(i, i + 100).map(r => col(SHEETS).doc(r.id)), { fieldMask: ["sources"] })) { const x = s.exists && s.data().sources; if (x && byId.has(s.id)) byId.get(s.id).sources = x; }
+  for (const s of await readDocs(want.map(r => col(SHEETS).doc(r.id)), ["sources"])) { const x = s.exists && s.data().sources; if (x && byId.has(s.id)) byId.get(s.id).sources = x; }
 }
 /** Readiness counts a record's placements where it has no placedCount (Readiness.sheet): read for those alone. */
 async function withPlacements(rows) {
   const want = rows.filter(([, d]) => !(+d.placedCount)), byId = new Map(want);
-  for (let i = 0; i < want.length; i += 100) for (const s of await db.getAll(...want.slice(i, i + 100).map(([id]) => col(SHEETS).doc(id)), { fieldMask: ["placements"] })) { const p = s.exists && s.data().placements; if (p && byId.has(s.id)) byId.get(s.id).placements = p; }
+  for (const s of await readDocs(want.map(([id]) => col(SHEETS).doc(id)), ["placements"])) { const p = s.exists && s.data().placements; if (p && byId.has(s.id)) byId.get(s.id).placements = p; }
 }
 /** The list entries (slim, laser readiness and all) of sheets, in the order given, a hundred at a time while the answer
     has room and time: a row is [id, its record read with SLIM_SHEET], or [id] for one read here. A sheet deleted or
@@ -317,7 +317,7 @@ async function sheetEntries(rows, budget) {
 // (setRevs, LOCAL: a Map that is given each set's update time as read here, for listSheets with since; the records carry it as _setRev)
 async function filingRecords(records, setRevs) {
   const ids=[...new Set(records.filter(s=>s.setId && !s.draft && s.solidIncluded!==false).map(s=>s.setId))].filter(isId), sets=new Map();
-  for(let i=0;i<ids.length;i+=100) for(const d of await db.getAll(...ids.slice(i,i+100).map(id=>col(SETS).doc(id)),{fieldMask:["laserDoneAt"]})) { sets.set(d.id,d.exists?d.data():null); if(setRevs) setRevs.set(d.id,revOf(d)); }
+  for(const d of await readDocs(ids.map(id=>col(SETS).doc(id)),["laserDoneAt"])) { sets.set(d.id,d.exists?d.data():null); if(setRevs) setRevs.set(d.id,revOf(d)); }
   return records.map(s=>({...s,laserSetPending:!!(s.setId && !s.draft && s.solidIncluded!==false && !(num(sets.get(s.setId)?.laserDoneAt)>0)),...(setRevs && setRevs.has(s.setId)?{_setRev:setRevs.get(s.setId)}:{})}));
 }
 async function readinessRecords(records,{revs=null}={}) {
@@ -343,7 +343,8 @@ async function runsOfOrders(get, orders, fresh) {
   const batches = []; for (let i = 0; i < ask.length; i += 15) batches.push(ask.slice(i, i + 15));
   await Promise.all(batches.map(async batch => {   // (FASTOPEN: side by side: 600 orders were 40 rounds one after the other)
     const values = batch.flatMap(forms), asked = new Set(batch);
-    const [a, b] = await Promise.all([get(col(RUNS).where("orders", "array-contains-any", values).select("orders")), get(col(RUN_LINES).where("orders", "array-contains-any", values).select("runId", "orders"))]);
+    const ask = (name, q) => (fresh ? get(q) : keptQuery(name, "holders|" + JSON.stringify(values), q));   // (CHANGEFEED: a transaction reads as before)
+    const [a, b] = await Promise.all([ask(RUNS, col(RUNS).where("orders", "array-contains-any", values).select("orders")), ask(RUN_LINES, col(RUN_LINES).where("orders", "array-contains-any", values).select("runId", "orders"))]);
     for (const [docs, runOf] of [[a.docs, d => d.id], [b.docs, d => d.data().runId]]) for (const d of docs) {
       const id = runOf(d);
       if (isId(id)) for (const o of new Set((d.data().orders || []).map(String))) if (asked.has(o)) out.get(o).add(id);
@@ -365,7 +366,7 @@ async function openReviews(rids,tx=null){
   try{
     for(let i=0;i<ids.length;i+=100){
       const refs=ids.slice(i,i+100).map(r=>col("Charm_Custom_Orders").doc(r+"_review"));
-      const docs=tx?(typeof tx.getAll==='function'?await tx.getAll(...refs,mask):await Promise.all(refs.map(r=>tx.get(r)))):await db.getAll(...refs,mask);
+      const docs=tx?(typeof tx.getAll==='function'?await tx.getAll(...refs,mask):await Promise.all(refs.map(r=>tx.get(r)))):await readDocs(refs,mask.fieldMask);
       for(const d of docs){
         const x=d && d.exists?d.data() || {}:null;
         if(!x || !x.review || x.review.state!=='open' || (x.kind && x.kind!=='reviewMark'))continue;
@@ -422,7 +423,7 @@ async function productionReadiness(records,{tx=null,revs=null}={}) {
   const present=new Set(records.flatMap(Readiness.idsOf)),lostIds=l=>!(l.poolIds || []).length && l.state!=='gone' && !l.noDesign && !l.problems?.length && !l.handDone,
     missingOrders=[...new Set([...lines.values()].filter(l=>(l.poolIds || []).some(id=>!present.has(id)) || (lostIds(l) && Readiness.copyIds(l,l.key).some(id=>!present.has(id)))).map(l=>l.orderId))];
   const parts=[];for(let i=0;i<missingOrders.length;i+=30)parts.push(missingOrders.slice(i,i+30));
-  for(const snap of await Promise.all(parts.map(x=>get(col(SHEETS).where('orders','array-contains-any',x).select(...SLIM_SHEET))))){
+  for(const snap of await Promise.all(parts.map(x=>{const q=col(SHEETS).where('orders','array-contains-any',x).select(...SLIM_SHEET);return tx?get(q):keptQuery(SHEETS,'holding|'+JSON.stringify(x),q);}))){   // (CHANGEFEED)
     for(const d of snap.docs){if(revs)revs['s:'+d.id]=revOf(d);if(!d.data().archived && !evidence.has(d.id))evidence.set(d.id,{...d.data(),id:d.id});}
   }
   // A dependent sheet can also carry other orders. Read their engraving evidence too;
@@ -452,7 +453,7 @@ async function productionReadiness(records,{tx=null,revs=null}={}) {
     try{
       for(let i=0;i<unplaced.length;i+=100){
         const refs=unplaced.slice(i,i+100).map(l=>col(CUSTOM).doc(l.key));
-        for(const d of await (tx?tx.getAll(...refs,{fieldMask:HAND_FIELDS}):db.getAll(...refs,{fieldMask:HAND_FIELDS}))){
+        for(const d of await (tx?tx.getAll(...refs,{fieldMask:HAND_FIELDS}):readDocs(refs,HAND_FIELDS))){
           if(revs && d.id.length<=80)revs['c:'+d.id]=revOf(d);
           const c=d.exists?d.data():null;
           seenCustom.set(d.id,c?{state:c.state,how:c.how}:null);
@@ -574,9 +575,34 @@ function keepDoc(k, snap) {
   docKeep.set(k, { t: revOf(snap), snap, size }); docKeepBytes += size;
   while (docKeepBytes > DOC_KEEP_BYTES && docKeep.size) { const [first, v] = docKeep.entries().next().value; docKeep.delete(first); docKeepBytes -= v.size; }
 }
+/* CHANGEFEED (Paul, 9 Dec 2026: "cut that bill in half … marginal effects on how it functions and how real time it is"): once the write stamps are trusted (_writeStamp.js,
+   _charmNestFeed.js), the reads below ask Firestore only what was written or deleted since this instance's last look, instead of one read per document every time: a laserStatus
+   answer and its probe, a list's sheets, sets and runs, the pool rows, readiness's lookups. The same snapshots in the same order, as fresh (every answer starts with its own look).
+   Until the stamps are trusted, or with CHARM_NEST_FEED=0, every read is exactly as before. Outside a transaction only: a transaction reads as it always did. */
+const Feed = typeof require === "function" ? require("./_charmNestFeed") : null;   // (null where this file's functions are run on their own, as some tests run them: every read below is then the plain one)
+/** db.getAll(...refs, { fieldMask }) through the feed: the same snapshots in the same order, or null when the feed is not on (the caller reads as before). */
+async function getAllFeed(refs, mask = null) {
+  if (!Feed || !refs.length || !(await Feed.on(db))) return null;
+  const by = new Map();
+  for (let i = 0; i < refs.length; i++) { const c = refs[i] && refs[i].parent && refs[i].parent.path; if (!c || c.includes("/")) return null; if (!by.has(c)) by.set(c, []); by.get(c).push(i); }
+  const out = new Array(refs.length);
+  await Promise.all([...by].map(async ([c, idx]) => { const got = await Feed.docsByIds(db, c, idx.map(i => refs[i].id), mask ? { fieldMask: mask } : {}); idx.forEach((i, n) => { out[i] = got[n]; }); }));
+  return out;
+}
+/** db.getAll(...refs, { fieldMask: mask }) outside a transaction, a hundred at a time: through the feed when it is on, as before when not. */
+async function readDocs(refs, mask = null) {
+  const fed = await getAllFeed(refs, mask); if (fed) return fed;
+  const out = [];
+  for (let i = 0; i < refs.length; i += 100) out.push(...(await db.getAll(...refs.slice(i, i + 100), ...(mask ? [{ fieldMask: mask }] : []))));
+  return out;
+}
+/** q.get() outside a transaction, answered again from what this instance got for the same query (key) while nothing in its collection was written or deleted since (Feed.queryKept). */
+const collName = name => (SANDBOXED.has(name) ? PREFIX + name : name);   // (the name col() opens, without opening it)
+const keptQuery = (name, key, q) => (Feed ? Feed.queryKept(db, collName(name), key, () => q.get()) : q.get());
 /** db.getAll(...refs, { fieldMask: mask }) (mask null: whole documents), the same snapshots in the same order, a hundred at a time; a document whose update time is the one
     this instance holds for it is not sent again. Outside a transaction only. */
 async function getAllKept(refs, mask = null) {
+  { const fed = await getAllFeed(refs, mask); if (fed) return fed; }   // (CHANGEFEED)
   const out = [], opt = mask ? [{ fieldMask: mask }] : [], mk = mask ? mask.join(",") : "*";
   for (let i = 0; i < refs.length; i += 100) {
     const part = refs.slice(i, i + 100);
@@ -602,7 +628,7 @@ async function readRunParts(refs, mask) {
   const cheap = [], whole = [];
   for (const r of refs) { const j = wantJson ? partKept(RUN_LINES, r.id) : undefined; if (j !== undefined) { kept.set(r.id, j); cheap.push(r); } else whole.push(r); }
   for (let i = 0; i < whole.length; i += 100) for (const d of await db.getAll(...whole.slice(i, i + 100), { fieldMask: mask })) if (d.exists) { const x = d.data(); if (wantJson) keepPart(RUN_LINES, d.id, x.json); out.push({ id: d.id, ...x }); }
-  for (let i = 0; i < cheap.length; i += 100) for (const d of await db.getAll(...cheap.slice(i, i + 100), { fieldMask: rest })) if (d.exists) out.push({ id: d.id, ...d.data(), json: kept.get(d.id) });
+  for (const d of await readDocs(cheap, rest)) if (d.exists) out.push({ id: d.id, ...d.data(), json: kept.get(d.id) });
   return out;
 }
 /** A run's archive parts with the fields named (and at, seq), oldest first: every part, or — given [field, values] —
@@ -610,11 +636,11 @@ async function readRunParts(refs, mask) {
     then read once. */
 async function partsOfRun(runId, fields, want = null) {
   const mask = [...new Set(["at", "seq", ...fields])];
-  if (!want) return (await col(RUN_LINES).where("runId", "==", runId).select(...mask).get()).docs.map(d => ({ id: d.id, ...d.data() })).sort(partOrder);
+  if (!want) return (Feed ? await Feed.docsWhere(db, collName(RUN_LINES), [["runId", runId]], { select: mask }) : (await col(RUN_LINES).where("runId", "==", runId).select(...mask).get()).docs).map(d => ({ id: d.id, ...d.data() })).sort(partOrder);   // (CHANGEFEED)
   const [field, values] = want, groups = [], refs = new Map(), parts = [];
   for (let i = 0; i < values.length; i += 30) groups.push(values.slice(i, i + 30));
   for (let i = 0; i < groups.length; i += 50) {
-    const snaps = await Promise.all(groups.slice(i, i + 50).map(g => col(RUN_LINES).where(field, "array-contains-any", g).select("runId").get()));
+    const snaps = await Promise.all(groups.slice(i, i + 50).map(g => keptQuery(RUN_LINES, "parts|" + field + "|" + JSON.stringify(g), col(RUN_LINES).where(field, "array-contains-any", g).select("runId"))));   // (CHANGEFEED)
     for (const s of snaps) for (const d of s.docs) if (d.data().runId === runId) refs.set(d.id, d.ref);
   }
   parts.push(...await readRunParts([...refs.values()], mask));
@@ -712,6 +738,8 @@ async function laserUnchanged(sheetIds, setIds, revs) {
   const asked = [...new Set((sheetIds || []).filter(isId))].map(id => "s:" + id).concat([...new Set([].concat(setIds || []).filter(isId))].map(id => "t:" + id));
   if (!asked.length || !asked.every(k => Object.prototype.hasOwnProperty.call(revs, k))) return 0;   // (a card not read before: read in full)
   const coll = { s: SHEETS, t: SETS, r: RUNS, c: CUSTOM }, parts = [];
+  const fed = await getAllFeed(keys.map(k => col(coll[k[0]]).doc(k.slice(2))), ["updatedAt"]);   // (CHANGEFEED: the documents' update times without a read each)
+  if (fed) { for (let i = 0; i < keys.length; i++) if (revOf(fed[i]) !== String(revs[keys[i]])) return 0; return keys.length; }
   for (let i = 0; i < keys.length; i += 100) parts.push(keys.slice(i, i + 100));
   const answers = await Promise.all(parts.map(part => db.getAll(...part.map(k => col(coll[k[0]]).doc(k.slice(2))), { fieldMask: ["updatedAt"] })));
   for (let i = 0; i < parts.length; i++) for (let j = 0; j < parts[i].length; j++) if (revOf(answers[i][j]) !== String(revs[parts[i][j]])) return 0;
@@ -900,7 +928,7 @@ const LIST_KINDS = ["s", "t", "r", "c"];   // (what the Library's lists are made
 async function foldRevs(records, seen, own) {
   for (const r of records) if (r && seen.has(r.id)) own.set(r.id, seen.get(r.id));   // (each record's own revision, as getSheet and laserStatus name it: what the page keeps a row under)
   const runIds = [...new Set(records.map(r => r && r.runId).filter(isId))], runs = new Map();
-  for (let i = 0; i < runIds.length; i += 100) for (const s of await db.getAll(...runIds.slice(i, i + 100).map(id => col(RUNS).doc(id)), { fieldMask: ["updatedAt"] })) runs.set(s.id, revOf(s));
+  for (const s of await readDocs(runIds.map(id => col(RUNS).doc(id)), ["updatedAt"])) runs.set(s.id, revOf(s));
   for (const r of records) if (r) seen.set(r.id, [r._setRev, runs.get(r.runId)].reduce(revMax, seen.get(r.id) || "0"));
 }
 async function op_laserStatus(b) {
@@ -1137,6 +1165,18 @@ async function withFullBacks(d) {
 const SHEET_DOC_BYTES = 900000;
 /** Documents read inside a transaction, with only the fields asked for (tx.getAll); one tx.get each where a transaction has no getAll (a test's stand-in). */
 const txGetAll = (tx, refs, fieldMask) => (typeof tx.getAll === "function" ? tx.getAll(...refs, ...(fieldMask ? [{ fieldMask }] : [])) : Promise.all(refs.map(r => tx.get(r))));
+/* CHANGEFEED (9 Dec 2026; READMETER: cloud:runLinesPatch read the run's live parts whole, ~1 MB each, in every transaction): a live part's name is its content (liveParts, keepPart),
+   so inside a transaction a part whose text this instance holds is read for one small field (still read, so the transaction still holds it and still finds it gone), and its text
+   is taken from what is held; a part not held is read whole, as before. → { texts: Map name → JSON text, missing: a part named is gone } */
+async function livePartsTx(tx, had) {
+  const held = new Map(); for (const x of had) { const j = partKept(RUN_LIVE, x); if (j !== undefined) held.set(x, j); }
+  const cheap = had.filter(x => held.has(x)), whole = had.filter(x => !held.has(x));
+  const [heads, docs] = await Promise.all([cheap.length ? txGetAll(tx, cheap.map(x => col(RUN_LIVE).doc(x)), ["seq"]) : [], Promise.all(whole.map(x => tx.get(col(RUN_LIVE).doc(x))))]);
+  const texts = new Map(); let missing = false;
+  for (const h of heads) { if (h && h.exists) texts.set(h.id, held.get(h.id)); else missing = true; }
+  for (const d of docs) { if (d.exists) { const j = d.data().json; keepPart(RUN_LIVE, d.id, j); texts.set(d.id, j); } else missing = true; }
+  return { texts, missing };
+}
 /* ── CARRIERONLY (Paul, 15 Nov 2026: "Computers are only fed the truth and whatever changes they make that goes to the cloud to be updating, the truth, never duplicating the truth in their own way").
    ONE computer carries the run (Charm_Nest_Run_Carrier/<run>, renewed every 20 s), and the cloud is what holds a page to it: a save of the run's record, or of a sheet's layout made without the revision it was
    read at, is refused (409, notCarrier) when it comes from a computer that is not the one carrying the run while that one is alive. Every other computer follows; what it changes on purpose goes through the
@@ -1402,7 +1442,8 @@ async function op_listSheets(b) {
     // those are read for the few fields that decide it (FILTER_SHEET), and only the sheets that are listed are read for their entries
     // (sheetEntries reads a row given as [id] itself), not all `limit` of them whole to throw most away (Firebase cost, FC2).
     const slimOnly = !!b.excludeDone;
-    const snap = await q.limit(limit).select(...(slimOnly ? FILTER_SHEET : SLIM_SHEET)).get();
+    const listKey = "list|" + JSON.stringify([b.runId || null, b.runId ? null : b.setId || null, b.from && /^\d{4}-\d{2}-\d{2}$/.test(b.from) ? b.from : null, b.to && /^\d{4}-\d{2}-\d{2}$/.test(b.to) ? b.to : null, limit, slimOnly]);
+    const snap = await keptQuery(SHEETS, listKey, q.limit(limit).select(...(slimOnly ? FILTER_SHEET : SLIM_SHEET)));   // (CHANGEFEED)
     if (seen) for (const d of snap.docs) seen.set(d.id, revOf(d));
     // (excludeDone: the Library's Current tab, which leaves out what the laser has cut, and its readiness is not worked out)
     const records=await filingRecords(snap.docs.map(d=>({...d.data(),id:d.id})), seen && new Map());
@@ -2540,7 +2581,7 @@ async function withoutGoneSheets(rows) {
 }
 async function op_poolGet(b) {
   const ids = (b.poolIds || []).filter(isPoolId).slice(0, 300); const out = {};
-  for (let i = 0; i < ids.length; i += 30) { const snaps = await db.getAll(...ids.slice(i, i + 30).map(id => col(POOL).doc(id))); for (const s of snaps) if (s.exists) { const r = s.data(); r.updatedAt = ms(r.updatedAt); if (r[Placement.REPOOLED]) r[Placement.REPOOLED] = ms(r[Placement.REPOOLED]) || 1; out[s.id] = r; } }
+  { const snaps = await readDocs(ids.map(id => col(POOL).doc(id))); for (const s of snaps) if (s && s.exists) { const r = s.data(); r.updatedAt = ms(r.updatedAt); if (r[Placement.REPOOLED]) r[Placement.REPOOLED] = ms(r[Placement.REPOOLED]) || 1; out[s.id] = r; } }
   return { pools: out };
 }
 /* CUSTOMPOOL (Paul, 28 Oct 2026: "sometimes the user just needs to add a charm onto a sheet and that custom order can be named by the user so the user can easily identify that
@@ -4102,8 +4143,8 @@ async function op_runPut(b) {
     const had = old && old.liveLines && Array.isArray(old.liveLines.ids) ? old.liveLines.ids : [];
     // (CLOUDALL S2, Paul 13 Nov 2026: "Everything must be on the cloud nothing can be on one computer": an order line changed on any computer (taken off, held, cancelled) is written to the cloud run by that computer): a line another computer changed (its stamp _lp) after the copy this save was made from keeps that change
     if (parts && old && old.lineEditAt && had.length) {
-      const docs = await Promise.all(had.map(x => tx.get(col(RUN_LIVE).doc(x)))), stored = {};
-      for (const d of docs) if (d.exists) { try { Object.assign(stored, JSON.parse(d.data().json || "{}")); } catch (_) { /* unreadable: nothing kept from it */ } }
+      const { texts } = await livePartsTx(tx, had), stored = {};   // (CHANGEFEED)
+      for (const x of had) if (texts.has(x)) { try { Object.assign(stored, JSON.parse(texts.get(x) || "{}")); } catch (_) { /* unreadable: nothing kept from it */ } }
       const merged = Object.assign({}, r.lines); let kept = 0;
       // (CLOUDALL S3, Paul 13 Nov 2026: "New orders. They join the run only on that computer" -> any computer that reads new orders writes them into the cloud run): a line another computer ADDED stays until a save that held it (addedTaken) leaves it out; a save that never held it cannot drop it
       const taken = Object.assign({}, old.addedTaken || {}); let takenMoved = false;
@@ -4269,12 +4310,13 @@ async function op_runLinesPatch(b) {
   if (decision) for (const k of keys) { const why = decisionOk(k, set[k] && typeof set[k] === "object" ? set[k] : {}); if (why) return { error: why, status: 400 }; }
   const fields = MARKED ? LINE_PATCH_CLOUD : decision ? LINE_PATCH_FIELDS.concat(LINE_PATCH_DECISION) : LINE_PATCH_FIELDS;   // (CLOUDDRIVE §1.9: the wider list for the cloud's own calls only)
   const after = {};
+  let made = [];   // (CHANGEFEED: the parts this save wrote, kept once it lands: the next save reads them for one field)
   const refused = await db.runTransaction(async tx => {
     if (FENCE) await fenceTx(tx);   // (CLOUDDRIVE P7/C7)
     const ex = await tx.get(ref); if (!ex.exists) return { error: "that run is not in the cloud", status: 404 };
     const old = ex.data(), had = old.liveLines && Array.isArray(old.liveLines.ids) ? old.liveLines.ids : [];
     let lines = {};
-    if (had.length) { const docs = await Promise.all(had.map(x => tx.get(col(RUN_LIVE).doc(x)))); if (docs.some(d => !d.exists)) throw new Error("the run was saved while its lines were read: try again"); for (const d of docs) Object.assign(lines, JSON.parse(d.data().json || "{}")); }
+    if (had.length) { const { texts, missing } = await livePartsTx(tx, had); if (missing) throw new Error("the run was saved while its lines were read: try again"); for (const x of had) Object.assign(lines, JSON.parse(texts.get(x) || "{}")); }   // (CHANGEFEED)
     else lines = Object.assign({}, old.lines || {});
     applied = [];
     for (const k of keys) {
@@ -4288,6 +4330,7 @@ async function op_runLinesPatch(b) {
     if (!applied.length) return null;
     const parts = liveParts(id, lines);
     if (parts.some(p => p.bytes > 1000000)) return { error: "a piece of this run is too large to save" };
+    made = parts;
     const keep = new Set(parts.map(p => p.id)), have = new Set(had);
     for (const p of parts) if (!have.has(p.id)) tx.set(col(RUN_LIVE).doc(p.id), { runId: id, json: p.json, bytes: p.bytes, lines: p.lines, seq: p.seq, createdAt: FV.serverTimestamp() });
     for (const x of had) if (!keep.has(x)) tx.delete(col(RUN_LIVE).doc(x));
@@ -4295,6 +4338,7 @@ async function op_runLinesPatch(b) {
     return null;
   });
   if (refused) return refused;
+  for (const p of made) keepPart(RUN_LIVE, p.id, p.json);   // (CHANGEFEED: a part's name is its content)
   if (applied.length) { revTouch(b, ["r:" + id]); feedOrders(b, [applied]); }   // (CLOUDSHARE, Paul 14 Nov 2026: "Do all of these they all must be in the cloud" / "Make Firebase and Etsy cheaper without losing any real-time function"): its orders, never p:* (no pool row or sheet moved)
   if (decision && applied.length) {   // (S1: the answer's step on each order's timeline, once per answer: its id)
     const events = [];
@@ -4318,20 +4362,21 @@ async function op_runLinesAdd(b) {
   const keys = add ? Object.keys(add).filter(k => /^[\w\-]{3,80}$/.test(k) && add[k] && typeof add[k] === "object").slice(0, 300) : [];
   if (!keys.length) return { error: "no lines to add" };
   const at = Date.now(), dev = str(b.dev, 40) || "", by = str(b.by, 80) || "", ref = col(RUNS).doc(id);
-  let added = [];
+  let added = [], made = [];   // (made, CHANGEFEED: the parts this save wrote, kept once it lands)
   const refused = await db.runTransaction(async tx => {
     if (FENCE) await fenceTx(tx);   // (CLOUDDRIVE P7/C7)
     const ex = await tx.get(ref); if (!ex.exists) return { error: "that run is not in the cloud", status: 404 };
     const old = ex.data(); if (["complete", "abandoned"].includes(old.status)) return { error: "that run is finished", status: 409 };
     const had = old.liveLines && Array.isArray(old.liveLines.ids) ? old.liveLines.ids : [];
     let lines = {};
-    if (had.length) { const docs = await Promise.all(had.map(x => tx.get(col(RUN_LIVE).doc(x)))); if (docs.some(d => !d.exists)) throw new Error("the run was saved while its lines were read: try again"); for (const d of docs) Object.assign(lines, JSON.parse(d.data().json || "{}")); }
+    if (had.length) { const { texts, missing } = await livePartsTx(tx, had); if (missing) throw new Error("the run was saved while its lines were read: try again"); for (const x of had) Object.assign(lines, JSON.parse(texts.get(x) || "{}")); }   // (CHANGEFEED)
     else lines = Object.assign({}, old.lines || {});
     added = [];
     for (const k of keys) { if (lines[k]) continue; const l = Object.assign({}, add[k]); delete l._lp; l._lp = { at, dev, by, added: true }; lines[k] = l; added.push(k); }
     if (!added.length) return null;
     const parts = liveParts(id, lines);
     if (parts.some(p => p.bytes > 1000000)) return { error: "a piece of this run is too large to save" };
+    made = parts;
     const keep = new Set(parts.map(p => p.id)), have = new Set(had);
     for (const p of parts) if (!have.has(p.id)) tx.set(col(RUN_LIVE).doc(p.id), { runId: id, json: p.json, bytes: p.bytes, lines: p.lines, seq: p.seq, createdAt: FV.serverTimestamp() });
     for (const x of had) if (!keep.has(x)) tx.delete(col(RUN_LIVE).doc(x));
@@ -4341,6 +4386,7 @@ async function op_runLinesAdd(b) {
     return null;
   });
   if (refused) return refused;
+  for (const p of made) keepPart(RUN_LIVE, p.id, p.json);   // (CHANGEFEED: a part's name is its content)
   if (added.length) { revTouch(b, ["r:" + id]); feedOrders(b, [added]); }   // (CLOUDSHARE, Paul 14 Nov 2026: "Do all of these they all must be in the cloud" / "Make Firebase and Etsy cheaper without losing any real-time function")
   return { ok: true, runId: id, added, at };
 }
