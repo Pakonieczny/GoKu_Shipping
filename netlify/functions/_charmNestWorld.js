@@ -28,6 +28,29 @@ try { Shape = require("../../charm-nest-etsy-shape.js"); } catch (_) { Shape = n
 try { ReviewCore = require("../../charm-nest-review-core.js"); } catch (_) { ReviewCore = null; }
 
 const LINES = "Charm_World_Lines", WORLD = "Charm_World", ETSY = "Charm_World_Etsy";
+/* CHANGEFEED (Paul, 9 Dec 2026: "cut that bill in half … marginal effects on how it functions and how real time it is"): the flow's pieces were read again for EVERY open order whenever the
+   placement counter moved, which in the shop's day is almost every build. With the write stamps trusted (_writeStamp.js, _charmNestFeed.js), a build asks Firestore which pool rows, sheets
+   and sets were written or deleted since the last build (ids, and a sheet's orders and pool ids, only), and reads again the orders those touch: their pool rows, the sheets that list
+   them now, and every order whose kept facts name a changed sheet or set. Every other order keeps its facts, exactly as a build in which nothing placed moved keeps them today; a full
+   read every FULL_MS still comes as before. Without trusted stamps (or with CHARM_NEST_FEED=0), the placement counter decides, as before. */
+const TOUCH_MAX = 1000;   // (more changes than this in one collection since the last build: every order is read, as before)
+async function touchedOrders(db, upTo, kept) {
+  const Feed = require("./_charmNestFeed"), { FIELD, GONE } = require("./_writeStamp");
+  const from = Feed.before(upTo, Feed.OVERLAP_MS), ask = (coll, fields) => db.collection(coll).where(FIELD, ">", from).orderBy(FIELD).select(...fields).limit(TOUCH_MAX).get();
+  const P = "Charm_Pool", S = "Charm_Nest_Sheets", T = "Charm_Nest_Sets";
+  const qs = await Promise.all([ask(P, [FIELD, "orderId"]), ask(GONE + P, [FIELD]), ask(S, [FIELD, "orders", "poolIds"]), ask(GONE + S, [FIELD]), ask(T, [FIELD]), ask(GONE + T, [FIELD])]);
+  if (qs.some(q => q.size >= TOUCH_MAX)) return null;
+  const [pool, poolGone, sheets, sheetsGone, sets, setsGone] = qs, out = new Set(), ridOf = id => String(id).split("_")[0], sheetIds = new Set(), setIds = new Set();
+  for (const d of pool.docs) { const o = (d.data() || {}).orderId; out.add(o == null ? ridOf(d.id) : String(o)); }
+  for (const d of poolGone.docs) out.add(ridOf(d.id));   // (every pool id has its order's number in front)
+  for (const d of sheets.docs) { sheetIds.add(d.id); const x = d.data() || {}; for (const o of x.orders || []) out.add(String(o)); for (const p of x.poolIds || []) out.add(ridOf(p)); }
+  for (const d of sheetsGone.docs) sheetIds.add(d.id);
+  for (const d of sets.docs) setIds.add(d.id);
+  for (const d of setsGone.docs) setIds.add(d.id);
+  // (an order whose pieces a changed sheet or set held when its facts were kept: the sheet may no longer list it)
+  if (sheetIds.size || setIds.size) for (const [key, f] of Object.entries(kept || {})) if (f && Array.isArray(f.sh) && f.sh.some(x => x && ((x.id && sheetIds.has(String(x.id))) || (x.setId && setIds.has(String(x.setId)))))) out.add(ridOf(key));
+  return out;
+}
 const SWEEP_MS = 30 * 60000, HYDRATE_MAX = 40, HYDRATE_PAR = 2, MSG_TTL = 10 * 60000, MSG_MAX = 200, VERSION = 1, FULL_MS = 10 * 60000;
 /* ETSY (Paul, 20 Nov 2026: "1500 a day is unacceptable. I'm giving you a limit of 500"): the orders come from the receipts the mail system already copies from Etsy
    every 7 to 10 minutes (EtsyMail_Receipts, etsyMailReceiptsMirrorCron: whole receipts with their items, paid for already). This file calls Etsy itself ONLY for a
@@ -412,7 +435,8 @@ async function build(opts) {
     let pgen = null; try { const g = await db.collection("Charm_Nest_Rev").doc("placement").get(); pgen = g.exists ? Number((g.data() || {}).n) || 0 : null; } catch (_) { pgen = null; }
     const pc = LC && LC.pool && pgen != null && LC.poolGen === pgen ? LC.pool : null, pAsk = pc ? ids.filter(id => !pc.has(id)) : ids, seen = new Map();
     if (pc) for (const id of ids) { const v = pc.get(id); if (v !== undefined) { seen.set(id, v); if (v) pool.set(id, v); } }
-    for (let i = 0; i < pAsk.length; i += 300) for (const d of await db.getAll(...pAsk.slice(i, i + 300).map(id => db.collection("Charm_Pool").doc(id)))) { seen.set(d.id, d.exists ? d.data() || {} : null); if (d.exists) pool.set(d.id, d.data() || {}); }
+    // (CHANGEFEED: through the feed, a piece's record not written since this instance last read it is not read again; with the feed off, every one is read, as before)
+    for (const d of await require("./_charmNestFeed").docsByIds(db, "Charm_Pool", pAsk)) { if (!d) continue; seen.set(d.id, d.exists ? d.data() || {} : null); if (d.exists) pool.set(d.id, d.data() || {}); }
     NL.pool = seen; NL.poolGen = pgen;
     for (const r of ask) {
       const live = r.poolIds.map(id => pool.get(String(id))).filter(p => p && !["abandoned", "superseded"].includes(String(p.state || "")));
@@ -503,10 +527,14 @@ async function build(opts) {
     const genDoc = await db.collection("Charm_Nest_Rev").doc("placement").get(), gen = genDoc.exists ? Number((genDoc.data() || {}).n) || 0 : 0;
     const placeRef = db.collection(WORLD).doc("place"), pd = await placeRef.get(), prevPlace = pd.exists ? pd.data() || {} : {};
     let kept = {}; try { kept = prevPlace.data ? JSON.parse(prevPlace.data) : {}; } catch (_) { kept = {}; }
-    const fresh = !opts.force && prevPlace.gen === gen && now - (+prevPlace.at || 0) < FULL_MS;
+    // (CHANGEFEED: the orders touched since the last build, from the stamps, or null: the placement counter decides, as before. upTo: a Firestore time read before any piece of this build)
+    const upTo = genDoc.readTime || null, inTime = !opts.force && now - (+prevPlace.at || 0) < FULL_MS;
+    let touched = null;
+    if (inTime && prevPlace.upTo && upTo) { try { if (await require("./_charmNestFeed").on(db)) touched = await touchedOrders(db, prevPlace.upTo, kept); } catch (e) { touched = null; } }
+    const fresh = inTime && (touched ? true : prevPlace.gen === gen);
     const sigOf = r => [(r.poolIds || []).join(","), (r.spec && r.spec.quantity) || (r.line && r.line.quantity) || 1, r.state === "gone" ? 0 : 1].join("|");
     const byRid = new Map(); for (const r of live) if (r.order && r.key) { const rid = String(r.key).split("_")[0]; if (!byRid.has(rid)) byRid.set(rid, []); byRid.get(rid).push(r); }
-    const need = [...byRid.keys()].filter(rid => !fresh || byRid.get(rid).some(r => !kept[r.key] || kept[r.key].g !== sigOf(r)));
+    const need = [...byRid.keys()].filter(rid => !fresh || (touched && touched.has(rid)) || byRid.get(rid).some(r => !kept[r.key] || kept[r.key].g !== sigOf(r)));
     const facts = {}; for (const [rid, rs] of byRid) if (!need.includes(rid)) for (const r of rs) facts[r.key] = kept[r.key];
     const answers = new Map(), batches = []; for (let i = 0; i < need.length; i += 40) batches.push(need.slice(i, i + 40));
     await pool(batches, 3, async ids => { const a = await ops.getOrderPieces({ orderIds: ids }); if (!a || a.error || !a.orders) throw new Error((a && a.error) || "no answer"); for (const id of ids) answers.set(id, a.orders[id] || { pools: [], sheets: [] }); });
@@ -517,9 +545,10 @@ async function build(opts) {
     let read = 0;
     for (const rid of need) { if (!answers.has(rid)) continue; read++; const f = sheetFactsOf(rid, byRid.get(rid), answers.get(rid), M.entryFor, setCut); for (const r of byRid.get(rid)) { if (f[r.key]) { f[r.key].g = sigOf(r); facts[r.key] = f[r.key]; } } }
     if (need.length && read < need.length) errors.push(`flow: the pieces of ${need.length - read} order(s) were not read`);
-    say(`[world] flow: ${byRid.size} orders, pieces read for ${read}${fresh ? " (the rest kept: nothing placed moved)" : ""}`);
+    say(`[world] flow: ${byRid.size} orders, pieces read for ${read}${fresh ? (touched ? " (the rest kept: the stamps say nothing of theirs moved)" : " (the rest kept: nothing placed moved)") : ""}`);
     const keepData = J(facts);
-    if (Buffer.byteLength(keepData) < 900000) await placeRef.set({ v: VERSION, at: fresh ? +prevPlace.at || now : now, gen, data: keepData });
+    // (upTo only when every order asked was read: else the next build reads them all, from the counter)
+    if (Buffer.byteLength(keepData) < 900000) await placeRef.set({ v: VERSION, at: fresh ? +prevPlace.at || now : now, gen, data: keepData, upTo: upTo && read === need.length ? upTo : null });
     flowIn = { learnedMap, completedMap, facts };
   } catch (e) { errors.push("flow: " + String(e.message || e).slice(0, 160)); }
 
@@ -685,4 +714,4 @@ async function runNow(o) {
   return n;
 }
 
-module.exports = { readNow, runNow, masterNow, flowOf, sheetFactsOf, placeOfLine, build, lineOf, reviewOf, masterIndex, readLine, afterRead, runFacts, isOpenReceipt, LINES, WORLD, ETSY };
+module.exports = { readNow, runNow, masterNow, flowOf, sheetFactsOf, placeOfLine, build, lineOf, reviewOf, masterIndex, readLine, afterRead, runFacts, isOpenReceipt, touchedOrders, TOUCH_MAX, LINES, WORLD, ETSY };
