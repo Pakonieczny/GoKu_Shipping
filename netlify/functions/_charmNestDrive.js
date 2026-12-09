@@ -687,16 +687,17 @@ async function tick(env) {
 
 /** TICKLEAN: when the tick looks at the sheet writers' tasks again (every minute offline: a test runs the same as before). */
 const FINISH_LOOK = { at: 0 }, FINISH_LOOK_MS = 3 * 60000;
-function finishLookDue(now) { if (!process.env.AWS_LAMBDA_FUNCTION_NAME && !process.env.NETLIFY) return true; return now - FINISH_LOOK.at >= FINISH_LOOK_MS; }
+/* (CLOUDRUN: the live cloud is Netlify's Lambda or the Cloud Run service, K_SERVICE being set by Cloud Run itself; a test sets none of them) */
+const liveCloud = () => !!(process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NETLIFY || process.env.K_SERVICE);
+function finishLookDue(now) { if (!liveCloud()) return true; return now - FINISH_LOOK.at >= FINISH_LOOK_MS; }
 /** NIGHTQUIET: 9 PM to 7 AM in Toronto, when nobody works; what a person waits on is never held back. */
 const WAIT_GAP_MS = 5 * 60000, NIGHT_GAP_MS = 15 * 60000, NIGHT_URGENT = /press waits|request waits|request is under way|label ask|asked again|change of mode|lift|release|a take-off waits|cancel was recorded|engraving file/i;
 function nightNow(t) { const f = String(process.env.CN_NIGHT || "").toLowerCase(); if (f === "on" || f === "off") return f === "on";   // (CN_NIGHT=on|off: a test, or the owner, decides)
-  if (!process.env.AWS_LAMBDA_FUNCTION_NAME && !process.env.NETLIFY) return false;   // (only the live cloud keeps quiet at night: a test runs the same at any hour)
+  if (!liveCloud()) return false;   // (only the live cloud keeps quiet at night: a test runs the same at any hour)
   try { const h = +new Intl.DateTimeFormat("en-CA", { timeZone: "America/Toronto", hour: "numeric", hourCycle: "h23" }).format(new Date(t || Date.now())); return h >= 21 || h < 7; } catch (_) { return false; } }
 /** POST charmNestDrive-background { nonce } (the cron, driveSoon, a pass that asks again). Best-effort. */
 async function kick(nonce) {
-  const fetch = require("node-fetch"), origin = process.env.URL || process.env.DEPLOY_PRIME_URL || "https://goldenspike.app";
-  try { await fetch(`${String(origin).replace(/\/+$/, "")}/.netlify/functions/charmNestDrive-background`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ nonce }) }); }
+  try { await require("./_charmNestCloudRoute").post("charmNestDrive-background", { nonce }); }   // (CLOUDRUN: Netlify, or the Cloud Run service when switched there)
   catch (e) { console.warn("[drive] could not start the next pass:", e && e.message); }
 }
 

@@ -310,8 +310,8 @@ async function start(L, b) {
 /** POST charmNestSolve-background { nonce, jobId, slot } (best-effort: a slot not started is dispatched again by the driver once its lease goes stale). */
 async function kickSlot(nonce, jobId, slot, o = {}) {
   if (typeof o.kick === "function") return o.kick({ nonce, jobId, slot, pick: !!o.pick });
-  const fetch = require("node-fetch"), origin = String(process.env.URL || process.env.DEPLOY_PRIME_URL || "https://goldenspike.app").replace(/\/+$/, "");
-  try { await Promise.race([fetch(`${origin}/.netlify/functions/charmNestSolve-background`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ nonce, jobId, slot, ...(o.pick ? { pick: true } : {}) }) }), new Promise(r => setTimeout(r, 4000))]); }
+  try { await Promise.race([require("./_charmNestCloudRoute").post("charmNestSolve-background", { nonce, jobId, slot, ...(o.pick ? { pick: true } : {}) }),   // (CLOUDRUN)
+     new Promise(r => setTimeout(r, 4000))]); }
   catch (e) { console.warn("[nest] slot not started:", jobId, slot, e && e.message); }
 }
 /** Slot i of a job gets a holder unless it has a live one: a single-use nonce (_charmNestLease dispatch), then the kick. */

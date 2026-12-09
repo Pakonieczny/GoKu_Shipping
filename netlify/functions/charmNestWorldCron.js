@@ -9,8 +9,7 @@ exports.handler = async function () {
     const admin = require("./firebaseAdmin"), db = admin.firestore(), Lease = require("./_charmNestWorldLease");
     const got = await Lease.dispatch(db, "cron");
     if (!got.nonce) return { statusCode: 200, body: JSON.stringify({ ok: true, skipped: got.state || "busy" }) };
-    const fetch = require("node-fetch"), origin = process.env.URL || process.env.DEPLOY_PRIME_URL || "https://goldenspike.app";
-    const r = await fetch(`${String(origin).replace(/\/+$/, "")}/.netlify/functions/charmNestWorld-background`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ nonce: got.nonce }) });
+    const r = await require("./_charmNestCloudRoute").post("charmNestWorld-background", { nonce: got.nonce });   // (CLOUDRUN)
     return { statusCode: 200, body: JSON.stringify({ ok: r.status < 400, dispatched: r.status }) };
   } catch (e) {
     console.error("[charmNestWorldCron] failed:", e && e.message);

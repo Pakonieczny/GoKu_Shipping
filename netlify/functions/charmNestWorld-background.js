@@ -9,8 +9,7 @@ const Lease = require("./_charmNestWorldLease");
 const db = admin.firestore();
 
 async function kick(nonce) {
-  const fetch = require("node-fetch"), origin = process.env.URL || process.env.DEPLOY_PRIME_URL || "https://goldenspike.app";
-  try { await fetch(`${String(origin).replace(/\/+$/, "")}/.netlify/functions/charmNestWorld-background`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ nonce }) }); }
+  try { await require("./_charmNestCloudRoute").post("charmNestWorld-background", { nonce }); }   // (CLOUDRUN)
   catch (e) { console.warn("[world] could not start the next build:", e && e.message); }
 }
 

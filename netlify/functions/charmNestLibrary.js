@@ -1887,9 +1887,7 @@ async function op_startJob(b) {
   if (job.pieces.length > 400) return { error: "too many pieces" };
   const id = "job-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   await db.collection(JOBS).doc(id).set(Object.assign({ id, sheetId: str(b.sheetId, 80), status: "pending", trials: 0, createdAt: FV.serverTimestamp(), updatedAt: FV.serverTimestamp(), pieceCount: job.pieces.length }, PREFIX ? { sandbox: true } : {}));   // (the jobs collection is shared: a sandbox job says so, and the sandbox wipe deletes only those)
-  const fetch = require("node-fetch");
-  const base = process.env.URL || process.env.DEPLOY_PRIME_URL || "https://goldenspike.app";
-  fetch(`${base}/.netlify/functions/charmNestSolve-background`, { method: "POST", headers: { "Content-Type": "application/json", "X-Charm-Nest-Job": id }, body: JSON.stringify({ id, job }) }).catch(err => console.warn("[charmNestLibrary] background kick failed", err.message));
+  require("./_charmNestCloudRoute").post("charmNestSolve-background", { id, job }, { headers: { "X-Charm-Nest-Job": id } }).catch(err => console.warn("[charmNestLibrary] background kick failed", err.message));
   return { ok: true, id };
 }
 /** Recent jobs (solver, master indexing, agent kicks) with their stage and age, so a stalled one can be seen for what it is. */
@@ -6146,8 +6144,7 @@ async function op_worldBuild(b) {
   if (PREFIX) return { error: "the cloud world is production only for now" };
   const Lease = require("./_charmNestWorldLease"), got = await Lease.dispatch(db, str(b.by, 60) || "page", { sweep: !!b.sweep });
   if (!got.nonce) return { ok: true, queued: true, state: got.state };
-  const fetch = require("node-fetch"), origin = process.env.URL || process.env.DEPLOY_PRIME_URL || "https://goldenspike.app";
-  const r = await fetch(`${String(origin).replace(/\/+$/, "")}/.netlify/functions/charmNestWorld-background`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ nonce: got.nonce }) }).catch(e => ({ status: 599, e }));
+  const r = await require("./_charmNestCloudRoute").post("charmNestWorld-background", { nonce: got.nonce }).catch(e => ({ status: 599, e }));
   return { ok: r.status < 400, started: true, status: r.status };
 }
 const WORLD_TRIGGERS = new Set(["runPut", "runLinesPatch", "runLinesAdd", "runArchive", "runCmdDone", "customPut", "customReopen", "customDecide", "reviewMarkPut", "customSheetPut", "aliasPut", "optionMapPut", "noDesignPut", "noDesignDelete", "cancelPut", "cancelRestore", "setUpdate", "poolTakeOff", "poolUpdate", "masterPatch", "masterPutIndex", "masterRemoveSkus", "listingKindPut", "editSkuEtsy"]);
@@ -6156,8 +6153,7 @@ async function worldSoon(by) {
   try {
     const Lease = require("./_charmNestWorldLease"), got = await Lease.dispatch(db, "change:" + by, { change: true });
     if (!got || !got.nonce) return;
-    const fetch = require("node-fetch"), origin = process.env.URL || process.env.DEPLOY_PRIME_URL || "https://goldenspike.app";
-    await Promise.race([fetch(`${String(origin).replace(/\/+$/, "")}/.netlify/functions/charmNestWorld-background`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ nonce: got.nonce }) }).catch(() => null), new Promise(r => setTimeout(r, 1500))]);
+    await Promise.race([require("./_charmNestCloudRoute").post("charmNestWorld-background", { nonce: got.nonce }).catch(() => null), new Promise(r => setTimeout(r, 1500))]);
   } catch (e) { console.warn("[world] not started after a change:", e && e.message); }
 }
 /* CLOUDWORLD stage F (Paul, 20 Nov 2026: "the computers are never allowed to store their own information"): before a computer removes what older pages kept in its browser, all of it
@@ -6339,9 +6335,9 @@ async function op_runCmdPut(b) {
 const NOW_CMDS = new Set(["skuonce", "remakeline", "keepsync", "remake", "backhome", "customsend"]), CMD_HOLD = "Charm_Nest_Cmd_Hold";
 async function cmdKick(runId, id, key) {
   try {
-    const ref = db.collection(CMD_HOLD).doc(id), fetch = require("node-fetch"), origin = process.env.URL || process.env.DEPLOY_PRIME_URL || "https://goldenspike.app";
+    const ref = db.collection(CMD_HOLD).doc(id);
     let answered = false, started = false;
-    await Promise.race([fetch(`${String(origin).replace(/\/+$/, "")}/.netlify/functions/charmNestDrive-background`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cmd: id, runId, key }) }).then(r => { answered = true; started = !!(r && r.status >= 200 && r.status < 300); }, () => { answered = true; }), new Promise(r => setTimeout(r, 900))]);
+    await Promise.race([require("./_charmNestCloudRoute").post("charmNestDrive-background", { cmd: id, runId, key }).then(r => { answered = true; started = !!(r && r.status >= 200 && r.status < 300); }, () => { answered = true; }), new Promise(r => setTimeout(r, 900))]);
     // (ONEHOLD, 27 Nov 2026: a kick that was refused or failed is the pass's at once; one not answered within 0.9 s may still be starting: its kick mark keeps it for KICK_MS (_charmNestCmdUnit.js), and the
     //  pass does it once that lapses with no process begun. It used to be given to the pass at 0.9 s, and the process that began a moment later found the pass holding it and waited for nothing)
     if (answered && !started) await ref.set({ kickedAt: 0 }, { merge: true }).catch(() => {});
@@ -7254,8 +7250,7 @@ async function driveSoon(by) {   // (the handler calls it only for a page's own 
     if (driveModeOf(await driveDoc()) === "off") return { skipped: true, off: true };
     const Lease = require("./_charmNestLease"), got = await Lease.dispatch(db, db.collection(DRIVE_LEASE[0]).doc(DRIVE_LEASE[1]), "soon:" + str(by, 40), { heartbeat: true });
     if (!got || !got.nonce) return { queued: true };
-    const fetch = require("node-fetch"), origin = process.env.URL || process.env.DEPLOY_PRIME_URL || "https://goldenspike.app";
-    await Promise.race([fetch(`${String(origin).replace(/\/+$/, "")}/.netlify/functions/charmNestDrive-background`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ nonce: got.nonce }) }).catch(() => null), new Promise(r => setTimeout(r, 1500))]);
+    await Promise.race([require("./_charmNestCloudRoute").post("charmNestDrive-background", { nonce: got.nonce }).catch(() => null), new Promise(r => setTimeout(r, 1500))]);
     return { dispatched: true };
   } catch (e) { console.warn("[drive] not kicked after a change:", e && e.message); return { error: true }; }
 }
@@ -7375,8 +7370,8 @@ require("./_charmNestFinishOps").install({ OPS, NO_GEN_BUMP, SANDBOXED, db, col,
   ["driveStatus", "driveSet"].forEach(op => NO_GEN_BUMP.add(op)); DRIVE_TRIGGERS.add("driveSet"); }
 Object.assign(OPS, require("./_charmEngraveOps")({ db, col, FV, str, num, isId, isPoolId, ENGR, ENGR_LINE, ENGR_MAX, prefix: () => PREFIX, driveDoc, driveModeOf, feedOrders, engraveKick: async (engrave, key) => {   // (APPROVENOW: true when its worker was started)
   let started = false;
-  try { const fetch = require("node-fetch"), origin = process.env.URL || process.env.DEPLOY_PRIME_URL || "https://goldenspike.app";
-    await Promise.race([fetch(`${String(origin).replace(/\/+$/, "")}/.netlify/functions/charmNestDrive-background`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ engrave, key }) }).catch(() => null), new Promise(r => setTimeout(r, 800))]).then(r => { started = !!(r && r.status >= 200 && r.status < 300); }); } catch (_) { /* the pass writes it */ } return started; } })); ["engraveApprove", "engraveFilesGet"].forEach(op => NO_GEN_BUMP.add(op)); SANDBOXED.add("Charm_Engrave_Files");   // CLOUDDRIVE build step 11 (DORMANT: refused, `local`, while the drive is off): a person's Approve for the cloud's back-file task, and what those tasks say
+  try {
+    await Promise.race([require("./_charmNestCloudRoute").post("charmNestDrive-background", { engrave, key }).catch(() => null), new Promise(r => setTimeout(r, 800))]).then(r => { started = !!(r && r.status >= 200 && r.status < 300); }); } catch (_) { /* the pass writes it */ } return started; } })); ["engraveApprove", "engraveFilesGet"].forEach(op => NO_GEN_BUMP.add(op)); SANDBOXED.add("Charm_Engrave_Files");   // CLOUDDRIVE build step 11 (DORMANT: refused, `local`, while the drive is off): a person's Approve for the cloud's back-file task, and what those tasks say
 /* engraveIntentStart (CLOUDDRIVE build step 11, C3 / E5; CLOUD_ONLY: refused on every page's request in every mode): the cloud's paid reading of a line's engraving words, for the classify
    unit (_charmEngraveClassify.js) when the rules cannot settle a line. op_startAgent with the mode forced to "engraveIntent" (charmEngrave-background → _charmNestAgent: Claude only, a text
    question). The question keeps only the fields that reading reads, all from the line's records (the order's words, the design, the slots and chains): never a picture, never an Etsy address.

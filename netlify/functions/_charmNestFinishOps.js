@@ -217,8 +217,8 @@ function install(L) {
 /** POST charmNestSheet-background { sheetId, nonce }: best-effort, at most 1.5 s of the caller's time (a missed kick is taken up by the driver's files lane, the task being stale). */
 async function kickWriter(sheetId, nonce) {
   try {
-    const fetch = require("node-fetch"), origin = process.env.URL || process.env.DEPLOY_PRIME_URL || "https://goldenspike.app";
-    await Promise.race([fetch(`${String(origin).replace(/\/+$/, "")}/.netlify/functions/charmNestSheet-background`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sheetId, nonce }) }).catch(() => null), new Promise(r => setTimeout(r, 1500))]);
+    await Promise.race([require("./_charmNestCloudRoute").post("charmNestSheet-background", { sheetId, nonce }).catch(() => null),   // (CLOUDRUN)
+      new Promise(r => setTimeout(r, 1500))]);
   } catch (e) { console.warn("[finish] the sheet writer was not kicked:", e && e.message); }
 }
 

@@ -185,8 +185,7 @@ async function draftSig(db, runId, metal) {
 }
 async function kick(body, o) {
   if (o && typeof o.kick === "function") return o.kick(body);
-  const fetch = require("node-fetch"), origin = String(process.env.URL || process.env.DEPLOY_PRIME_URL || "https://goldenspike.app").replace(/\/+$/, "");
-  try { const r = await Promise.race([fetch(`${origin}/.netlify/functions/charmNestDrive-background`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }), new Promise(r => setTimeout(r, 4000))]); return !!(r && r.status >= 200 && r.status < 300); } catch (_) { return false; }
+  try { const r = await Promise.race([require("./_charmNestCloudRoute").post("charmNestDrive-background", body), new Promise(r => setTimeout(r, 4000))]); return !!(r && r.status >= 200 && r.status < 300); } catch (_) { return false; }   // (CLOUDRUN)
 }
 async function passUnit(ctx) {
   const now = Date.now(), steps = (ctx.cloudSteps || []).map(String), run = ctx.run || {};
