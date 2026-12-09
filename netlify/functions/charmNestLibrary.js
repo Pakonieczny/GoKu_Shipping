@@ -299,7 +299,7 @@ async function sheetEntries(rows, budget) {
     let chunk = rows.slice(i, i + 100);
     const unread = chunk.filter(r => r.length === 1);
     if (unread.length) {
-      const read = new Map((await db.getAll(...unread.map(r => col(SHEETS).doc(r[0])), { fieldMask: SLIM_SHEET })).filter(s => s.exists).map(s => [s.id, { ...s.data(), id: s.id }]));
+      const read = new Map((await getAllKept(unread.map(r => col(SHEETS).doc(r[0])), SLIM_SHEET)).filter(s => s.exists).map(s => [s.id, { ...s.data(), id: s.id }]));   // (DOCSKEPT)
       chunk = chunk.map(r => (r.length === 1 ? [r[0], read.get(r[0])] : r)).filter(r => r[1] && !r[1].archived);
     }
     await withPlacements(chunk);
@@ -385,7 +385,7 @@ const CUSTOM_POOL_ID=/^(?:\d{5,20}|CUSTOM-\d{8}-\d{1,6})_20\d{6}\d{4}_\d{1,3}$/,
 const RUN_READY_FIELDS=["lines","liveLines","lineArchive"];
 async function productionReadiness(records,{tx=null,revs=null}={}) {
   const get=ref=>tx?tx.get(ref):ref.get(),runs=new Map(),lines=new Map(),wanted=new Set(records.flatMap(Readiness.orderIds)),unverified=new Set();
-  const getRun=id=>tx?tx.get(col(RUNS).doc(id)):db.getAll(col(RUNS).doc(id),{fieldMask:RUN_READY_FIELDS}).then(([s])=>s);   // (RUNMASK)
+  const getRun=id=>tx?tx.get(col(RUNS).doc(id)):getAllKept([col(RUNS).doc(id)],RUN_READY_FIELDS).then(([s])=>s);   // (RUNMASK; DOCSKEPT: sent again only when the run was written)
   for(const id of [...new Set(records.map(s=>s.runId).filter(isId))]){
     const snap=await getRun(id),run=snap.exists?await withLiveLines(id,snap.data()):null;
     if(revs)revs['r:'+id]=revOf(snap);
@@ -556,6 +556,45 @@ function keepPart(coll, id, json) {
   const k = partKey(coll, id); if (typeof json !== "string" || !json || json.length > PART_KEEP_BYTES / 4 || partKeep.has(k)) return;
   partKeep.set(k, json); partKeepBytes += json.length;
   while (partKeepBytes > PART_KEEP_BYTES && partKeep.size) { const [first, v] = partKeep.entries().next().value; partKeep.delete(first); partKeepBytes -= v.length; }
+}
+/* DOCSKEPT (Paul, 9 Dec 2026: "Investigate and fix all issues"; READMETER 9 Dec 14h: 4.6 GB in the hour, laserStatus ~1 GB of it and listSheets ~0.7 GB): a person's
+   approval, a hand move or a nest writes ONE sheet, and every open Library then takes a full answer, whose sheets (~31 KB each with LASER_SHEET), sets and runs (~32 KB
+   each with RUNMASK) were all sent again for the one that changed. The same two parts as CHANGEDONLY (_charmNestRunSheets.js) for the drive: the documents are read for
+   their update times first (one tiny field each), and whole (with the caller's mask) only when the time is not the one this function instance already holds for that
+   document and mask. The copy kept is what Firestore holds now (its update time says so), the documents counted are the same, the answer is the same; only the bytes of
+   what nobody wrote are not sent again. A snapshot with no update time, or CHARM_NEST_DOCS_KEEP=0, reads exactly as before. 24 MB at most (as JSON), the least used first out. */
+const DOC_KEEP_BYTES = process.env.CHARM_NEST_DOCS_KEEP === "0" ? 0 : 24e6, docKeep = new Map(), docKeepStats = { asked: 0, kept: 0, read: 0 };
+let docKeepBytes = 0;
+const docKeyOf = (ref, mk) => ref.path + "|" + mk;
+function keepDoc(k, snap) {
+  if (!DOC_KEEP_BYTES || !snap || !snap.exists || !snap.updateTime) return;
+  let size = 0; try { size = JSON.stringify(snap.data() || {}).length + 64; } catch (_) { return; }
+  if (size > DOC_KEEP_BYTES / 8) return;
+  const was = docKeep.get(k); if (was) { docKeep.delete(k); docKeepBytes -= was.size; }
+  docKeep.set(k, { t: revOf(snap), snap, size }); docKeepBytes += size;
+  while (docKeepBytes > DOC_KEEP_BYTES && docKeep.size) { const [first, v] = docKeep.entries().next().value; docKeep.delete(first); docKeepBytes -= v.size; }
+}
+/** db.getAll(...refs, { fieldMask: mask }) (mask null: whole documents), the same snapshots in the same order, a hundred at a time; a document whose update time is the one
+    this instance holds for it is not sent again. Outside a transaction only. */
+async function getAllKept(refs, mask = null) {
+  const out = [], opt = mask ? [{ fieldMask: mask }] : [], mk = mask ? mask.join(",") : "*";
+  for (let i = 0; i < refs.length; i += 100) {
+    const part = refs.slice(i, i + 100);
+    if (!DOC_KEEP_BYTES) { out.push(...(await db.getAll(...part, ...opt))); continue; }
+    if (!part.some(r => docKeep.has(docKeyOf(r, mk)))) { const read = await db.getAll(...part, ...opt); read.forEach((s, n) => keepDoc(docKeyOf(part[n], mk), s)); out.push(...read); continue; }   // (none held: read as before, one call, and kept)
+    const heads = await db.getAll(...part, { fieldMask: ["updatedAt"] });
+    if (heads.length !== part.length || heads.some(h => h && h.exists && !h.updateTime)) { out.push(...(await db.getAll(...part, ...opt))); continue; }   // (no update time to compare: as before)
+    const got = new Array(part.length), want = [];
+    heads.forEach((h, j) => {
+      if (!h || !h.exists) { got[j] = h; return; }   // (gone: the head says so, as the plain read would)
+      const k = docKeyOf(part[j], mk), c = docKeep.get(k);
+      if (c && c.t === revOf(h)) { docKeep.delete(k); docKeep.set(k, c); got[j] = c.snap; } else want.push(j);
+    });
+    docKeepStats.asked += part.length; docKeepStats.read += want.length; docKeepStats.kept += part.length - want.length;
+    if (want.length) { const read = await db.getAll(...want.map(j => part[j]), ...opt); read.forEach((s, n) => { got[want[n]] = s; keepDoc(docKeyOf(part[want[n]], mk), s); }); }
+    out.push(...got);
+  }
+  return out;
 }
 /** The archive parts at refs, as { id, …fields of mask }: a part whose text this instance holds is read without it. */
 async function readRunParts(refs, mask) {
@@ -890,13 +929,13 @@ async function op_laserStatus(b) {
   const revs=b.wantRevs===true && !sealing?{}:null;
   // a sheet is read for the fields its entry and its readiness are made of (LASER_SHEET: SLIM_SHEET as the list reads it, and seq), not whole: the rest of a record
   // (its charms with their links, its placements) is most of its bytes and none of the answer; the placements only for a record with no placedCount
-  for(let i=0;i<ids.length;i+=100){const docs=await db.getAll(...ids.slice(i,i+100).map(id=>col(SHEETS).doc(id)),{fieldMask:LASER_SHEET});for(const d of docs){if(revs)revs['s:'+d.id]=revOf(d);if(d.exists&&!d.data().archived)records.push({...d.data(),id:d.id});}}
+  for(let i=0;i<ids.length;i+=100){const docs=await getAllKept(ids.slice(i,i+100).map(id=>col(SHEETS).doc(id)),LASER_SHEET);for(const d of docs){if(revs)revs['s:'+d.id]=revOf(d);if(d.exists&&!d.data().archived)records.push({...d.data(),id:d.id});}}
   const setIds=[...new Set(records.map(s=>s.setId).concat(b.setIds || []).filter(isId))].slice(0,500),sets=[];
-  for(let i=0;i<setIds.length;i+=100){const docs=await db.getAll(...setIds.slice(i,i+100).map(id=>col(SETS).doc(id)));for(const d of docs){if(revs)revs['t:'+d.id]=revOf(d);const s=d.exists?d.data():{};sets.push({setId:d.id,sheetIds:s.sheetIds || [],laserDoneAt:num(s.laserDoneAt) || null,laserDoneBy:s.laserDoneBy || null,processSeals:Readiness.processStamps(s),processReady:!!s.processReady,laserOverride:overrideOf(s)});}}
+  for(let i=0;i<setIds.length;i+=100){const docs=await getAllKept(setIds.slice(i,i+100).map(id=>col(SETS).doc(id)));for(const d of docs){if(revs)revs['t:'+d.id]=revOf(d);const s=d.exists?d.data():{};sets.push({setId:d.id,sheetIds:s.sheetIds || [],laserDoneAt:num(s.laserDoneAt) || null,laserDoneBy:s.laserDoneBy || null,processSeals:Readiness.processStamps(s),processReady:!!s.processReady,laserOverride:overrideOf(s)});}}
   // The Sheets view may show only one metal or one member in the viewport. Read its
   // siblings too, so it follows the same complete-set gate as the Sets view.
   const have=new Set(records.map(s=>s.id)),missing=[...new Set(sets.flatMap(s=>s.sheetIds))].filter(id=>isId(id)&&!have.has(id)).slice(0,Math.max(0,500-records.length));
-  for(let i=0;i<missing.length;i+=100){const docs=await db.getAll(...missing.slice(i,i+100).map(id=>col(SHEETS).doc(id)),{fieldMask:LASER_SHEET});for(const d of docs){if(revs)revs['s:'+d.id]=revOf(d);if(d.exists&&!d.data().archived)records.push({...d.data(),id:d.id});}}
+  for(let i=0;i<missing.length;i+=100){const docs=await getAllKept(missing.slice(i,i+100).map(id=>col(SHEETS).doc(id)),LASER_SHEET);for(const d of docs){if(revs)revs['s:'+d.id]=revOf(d);if(d.exists&&!d.data().archived)records.push({...d.data(),id:d.id});}}
   await withPlacements(records.map(r=>[r.id,r]));await withSources(records);
   const added=[];
   let wrote=false;const touched=new Set();
