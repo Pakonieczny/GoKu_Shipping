@@ -1,7 +1,7 @@
 /*  cloud-run/charm-nest/server.cjs — the charm-nest Netlify functions, unchanged, on Cloud Run beside the Firestore database (CLOUDRUN, 8 Dec 2026).
  *
  *  Why: Firestore bills every byte it sends outside Google Cloud as internet egress (US$0.12/GiB), and that was over half the bill. Reads from a Cloud Run
- *  service in us-central1 to the nam5 database are free of egress. The functions are the same files as on Netlify; this server only stands in for Netlify.
+ *  service in us-central1 to the nam7 database (us-central1 and us-east4) are free of egress. The functions are the same files as on Netlify; this server only stands in for Netlify.
  *
  *  It behaves as Netlify does, so the functions need no change:
  *    POST|GET /.netlify/functions/<name>  — <name> must be listed in CHARM_NEST_FUNCTIONS, and the request must carry x-charm-nest-key = CHARM_NEST_CLOUD_KEY.

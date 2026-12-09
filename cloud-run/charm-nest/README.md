@@ -5,7 +5,7 @@ Moves the Firestore-heavy charm-nest background functions from Netlify to Google
 ## Why
 
 - Firestore charges **US$0.12 per GiB** for data it sends to the internet. Netlify functions run on AWS, so every document they read counts. In early December that was over half the Firestore bill: about 63 GiB/day after the CHANGEDONLY fix, roughly CA$11/day.
-- Firestore charges nothing for data sent within a region or within the database's multi-region (Firestore pricing page, "Data transfer"). The database is `nam5`, which includes `us-central1`. A Cloud Run service in `us-central1` reads the same documents with no data-transfer charge.
+- Firestore charges nothing for data sent within a region or within the database's multi-region (Firestore pricing page, "Data transfer"). The database is `nam7` (read-write copies in `us-central1`, Iowa, and `us-east4`, Northern Virginia; the Firebase console shows "Database location: nam7"). A Cloud Run service in `us-central1` reads the same documents with no data-transfer charge.
 - Document reads are billed the same either way. This move removes the data-transfer charge, not the read charge.
 
 ## What moves, in phases

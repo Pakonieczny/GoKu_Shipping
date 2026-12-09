@@ -1,6 +1,6 @@
 # cloud-run/charm-nest/common.sh — settings shared by setup.sh, secrets.sh and deploy.sh (sourced, not run). Override any of them in the environment.
-PROJECT="${PROJECT:-gokudatabase}"                 # the Firebase project (Firestore nam5)
-REGION="${REGION:-us-central1}"                    # inside nam5: no Firestore egress charge
+PROJECT="${PROJECT:-gokudatabase}"                 # the Firebase project (Firestore nam7: us-central1 + us-east4)
+REGION="${REGION:-us-central1}"                    # inside nam7: no Firestore egress charge
 SERVICE="${SERVICE:-charm-nest-drive}"             # the Cloud Run service
 FUNCTIONS="${FUNCTIONS:-charmNestDrive-background}" # the Netlify functions this service runs (comma-separated)
 SITE_URL="${SITE_URL:-https://goldenspike.app}"    # Netlify's URL for the site: the functions not moved are still called there
