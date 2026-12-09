@@ -2,6 +2,7 @@
    a sheet record is mostly its charms (each with two download links) and its placements, and none of that is in the answer.
    The real handler over the in-memory Firestore with field masks honoured (st.strictMasks) against the same shop with them
    ignored: the answers are identical, the bytes read are a fraction. Offline, no production record. */
+process.env.CHARM_NEST_DOCS_KEEP = '0';   // (DOCSKEPT off: this test measures what ONE read with masks sends, as a cold instance's; library-docs-kept.cjs tests the instance's memory)
 const assert = require('node:assert/strict');
 const { start } = require('./bridge-server.cjs'), { seed } = require('./laser-workflow.cjs');
 const S = 'Charm_Nest_Sheets';

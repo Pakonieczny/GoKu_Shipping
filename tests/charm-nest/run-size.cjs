@@ -117,10 +117,12 @@ function controllerFor({ rows = [], sandbox = false } = {}) {
     return r.body;
   };
   const freshRow = (o, l) => ({ key: O.lineKey(o, l), order: o, line: l, arrivedAt: o.arrivedAt, spec: { designSku: l.sku, material: 'silver', quantity: 1, engraveCandidate: l.engraved }, problems: [], state: 'pulled', reason: null, hold: null, wait: null, poolIds: [], engrave: null, material: 'silver' });
-  const ctx = { window: {}, B: { run: null, pool: { rows: new Map() } }, S: { cloud: { ok: true }, settings: { autoCommit: 'on' } }, O, console,
-    Date, Promise, Map, Set, JSON, queueMicrotask, setTimeout, clearTimeout, setInterval, clearInterval,
+  const ctx = { window: {}, B: { run: null, pool: { rows: new Map() }, orders: { rows: [], byKey: new Map() } },   // (B.orders: a resume puts back the saved lines the station no longer gives, by key)
+     S: { cloud: { ok: true }, settings: { autoCommit: 'on' } }, O, console,
+    Date, Promise, Map, Set, JSON, queueMicrotask, setTimeout, clearTimeout, setInterval, clearInterval, performance,   // (the controller times its steps with performance.now(), as a page does)
     allSheets: () => [],
-    Orders: { rows: () => st.rows, lineRecord: row => ctx.lineRecord(row), revalidate: async () => ({ changed: [], gone: [] }), unclaim: async () => {}, claim: async () => {}, interpretAll() {},
+    Orders: { rows: () => st.rows, lineRecord: row => ctx.lineRecord(row), rowFromRecord: () => null,   // (the station's pull is this test's source of rows: no saved line is made a row again)
+      revalidate: async () => ({ changed: [], gone: [] }), unclaim: async () => {}, claim: async () => {}, interpretAll() {},
       // a resume pulls the run's orders again: the station answers with the ones still open there
       pull: async (run, { receiptIds }) => { st.pulled = receiptIds.map(String); const want = new Set(st.pulled); st.rows = [...station.values()].filter(o => want.has(o.receiptId) && !closedAtStation(o)).flatMap(o => o.lines.map(l => freshRow(o, l))); return st.rows; } },
     Pool: { sheetOf: () => null, addAll: async () => 0, charmOf: () => ({}) },
@@ -287,9 +289,16 @@ function syncRow(row) {
   // a newer part wins over an older one for the same line, a changed decision and a copy the line no longer has alike
   const archiveOf = async lines => { const r2 = await post({ op: 'runArchive', runId, parts: [{ json: JSON.stringify(lines) }] }); assert.equal(r2.status, 200, JSON.stringify(r2.body)); };
   const doneLines = Object.fromEntries(doneKeys.map(k => [k, everyLine[k]]));
+  // (ENGLIVE, Paul 17 Nov 2026: an approved back saved on the sheet makes its piece approved whatever its line still says, and this sheet holds one for that piece: it is
+  //  withdrawn for this check, so the line's own word, its newest part's, is what decides, and put back after)
+  const sheetKey = 'Charm_Nest_Sheets/sheet-arch-1', backs = store.get(sheetKey).backPool;
+  store.set(sheetKey, { ...store.get(sheetKey), backPool: backs.map(x => ({ ...x, invalidated: true })) });
   await archiveOf({ [doneKeys[0]]: { ...doneLines[doneKeys[0]], engrave: { ...doneLines[doneKeys[0]].engrave, state: 'review', approved: false } } });
   res = await post({ op: 'laserStatus', sheetIds: ['sheet-arch-1'] });
   assert.equal(res.body.sheets[0].engraving[pools[0]].state, 'review', 'a line archived again reads as its newest part says');
+  store.set(sheetKey, { ...store.get(sheetKey), backPool: backs });
+  res = await post({ op: 'laserStatus', sheetIds: ['sheet-arch-1'] });
+  assert.equal(res.body.sheets[0].engraving[pools[0]].state, 'approved', 'and with its approved back on the sheet it is approved again (ENGLIVE)');
   await archiveOf({ [doneKeys[1]]: { ...doneLines[doneKeys[1]], poolIds: [] } });
   res = await post({ op: 'laserStatus', sheetIds: ['sheet-arch-1'] });
   // (productionReadiness: "a line that lost its pool ids is read by the ids the pool gives its copies (<line key>_<n>)": the newest part, with no pool ids, still
@@ -488,4 +497,4 @@ function syncRow(row) {
   assert(!docs('Charm_Nest_Run_Lines').length && !docs('Sandbox_Charm_Nest_Run_Lines').length && !docs('Charm_Nest_Runs').length, 'a purge of history takes the line archive with the runs');
 
   console.log('Run record size OK: 2,000 lines over 100 updates stay out of the record once their orders close, bounded by the work in hand; 1,500 lines in progress at once are kept beside the record, which stays small; a 541-line record from before moves them out at its next save; resume, run list, history, recalled sets, laser readiness, set completion, undo, sandbox, old records and a failed archive all still find every line');
-})().catch(e => { console.error(e); process.exitCode = 1; });
+})().then(() => process.exit(process.exitCode || 0), e => { console.error(e); process.exit(1); });   // (exit either way: the controller's timers and the fake cloud keep the process alive, and a failure used to hang the suite)
