@@ -9,6 +9,9 @@
  *  browser), and it is the record Firestore holds now, because its update time says so. A cold instance, or a snapshot without an update time, reads everything as before.
  *  The number of documents counted as read is the same; the bytes sent are the changed sheets only.                                                                           */
 "use strict";
+/*  CHANGEFEED (9 Dec 2026): once the write stamps are trusted (_charmNestFeed.js), even the first part goes: the instance asks Firestore only what was written or deleted since its
+ *  last look, and the members' count, a few reads instead of one per record of the run. The same records, in the same order. Without the stamps: the two parts below, as before. */
+const Feed = require("./_charmNestFeed");
 const SHEETS = "Charm_Nest_Sheets";
 const MAX_KEPT = 4000;   // (records held by one instance; past that the memory starts again: a run has a few hundred)
 const BY_DB = global.__charmNestRunSheets || (global.__charmNestRunSheets = new WeakMap());   // db → Map `${coll}/${id}` → { t: update time, snap } (one db in production; one per test)
@@ -18,6 +21,7 @@ const stats = { asked: 0, kept: 0, read: 0 };
 
 /** The run's records of this collection (default Charm_Nest_Sheets) as DocumentSnapshots, the query's order. Each .data() is a fresh object: a caller may change what it gets. */
 async function docsOfRun(db, runId, coll = SHEETS) {
+  if (await Feed.on(db)) return Feed.docsWhere(db, coll, [["runId", runId]]);   // (CHANGEFEED)
   const KEPT = keptOf(db);
   const q = await db.collection(coll).where("runId", "==", runId).select("runId").get();
   if (q.docs.some(d => !stamp(d.updateTime))) return (await db.collection(coll).where("runId", "==", runId).get()).docs;   // (no update time to compare: whole, as before)
@@ -36,6 +40,7 @@ async function recordsOfRun(db, runId, coll = SHEETS) { return (await docsOfRun(
 /** These records by id (getAll's answer: existing ones only, in the order asked), the same two parts: their update times first (a field mask of one tiny field), whole only when changed. */
 async function docsByIds(db, ids, coll = SHEETS) {
   const KEPT = keptOf(db), list = [...new Set((ids || []).map(String).filter(Boolean))], out = [];
+  if (list.length && (await Feed.on(db))) return (await Feed.docsByIds(db, coll, list)).filter(d => d && d.exists);   // (CHANGEFEED)
   for (let i = 0; i < list.length; i += 100) {
     const refs = list.slice(i, i + 100).map(id => db.collection(coll).doc(id));
     const heads = (await db.getAll(...refs, { fieldMask: ["runId"] })).filter(d => d.exists);

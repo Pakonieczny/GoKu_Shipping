@@ -164,6 +164,11 @@ if (!process.env.CORS_SET) {
   M.setTag = t => { const was = M.tag; if (t !== undefined) M.tag = String(t || "").replace(/[^A-Za-z0-9_:\-]/g, "_").slice(0, 60); return was; };
 })();
 
+/* ─── WRITESTAMP (CHANGEFEED, 9 Dec 2026): every write to a Charm Sorter collection carries the time it landed (`_u`), so a reader holding a copy asks Firestore
+   for what changed since its last look instead of reading everything again (_writeStamp.js; the readers: _charmNestFeed.js). Never in the way of a write: on any
+   doubt the write goes exactly as before. Off with WRITE_STAMP=off.                                                                                              */
+try { require("./_writeStamp").install(admin.firestore); } catch (e) { console.warn("[firebaseAdmin] write stamp not installed:", (e && e.message) || e); }
+
 module.exports = admin;
 
 // ~60 functions do `const admin = require("./firebaseAdmin")` and use the
