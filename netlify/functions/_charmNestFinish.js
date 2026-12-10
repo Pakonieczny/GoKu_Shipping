@@ -275,7 +275,7 @@ async function pictureOnly(X, rec) {
   await X.Render.previewFonts(backPool);
   const png = X.Render.previewPng(Object.assign({}, sh, { id: rec.id, placements: rec.placements, rosePlanJson: rec.rosePlanJson || null, shippedOut: rec.shippedOut || null, backPool }), st, await stockHistory(X, rec));
   if (!png) throw new Stop("failed", `${rec.fileBase || rec.id}: its picture could not be drawn`);
-  const now = await readSheet(X.db, X.sheetId);
+  const now = await readSheetFields(X.db, X.sheetId, ["archived", "laserDoneAt", "layoutRev", "outputs", "pictureOwed"]);   // (READTRIM: the fields read here and sent back below)
   if (!now || now.archived || num(now.laserDoneAt) > 0 || num(now.layoutRev) !== num(rec.layoutRev)) throw new Stop("superseded", "the sheet changed while its picture was drawn: it is drawn again");
   await X.nonceHeld();
   await X.bucket.file(path).save(png, { resumable: false, contentType: "image/png", metadata: { cacheControl: "public, max-age=31536000", metadata: { firebaseStorageDownloadTokens: (await existingToken(X.bucket.file(path))) || newToken(), uploadedBy: "charmNestSheet-background" } } });
@@ -548,9 +548,9 @@ STEP.S8 = async X => {
   if (!job.nestJobId) {
     // (mcWriteStandalone's last step: a sheet its set lists, written again after a change by hand, an artwork edit or a take-off, says its set changed after it was released, as the page's
     //  Review.inPlaceRefile says it; RELEASEMARK: only a set that lists the sheet)
-    const r0 = await readSheet(db, X.sheetId);
+    const r0 = await readSheetFields(db, X.sheetId, ["setId", "draft", "archived", "laserDoneAt", "setSeq", "fileBase", "metalLabel"]);   // (READTRIM: the fields read below)
     if (r0 && r0.setId && !r0.draft && !r0.archived && !(num(r0.laserDoneAt) > 0)) {
-      let listed = false; try { const ss = await db.collection(SETS).doc(String(r0.setId)).get(); listed = ss.exists && ((ss.data() || {}).sheetIds || []).includes(r0.id); } catch (_) { listed = false; }
+      let listed = false; try { const [ss] = await db.getAll(db.collection(SETS).doc(String(r0.setId)), { fieldMask: ["sheetIds"] }); listed = !!ss && ss.exists && ((ss.data() || {}).sheetIds || []).includes(r0.id); } catch (_) { listed = false; }   // (READTRIM: of the set, only its sheetIds)
       if (listed) {
         const set = `Set ${r0.setSeq || ""}`.trim(), nm = r0.fileBase || r0.metalLabel || r0.id;
         const r = await X.call({ op: "putSheet", sheet: { id: r0.id, releasedChange: { setId: r0.setId, set, at: Date.now(), by: "Cloud", orders: [], word: `${set} changed after it was released: ${nm} — its files are written again` } } }, "released-change");
@@ -600,7 +600,7 @@ STEP.S8 = async X => {
  *  orders only on the open Auto run (live). → the record's fields */
 async function afterNestMarks(X, sh, result, items, o = {}) {
   const FC = o.FC || X.FC, NP = o.NP || X.NP, rec = o.rec || X.rec, S = o.S || X.S, Nest = require("./_charmNestNest"), O = require("../../charm-nest-orders.js");
-  let run = null; if (rec.runId) { try { const rs = await X.db.collection("Charm_Nest_Runs").doc(String(rec.runId)).get(); run = rs.exists ? rs.data() || {} : null; } catch (_) { run = null; } }
+  let run = null; if (rec.runId) { try { const [rs] = await X.db.getAll(X.db.collection("Charm_Nest_Runs").doc(String(rec.runId)), { fieldMask: ["mode", "status"] }); run = rs && rs.exists ? rs.data() || {} : null; } catch (_) { run = null; } }   // (READTRIM, 9 Dec 2026: the run is read here for its mode and status only, not its whole record, ~250 KB)
   const live = !!run && run.mode === "auto" && !["complete", "abandoned", "archived"].includes(String(run.status || ""));
   // (NOSPREAD's turn-away (sh._nsCheck / _nsPassed) counts only in the one extra nest the page's nospreadSettle asks after a quiet stretch; a write here is never that nest, so it is not read)
   sh._nsCheck = false;
@@ -667,6 +667,8 @@ async function ready(X, o = {}) {
 const angleSet = S => { const st = [2, 5, 10].includes(+S.settings.angleStep) ? +S.settings.angleStep : 10; const a = []; for (let d = 0; d < 360; d += st) a.push(d); return a; };
 const verifyRes = X => +X.S.settings.verifyRes || 6;
 async function readSheet(db, id) { const s = await db.collection(SHEETS).doc(String(id)).get(); return s.exists ? Object.assign({ id: s.id }, s.data()) : null; }
+/** (READTRIM, 9 Dec 2026: a sheet record is 25-60 KB, mostly its placements and charms) readSheet for the named fields only: { id, ...those fields }, or null when it is gone. */
+async function readSheetFields(db, id, fields) { const [s] = await db.getAll(db.collection(SHEETS).doc(String(id)), { fieldMask: fields }); return s && s.exists ? Object.assign({ id: s.id }, s.data()) : null; }
 
 /** The sheet as finish-core reads a page's sheet, made from its record and its pieces. */
 function sheetOf(X, charms) {
@@ -792,7 +794,7 @@ async function renderCheck(X) {
 async function pathsOf(X) {
   if (X.paths) return X.paths;
   const rec = X.rec, O = X.O, tag = X.Host.METAL_TAG[rec.metal] || String(rec.metal || "").toUpperCase();
-  let set = null; if (rec.setId) { try { const s = await X.db.collection(SETS).doc(String(rec.setId)).get(); set = s.exists ? s.data() || {} : null; } catch (_) { set = null; } }
+  let set = null; if (rec.setId) { try { const [s] = await X.db.getAll(X.db.collection(SETS).doc(String(rec.setId)), { fieldMask: ["sheetIds", "day"] }); set = s && s.exists ? s.data() || {} : null; } catch (_) { set = null; } }   // (READTRIM: of the set, the two fields read below)
   // (RELEASEMARK, Paul 20 Nov 2026: GF Draft 1 and 2, drafts that named Set 5, had their files under Set 5's folder although Set 5 never listed them): a sheet is filed under its set only when it is
   //  in it (not a draft) and the set's record lists it; every other sheet is filed as a sheet of its own day
   const filed = !!rec.setId && !rec.draft && !!set && (set.sheetIds || []).includes(rec.id);
@@ -813,7 +815,7 @@ async function pathsOf(X) {
  *  is kept on the task for the assembly unit to act on. → { own, wanted, differs, why } */
 async function membershipCheck(X) {
   const rec = X.rec, SetRules = require("../../charm-nest-set-rules.js");
-  let sets = []; if (rec.runId) { try { const q = await X.db.collection(SETS).where("runId", "==", rec.runId).get(); sets = q.docs.map(d => Object.assign({ setId: d.id }, d.data())); } catch (_) { sets = []; } }
+  let sets = []; if (rec.runId) { try { const q = await X.db.collection(SETS).where("runId", "==", rec.runId).select("sheetIds").get();   /* (READTRIM: membershipOf reads a set's id and sheetIds only, charm-nest-finish-core.js) */ sets = q.docs.map(d => Object.assign({ setId: d.id }, d.data())); } catch (_) { sets = []; } }
   const shm = Object.assign({}, rec, { sheetId: rec.id, seq: rec.setSeq, placements: X.sh.placements });
   const wanted = X.FC.membershipOf(shm, { SetRules, setsOfRun: () => sets, modern: () => true }), own = { draft: !!rec.draft, setId: rec.setId || null, setSeq: rec.setSeq || null, sheetIndex: rec.sheetIndex || null };
   const differs = wanted.draft !== own.draft || (wanted.setId || null) !== own.setId;
