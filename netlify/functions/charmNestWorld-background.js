@@ -3,6 +3,7 @@
  *  (_charmNestWorldLease.js): a call without it does nothing. When it ends, the changes feed names w:world, so every page reads the new world.
  *  A build asked for while this one ran is started again at its end.                                                                          */
 "use strict";
+global.__firestoreRest = true;   // (GZIPWIRE, _firestoreWire.js: this function reads Firestore over gzipped REST; set before anything loads firebaseAdmin.js)
 const admin = require("./firebaseAdmin");
 const { parseBody } = require("./_charmNestAuth");
 const Lease = require("./_charmNestWorldLease");

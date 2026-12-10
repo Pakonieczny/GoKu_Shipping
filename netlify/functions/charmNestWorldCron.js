@@ -2,6 +2,7 @@
  *  _charmNestWorld.js). It only takes the lease and starts the background build; a build still running is left alone (it starts the next one
  *  itself when it ends). Declared here and in netlify.toml, like every other cron.                                                              */
 "use strict";
+global.__firestoreRest = true;   // (GZIPWIRE, _firestoreWire.js: this function reads Firestore over gzipped REST; set before anything loads firebaseAdmin.js)
 exports.handler = async function () {
   try {
     // (NIGHTQUIET, Paul 25 Nov 2026: 9 PM to 7 AM in Toronto, nobody works: the world is built every 15 minutes instead of every 2; a person's change still builds it at once, charmNestLibrary worldSoon)

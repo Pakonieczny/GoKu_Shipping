@@ -139,7 +139,7 @@ if (!process.env.CORS_SET) {
   function flush() {
     if (!M.counts.size) { M.last = Date.now(); return; }
     const c = {}, FV = F.FieldValue; let n = 0;
-    for (const [k, v] of M.counts) { c[k] = FV.increment(v); n += v; }
+    for (const [k, v] of M.counts) { c[k] = FV.increment(v); if (!/\|(wkb|rpc)$/.test(k)) n += v; }   // (GZIPWIRE's wire counts are not reads)
     M.counts = new Map(); M.last = Date.now(); M.busy = true;
     const hour = new Date().toISOString().slice(0, 13);
     try {
@@ -162,12 +162,27 @@ if (!process.env.CORS_SET) {
   if (F.Firestore) wrap(F.Firestore.prototype, "getAll", (self, a, r) => { const list = Array.isArray(r) ? r : []; for (const d of list) add(collOf(d && d.ref), 1, [d]); });
   /** The tag the next reads are counted under (charmNestLibrary: its op). → the tag before. */
   M.setTag = t => { const was = M.tag; if (t !== undefined) M.tag = String(t || "").replace(/[^A-Za-z0-9_:\-]/g, "_").slice(0, 60); return was; };
+  /** GZIPWIRE (_firestoreWire.js): what Firestore's REST answers really carried, KB received and requests made: "<fn>|wire|firestore|wkb" and "|rpc" (never "|kb": not a read). */
+  M.wire = (kb, rpc) => {
+    try {
+      const k = `${fnName}|wire|firestore`;
+      if (kb > 0) M.counts.set(k + "|wkb", (M.counts.get(k + "|wkb") || 0) + Math.round(kb));
+      if (rpc > 0) M.counts.set(k + "|rpc", (M.counts.get(k + "|rpc") || 0) + rpc);
+    } catch (_) { /* never in the way */ }
+  };
 })();
 
 /* ─── WRITESTAMP (CHANGEFEED, 9 Dec 2026): every write to a Charm Sorter collection carries the time it landed (`_u`), so a reader holding a copy asks Firestore
    for what changed since its last look instead of reading everything again (_writeStamp.js; the readers: _charmNestFeed.js). Never in the way of a write: on any
    doubt the write goes exactly as before. Off with WRITE_STAMP=off.                                                                                              */
 try { require("./_writeStamp").install(admin.firestore); } catch (e) { console.warn("[firebaseAdmin] write stamp not installed:", (e && e.message) || e); }
+
+/* ─── GZIPWIRE (10 Dec 2026): Firestore's answers travel gzipped (the library's own REST transport, `preferRest`), 5-6x fewer bytes for a sheet; the same requests and answers.
+   Only in a function whose entry sets global.__firestoreRest (the Charm Sorter functions); FIRESTORE_REST=off turns it off. Must run before the first Firestore call (_firestoreWire.js). */
+try {
+  const W = require("./_firestoreWire").install(admin);
+  if (global.__firestoreRest === true) console.log("[firebaseAdmin] Firestore transport:", W.on ? "REST + gzip" : "gRPC (" + W.why + ")");
+} catch (e) { console.warn("[firebaseAdmin] Firestore REST not installed:", (e && e.message) || e); }
 
 module.exports = admin;
 
