@@ -405,6 +405,7 @@
     "_stationSignoutPolicy.js",
     "_stationWork.js",
     "_writeStamp.js",
+    "_firestoreWire.js",
     "_youtubeVideos.js",
     "brites-custom-studio.js",
     "charmSetsCandidates.js",
