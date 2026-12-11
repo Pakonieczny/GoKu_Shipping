@@ -303,6 +303,10 @@ async function start(L, b) {
   if (out && out.ok && L.revTouch) L.revTouch(["s:" + sheetId]);
   // (a nest a person asked for, or their change left owing, starts here, beside an automatic one of its metal: it stood queued 2.5 minutes for 27 s of work, order 4245537582)
   if (out && out.ok && !auto && !out.held && out.status === "queued") await ensureSlot(db, { id: out.jobId }, 0, { by: "person", kick: L.kickSlot }, { dispatched: [] }).catch(e => console.warn("[nest] not started at once:", out.jobId, e && e.message));
+  /* NEXTATONCE (11 Dec 2026: a long Gold Filled line; each nest's writer asked the next one within a second, and it stood queued until the driver's pass came round to the lanes, five to fifteen minutes):
+     a nest the cloud asks for starts at once where its lane is free, by the lanes' own rule (pumpLanes: one nest at a time of a run and metal, the oldest queued first, each slot through its own lease, so
+     the driver can never start it twice). Not at night while the driver sleeps (NIGHTSLEEP), as every other routine start. */
+  if (out && out.ok && auto && out.created && rec.runId && L.atOnce) await startLane(db, rec.runId, (rec.runId || "none") + "~" + rec.metal, { kick: L.kickSlot }).catch(e => console.warn("[nest] its lane was not started:", out.jobId, e && e.message));
   return out;
 }
 
@@ -352,6 +356,14 @@ async function pumpLanes(db, jobs, o = {}) {
     if (next) await ensureSlot(db, next, 0, o, out);
   }
   return out;
+}
+/** NEXTATONCE: the lane's next queued nest starts now when nothing of it runs (nestStart); left to the driver at night. */
+async function startLane(db, runId, lane, o = {}) {
+  const ls = await db.collection("Charm_Nest_Drive").doc("lease").get();
+  if (require("./_charmNestDrive").sleeping(ls.exists ? ls.data() || {} : {}, Date.now())) return { night: true };
+  const live = (await liveJobsOfRun(db, runId)).filter(j => j.lane === lane);
+  if (live.some(j => j.status === "running")) return { busy: true };
+  return pumpLanes(db, live, Object.assign({ by: "feed" }, o));
 }
 /** The driver is told a task ended (charmNestLibrary driveSoon, for a worker): never while the drive is off; best-effort. */
 async function kickDriver(db, by, o = {}) {
@@ -417,6 +429,6 @@ function pinMerge(o) {
   return { placements, rejects, held, lifted };
 }
 
-module.exports = { start, pumpLanes, keepSlots, ensureSlot, kickSlot, kickDriver, slotsEnded, DEAD_MS, readSettings, readPolicy, stockFor, cornerPt, angleSet, usableArea, inflatedArea, topupRoom, groupOf, planEnv, plateOf,
+module.exports = { start, pumpLanes, startLane, keepSlots, ensureSlot, kickSlot, kickDriver, slotsEnded, DEAD_MS, readSettings, readPolicy, stockFor, cornerPt, angleSet, usableArea, inflatedArea, topupRoom, groupOf, planEnv, plateOf,
   poolRowsOf, roseStockOf, sheetsOfRun, jobsOfRun, liveJobsOfRun, allJobsOfRun, inputKeyOf, owedNest, refusal, activeCharms, personPins, pinKeyOf, pinMerge, jobBase, attemptId, seedOf, inputPathOf, jobRef, slotRef,
   JOBS, SHEETS, POOL, CARRIER, OPEN, CLOUD_DEV, MAX_ATTEMPTS, AUTO_ERROR_ATTEMPTS, MAX_SLOTS, MAX_SLOT_TRIES, CLOUD_CORES, ENDED, DEFAULTS, num, str, isId, sha };

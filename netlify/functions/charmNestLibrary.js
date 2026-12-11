@@ -7479,7 +7479,7 @@ OPS.driveGet = op_driveGet; OPS.runControl = op_runControl; ["driveGet", "runCon
 /* nestStart { sheetId, fresh?, auto?, why } (build step 6, DORMANT): the cloud's nest of a sheet, one job per sheet and revision, made once (_charmNestNest.js). A page's press is
    refused in words while the drive is off and for a run the cloud does not carry; the cloud's own ask (the driver's nest step) is fenced on its lease and the run's carrier. */
 const NestLane = require("./_charmNestNest");
-OPS.nestStart = b => NestLane.start({ db, FV, PREFIX, MARKED, fenceTx: tx => (FENCE ? fenceTx(tx) : null), driveMode: async () => driveModeOf(await driveDoc()), revTouch: keys => revTouch(b, keys) }, b);
+OPS.nestStart = b => NestLane.start({ db, FV, PREFIX, MARKED, fenceTx: tx => (FENCE ? fenceTx(tx) : null), driveMode: async () => driveModeOf(await driveDoc()), revTouch: keys => revTouch(b, keys), atOnce: require("./_charmNestDrive").liveCloud() /* (NEXTATONCE: the live cloud's next nest starts at once; a test's waits for its driver) */ }, b);
 NO_GEN_BUMP.add("nestStart");
 /* readMany { reads: [{ op, … }] } (PERSONFIRST, 23 Nov 2026; the cloud's own calls only): several reads in one call, side by side. A cloud process's calls go one at a time (call(), below), so the seven reads of one
    line's reading were seven waits. Reads of the cloud's own list only, each with the same body rules as when it is sent alone. */

@@ -179,8 +179,9 @@ async function prepare(ctx) {
      wait for the next nests, one at a time (feedWait). One piece is a search of seconds: no nest ever runs out of time or loses its work. A piece of an order already on the sheet goes first. */
   { const placedIds = new Set((view.placements || []).map(p => String(p.id))), key = c => String((c && c.order) || "").split("/")[0], onSheet = new Set(all.filter(c => placedIds.has(String(c.id))).map(key));
     const waiting = items.filter(c => !placedIds.has(String(c.id))).map((c, i) => [c, i]).sort((a, b) => isLast(a[0]) - isLast(b[0]) || (onSheet.has(key(b[0])) ? 1 : 0) - (onSheet.has(key(a[0])) ? 1 : 0) || a[1] - b[1]).map(x => x[0]);
-    // (BACKLOG: a draft with a long line tries its orders one after another in this one nest)
-    seq = !whole && !fresh && !released && !noDrop && !keepPlaced && rec.draft === true && WHOLE_LINE.includes(rec.metal) && !NestPlan.gapFilling(view)
+    // (BACKLOG: a draft with a long line tries its orders one after another in this one nest; one that promised its charms stay where they are (appendOnly, as every draft other orders were moved
+    //  on to does) keeps the promise in every one of its searches: view._keepPlaced, no "making room")
+    seq = !whole && !fresh && !released && !noDrop && rec.draft === true && WHOLE_LINE.includes(rec.metal) && !NestPlan.gapFilling(view)
       ? backlogTurn({ all, placedIds, keyOf: key, onSheet, isLast, turn: (env.turnOrder || ((sh, it) => NestPlan.turnOrder(sh, it, env)))(view, all) }) : null;
     if (seq) { const take = new Set(seq.units.flat()); items = all.filter(c => placedIds.has(String(c.id)) || take.has(String(c.id))); view.feedWait = seq.wait; }
     else if (!whole && !released && waiting.length > 1) {
@@ -287,8 +288,13 @@ async function endJob(ctx, status, why) {
     return true;
   });
   if (wrote && ctx.sheetMarked) await announce(ctx);
-  if (wrote) await Nest.kickDriver(ctx.db, "nest", { kick: ctx.kickDriver });
+  if (wrote) { await nextInLane(ctx); await Nest.kickDriver(ctx.db, "nest", { kick: ctx.kickDriver }); }
   return wrote;
+}
+/** NEXTATONCE: this nest has ended, so the next one queued of its run and metal starts now (the live cloud only: a test's waits for its driver). Best-effort: the driver's pass starts it otherwise. */
+async function nextInLane(ctx) {
+  if (!ctx.job.runId || !ctx.job.lane || !require("./_charmNestDrive").liveCloud()) return;
+  try { await Nest.startLane(ctx.db, ctx.job.runId, ctx.job.lane, { kick: ctx.kickSlot }); } catch (e) { console.warn("[nest] the next nest was not started:", (e && e.message) || e); }
 }
 /** This slot's search has finished: its best layout and how it ended (the pick reads every slot's). */
 const writeFinal = (ctx, best, final) => fencedTx(ctx, async tx => { tx.set(ctx.sref, Object.assign({ final: flat(Object.assign({ at: Date.now() }, final)) }, best ? { bestJson: layoutText(best), placed: best.placements.length } : {}), { merge: true }); });
@@ -477,6 +483,7 @@ async function finishCheck(ctx) {
   if (marked) await announce(ctx);
   ctx.log(`[nest] ${ctx.jobId}: ${status}${result ? ` · ${result.placements.length}/${result.pieces} placed · ${result.endedBy} · ${n} slot(s)` : ""}${error ? " · " + error : ""}`);
   if (status === "done" && ctx.job.runId) await require("./_charmNestFinishOps").startWriter(db, ctx.job.sheetId, { runId: ctx.job.runId, nestJobId: ctx.jobId, reason: "nest" });
+  await nextInLane(ctx);
   await Nest.kickDriver(db, "nest", { kick: ctx.kickDriver });
   return { status, placed: result ? result.placements.length : 0 };
 }

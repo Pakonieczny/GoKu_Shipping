@@ -714,5 +714,5 @@ async function kick(nonce) {
   catch (e) { console.warn("[drive] could not start the next pass:", e && e.message); }
 }
 
-module.exports = { pass, tick, kick, nightNow, nightAt, sleeping, routineBy, kindOf, stopKindOf, autoResumable, stopRead, freshnessGate, recordOf, sizeCheck, archiveFinished, updatePending, workSignature, carrierCheck, stubSteps, defaultSteps, defaultLanes, laneOn,
+module.exports = { pass, tick, kick, nightNow, nightAt, sleeping, liveCloud, routineBy, kindOf, stopKindOf, autoResumable, stopRead, freshnessGate, recordOf, sizeCheck, archiveFinished, updatePending, workSignature, carrierCheck, stubSteps, defaultSteps, defaultLanes, laneOn,
   PASSING, AUTO_WAIT, RETRY_IN_PASS, RUN_STEPS, LANES, LEASE_PATH, CLOUD_FRESH_MS, COMPUTER_FRESH_MS, DISPATCH_STALE_MS, NIGHT_GAP_MS, AWAKE_MS };
