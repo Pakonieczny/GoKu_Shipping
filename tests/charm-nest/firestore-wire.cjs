@@ -6,6 +6,9 @@
      4. a read whose connection is reset is asked again and succeeds; a commit whose connection is reset is NOT sent again here;
      5. the meter gets the bytes received ("wkb") and the requests ("rpc");
      6. FIRESTORE_REST=off, or a function that does not ask for it, keeps gRPC: nothing is installed.
+     7. WIREWHOLE (11 Dec 2026, the Nest and the Library came up empty): answers sent in chunks, as Google sends them (no content-length), are all read however many are asked at once (139:
+        one per sheet, far past the agent's connections); an answer cut short is never taken for a whole one: a read is asked again, a commit is not, and neither ever hangs; a canceled
+        request ends as an AbortError.
    Skipped (exit 0) when the library is not installed: set FIRESTORE_SDK_DIR to a folder holding node_modules/@google-cloud/firestore. Offline: localhost only. */
 'use strict';
 const assert = require('node:assert/strict');
@@ -86,7 +89,7 @@ const nowTs = () => { clockUs += 1000; const s = Math.floor(clockUs / 1e6), us =
 const ROOT = 'projects/wire-test/databases/(default)/documents';
 const store = new Map();   // name → { fields, createTime, updateTime }
 const seen = [];           // { rpc, gzip, bytes, conn }
-let conns = 0, resetNext = null, txn = 0;
+let conns = 0, resetNext = null, txn = 0, chunked = false, cutNext = null;   // (chunked: answers without a content-length, in pieces; cutNext: this rpc's next answer stops half way)
 const put = (coll, id, data) => { const t = nowTs(); store.set(`${ROOT}/${coll}/${id}`, { fields: enc(data).mapValue.fields, createTime: t, updateTime: t }); };
 const docOut = (name, mask) => {
   const d = store.get(name); let fields = d.fields;
@@ -129,7 +132,12 @@ const server = https.createServer({ key: KEY, cert: CERT }, (req, res) => {
     else { res.writeHead(404); res.end('{}'); return; }
     let buf = Buffer.from(JSON.stringify(out)); const head = { 'content-type': 'application/json; charset=UTF-8' };
     if (gz) { buf = zlib.gzipSync(buf); head['content-encoding'] = 'gzip'; }
-    entry.bytes = buf.length; head['content-length'] = buf.length; res.writeHead(200, head); res.end(buf);
+    entry.bytes = buf.length;
+    if (!chunked) { head['content-length'] = buf.length; res.writeHead(200, head); res.end(buf); return; }
+    res.writeHead(200, head);
+    const half = Math.max(1, buf.length >> 1); res.write(buf.subarray(0, half));
+    if (cutNext === rpc) { cutNext = null; entry.cut = true; setTimeout(() => req.socket.destroy(), 20); return; }
+    setImmediate(() => { res.write(buf.subarray(half)); setImmediate(() => res.end()); });
   });
 });
 server.on('secureConnection', s => { s.__id = ++conns; });
@@ -214,6 +222,36 @@ server.on('secureConnection', s => { s.__id = ++conns; });
   const slowAgent = new Wire.WireAgent({ idleMs: 200, agentOptions: { ca: CERT } });
   const late = await new Promise((ok, no) => https.get({ host: 'localhost', port: PORT, path: '/slow', agent: slowAgent }, r => { let t = ''; r.on('data', c => { t += c; }); r.on('end', () => ok(t)); }).on('error', no));
   assert.equal(late, 'late', 'a slow answer arrives'); slowAgent.destroy();
+
+  // 7. WIREWHOLE: answers in chunks
+  chunked = true;
+  const within = (p, what) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('hung: ' + what)), 8000).unref())]);
+  for (let i = 0; i < 139; i++) put('Charm_Nest_Sheets', 'm' + i, Object.assign({}, sheet, { n: i }));
+  for (let round = 0; round < 3; round++) {
+    const many = await within(Promise.allSettled(Array.from({ length: 139 }, (_, i) => fs.collection('Charm_Nest_Sheets').doc('m' + i).get())), '139 reads at once');
+    const bad = many.filter(x => x.status === 'rejected');
+    assert.equal(bad.length, 0, bad.length + ' of 139 reads at once failed: ' + (bad[0] && bad[0].reason && bad[0].reason.message));
+    many.forEach((x, i) => assert.deepEqual(x.value.data(), Object.assign({}, sheet, { n: i }), 'sheet m' + i + ' reads back exactly'));
+  }
+  const qs = await within(Promise.all(Array.from({ length: 80 }, () => fs.collection('Charm_Nest_Sets').where('runId', '==', 'r1').get())), '80 queries at once');
+  assert.ok(qs.every(x => x.size === 3), 'every query whole');
+  const ws = await within(Promise.all(Array.from({ length: 80 }, (_, i) => fs.collection('Charm_Nest_Sets').doc('w' + i).set({ i }))), '80 writes at once');
+  assert.equal(ws.length, 80); assert.equal(seen.filter(s => s.rpc === 'commit' && /\/w\d+$/.test(((s.body.writes || [])[0] || {}).update && s.body.writes[0].update.name || '')).length, 80, 'each write sent exactly once');
+  // (cut short: a read is asked again and is whole; a commit is told as failed, sent once)
+  for (const [rpc, ask] of [['batchGet', () => fs.collection('Charm_Nest_Sheets').doc('m7').get().then(d => assert.deepEqual(d.data(), Object.assign({}, sheet, { n: 7 })))], ['runQuery', () => fs.collection('Charm_Nest_Sets').where('runId', '==', 'r1').get().then(x => assert.equal(x.size, 3))]]) {
+    cutNext = rpc; const at = seen.length, rr = G.retries;
+    await within(ask(), rpc + ' cut short');
+    assert.deepEqual(seen.slice(at).map(s => s.rpc + (s.cut ? '!' : '')), [rpc + '!', rpc], rpc + ' cut short is asked again'); assert.equal(G.retries, rr + 1);
+  }
+  cutNext = 'commit'; const s7 = seen.length;
+  await within(assert.rejects(fs.collection('Charm_Nest_Sheets').doc('m7').update({ status: 'cut' }), 'a commit whose answer was cut short is told as failed'), 'commit cut short');
+  await new Promise(r => setTimeout(r, 300));
+  assert.deepEqual(seen.slice(s7).map(s => s.rpc + (s.cut ? '!' : '')), ['commit!'], 'the commit was not sent again');
+  // (canceled: an AbortError, at once, and not asked again)
+  const nfm = Wire.gaxFetchModule([SDKDIR]), ac = new AbortController(), g7 = G.retries;
+  const gone = nfm.default('https://localhost:' + PORT + '/slow', { method: 'GET', signal: ac.signal }); setTimeout(() => ac.abort(), 50);
+  await within(assert.rejects(gone, e => e.name === 'AbortError'), 'a canceled request'); assert.equal(G.retries, g7);
+  chunked = false;
 
   // 5. the meter
   await new Promise(r => setTimeout(r, 50));
