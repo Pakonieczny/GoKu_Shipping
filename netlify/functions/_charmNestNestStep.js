@@ -72,6 +72,14 @@ async function nestUnit(ctx) {
 async function nestCore(ctx) {
   const { db, run, runId } = ctx, now = Date.now();
   const [S, policy, sheets] = await Promise.all([Nest.readSettings(db), Nest.readPolicy(db), Nest.sheetsOfRun(db, runId)]);
+  /* REFILL (11 Dec 2026, Paul: "fix all of this without my input"; OLDROUND, _charmNestFinish.js): GF Draft 65 and 66 were marked full with 64 and 63 pieces on them; an out-of-date nest was then written
+     over each, leaving 42 and 40, a third of the gold empty, and the mark stood. Once, and only as that nest left them (the revision it wrote), drafts in no set: the mark comes off and the line fills them
+     again around the pieces they hold. No other sheet marked full is ever reopened (FULLAFTER5). */
+  for (const [id, rev] of [["d-30b2b717c263b4f0", 9], ["d-4e600859bbda55bb", 8]]) {
+    const r = sheets.find(x => x.id === id); if (!r || r.releaseFull !== true || r.draft !== true || r.setId || r.archived || r.processReady || num(r.laserDoneAt) > 0 || num(r.layoutRev) !== rev) continue;
+    const ans = await ctx.call({ op: "putSheet", sheet: { id, releaseFull: false, topup: null, noRoomRun: null, releaseWhy: null }, reopen: true }, `refill|${id}|${rev}`);
+    if (ans && ans.status < 400) r.releaseFull = false; else (ctx.say || console.log)(`[nest] ${r.fileBase || id} was not reopened: ${str(ans && ans.error, 200)}`);
+  }
   const oldHolds = sheets.filter(r => run.sheetHolds && run.sheetHolds[r.id] && !(run.sheetHoldRevs && run.sheetHoldRevs[r.id])).map(r => r.id);   // (HOLDTAKES: an old hold looks at every job of its sheet)
   let jobs = await Nest.jobsOfRun(db, runId, sheets, { sheetIds: oldHolds });   // (READCUT: the live jobs and each sheet's latest, not every nest the run ever asked)
   // (a hold is written onto the run record only when one changes: run.sheetHolds, which the driver saves with the record; a lifted hold is null, the save merges)
