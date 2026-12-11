@@ -367,7 +367,9 @@
     /* ONCEWHOLE (Paul, 22 Nov 2026: "One charm does not equal 11%... this is not the right answer"; RG Sheet 1 released with "12 different orders in a row had no room on it", 9 of them
        seated on it): a piece taken off to keep its order whole and oldest first (keepOrdersWhole: result.lifted, result.ordersWhole) FITTED; only what the search turned away counts */
     const fitted = new Set([...(Array.isArray(result.lifted) ? result.lifted : []), ...["lifted", "mates", "wholeMates", "behind"].flatMap(k => (result.ordersWhole && Array.isArray(result.ordersWhole[k]) ? result.ordersWhole[k] : []))].map(String));
-    const missed = (sh.rejects || []).map(idOfReject).filter(id => !untried.has(id) && !fitted.has(id)).map(id => (byId.get(id) ? String(key(byId.get(id))) : id)).filter(fits);
+    // (BACKLOG, 11 Dec 2026: a nest of many orders, one after another: an order turned away before a later one was seated is not "in a row" with the end: result.missedEarly)
+    const early = new Set((Array.isArray(result.missedEarly) ? result.missedEarly : []).map(String));
+    const missed = (sh.rejects || []).map(idOfReject).filter(id => !untried.has(id) && !fitted.has(id) && !early.has(id)).map(id => (byId.get(id) ? String(key(byId.get(id))) : id)).filter(fits);
     const run = placedNew ? [] : (Array.isArray(prevRun) ? prevRun.map(String) : []);
     for (const k of missed) if (!run.includes(k)) run.push(k);
     return run.slice(-20);

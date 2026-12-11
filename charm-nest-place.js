@@ -142,11 +142,22 @@
       const ids = r.poolIds || []; if (ids.length && ids.every(id => onSheet.has(id))) continue;
       const k = String(r.order.receiptId); if (!out.has(k)) out.set(k, r.spec && r.spec.material === "silver" ? "silver" : "gold");
     }
+    /* LINEWAITS (11 Dec 2026): a piece given to a Gold Filled / Sterling Silver sheet but not nested on it (it stands in the sheet's line, or was turned away) is on no sheet yet: its order waits too.
+       Such a piece is on the sheet's list, so the lines above read it as placed, and a set formed with an order's silver while its gold still stood in line. A sheet the laser has cut is not read. */
+    const line = new Set();
+    for (const p of sheets || []) {
+      if (!p || !FAST.includes(p.metal) || p.recalled || p.archived || num(p.laserDoneAt) > 0) continue;
+      const on = new Set((p.placements || []).map(x => x && x.id));
+      for (const c of p.charms || []) { if (!c || c.excluded || on.has(c.id)) continue; const k = orderOf(c); if (k && !out.has(k)) { out.set(k, p.metal); line.add(k); } }
+    }
+    if (line.size) out.inLine = line;   // (these hold only a sheet with a piece of the order NESTED on it: splitHolds)
     return out;
   }
   /** The free sheets that hold such an order, and every free sheet tied to them by shared orders (links: [{ ids: [sheet] }]). → Map sheet → [orderId]. */
   function splitHolds(free, waitingOf, links) {
-    const holds = new Map((free || []).map(p => [p, [...new Set((p.charms || []).map(orderOf).filter(k => waitingOf.has(k)))]]).filter(([, ks]) => ks.length));
+    // (LINEWAITS: an order known only by its pieces in a sheet's line holds a sheet it is nested on; a sheet is never held by the pieces that only stand in its own line)
+    const line = waitingOf.inLine, ordersOf = p => { const on = line ? new Set((p.placements || []).map(x => x && x.id)) : null; return [...new Set((p.charms || []).filter(c => { const k = orderOf(c); return waitingOf.has(k) && (!line || !line.has(k) || on.has(c.id)); }).map(orderOf))]; };
+    const holds = new Map((free || []).map(p => [p, ordersOf(p)]).filter(([, ks]) => ks.length));
     for (const g of links || []) if ((g.ids || []).some(x => holds.has(x))) { const ks = [...new Set(g.ids.flatMap(x => holds.get(x) || []))]; for (const x of g.ids) if (free.includes(x) && !holds.has(x)) holds.set(x, ks); }
     return holds;
   }
