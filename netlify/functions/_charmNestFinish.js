@@ -386,7 +386,22 @@ async function moveOn(X, rec, moving, why, unit) {
         target = v; part.push(...u);
       }
       if (target && part.length >= FILL_MIN) { H = H2; next = target; moving = part; }
-      else if (real(next) && moving.length > FILL_NEXT) next = null;   // (a new draft)
+      else if (real(next) && (moving.length > FILL_NEXT || waits(next) + moving.length > FILL_NEXT)) {
+        /* (SPAREFIRST, 11 Dec 2026: GF Draft 67's last 45 pieces went onto GF Draft 65, where 56 already waited, while GF Draft 66, half empty, stood still: the line looks past the last sheet only at the
+           oldest one still filling. What would be stacked on a crowded sheet goes to an open draft less than half filled that keeps the pairing rules, else to a new draft) */
+        const filled = v => { const on = new Set((v.placements || []).map(q => q && String(q.id))); return num(v.usablePt2) > 0 ? (v.charms || []).filter(c => c && on.has(String(c.id))).reduce((n, c) => n + num(c.areaPt2), 0) / num(v.usablePt2) : 1; };
+        const spare = H2.views().filter(v => real(v) && v.metal === rec.metal && v.sheetId !== rec.id && v.draft && !v.setId && !v.problem && (!v.runId || v.runId === rec.runId) && (v.placements || []).length && !H2.closed(v)
+          && waits(v) <= FILL_NEXT - FILL_MIN && filled(v) < 0.5).sort((x, y) => waits(x) - waits(y) || num(x.page) - num(y.page));
+        let took = null;
+        for (const v of spare) {
+          const p2 = [];
+          for (const u of by.values()) { const k = NP.orderKey(u[0]), oids = [...new Set(u.map(ord).filter(Boolean))];
+            if (waits(v) + p2.length + u.length <= FILL_NEXT && H2.rules.lineFits(v, oids, run, { skip }) && env.nospreadAdmitted(v, new Map([[k, u]])).has(k)) p2.push(...u); }
+          if (p2.length >= FILL_MIN) { took = { v, p2 }; break; }
+        }
+        if (took) { H = H2; next = took.v; moving = took.p2; }
+        else if (moving.length > FILL_NEXT || waits(next) >= FILL_NEXT) next = null;   // (a new draft)
+      }
     }
   }
   const ids = new Set(moving.map(c => String(c.id)));
