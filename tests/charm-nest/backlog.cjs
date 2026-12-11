@@ -111,9 +111,16 @@ async function drain(SH, pieces) {
     ok('2 · at most so many pieces a nest, whole orders', p6.input.seq.units.flat().length <= 6 && p6.feedWait.length === 24 - p6.input.seq.units.flat().length, p6.input.seq.units);
     backlog(); SH = seedWorld('gold', pieces); const lastOrder = pieces[0].order; put(SH, { feedLast: pieces.filter(x => x.order === lastOrder).map(x => x.id), contentRev: 2, charms: rec(SH).charms.map(c => Object.assign({}, c, { order: ord(c.id) })) });
     const pl = await prepared(SH, 'auto'); ok('2 · NOBLOCK: an order that could not move on is tried last', ord(pl.input.seq.units[pl.input.seq.units.length - 1][0]) === lastOrder && ord(pl.input.seq.units[0][0]) !== lastOrder, pl.input.seq.units.map(u => ord(u[0])));
-    for (const [why, patch, metal] of [['a released sheet', { releaseFull: true }], ['a sheet of a set', { draft: false, setId: 's1' }], ['an approved sheet', { approvedAt: 5 }], ['a sheet that promised its charms stay', { appendOnly: true }], ['a 10K sheet', {}, 'gold10k'], ['a Rose Gold sheet', {}, 'rose']]) {
+    for (const [why, patch, metal] of [['a released sheet', { releaseFull: true }], ['a sheet of a set', { draft: false, setId: 's1' }], ['an approved sheet', { approvedAt: 5 }], ['a 10K sheet', {}, 'gold10k'], ['a Rose Gold sheet', {}, 'rose']]) {
       const S2 = seedWorld(metal || 'gold', pieces, { rec: patch }); let q = null; try { q = await prepared(S2, 'auto'); } catch (e) { q = { error: e.message }; }
       ok(`2 · ${why} is nested as before`, !!q && !(q.input && q.input.seq), q && q.input && q.input.seq);
+    }
+    {
+      // a draft that promised its charms stay (appendOnly: every draft the line moved on to) takes the line too, and moves none of them
+      const PA = makePieces(14, 1, 3), A = seedWorld('gold', PA); backlog({ ms: 10 * 60000, pieces: 5 }); write(A, await cloudNest(A, false)); put(A, { appendOnly: true, intakeAppend: true }); const was = rec(A).placements.length;
+      const pa = await prepared(A, 'auto'); ok('2 · a draft that promised its charms stay takes a long line too, and never makes room by moving one', !!pa.input.seq && Slot.unpackJob(pa.input.job).unjam === false, pa.input && pa.input.seq);
+      backlog({ ms: 10 * 60000 }); const da = await drain(A, PA); ok('2 · ... and every charm on it stays where it was, the rest seated, every layout passes the check', was > 0 && da.placed.length === 14 && !da.moved && !da.bad.length && !da.split.length && da.nests === 1, { was, placed: da.placed.length, moved: da.moved, bad: da.bad, nests: da.nests });
+      backlog();
     }
     SH = seedWorld('gold', makePieces(3, 1, 5)); const few = await prepared(SH, 'auto'); ok('2 · a short line (two orders) is nested one order at a time, as before', !few.input.seq, few.input.seq);
     SH = seedWorld('gold', pieces); const fr = await prepared(SH, 'fresh'); ok("2 · a person's Nest is as before", !fr.input.seq);
