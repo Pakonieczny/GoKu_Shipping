@@ -29,6 +29,28 @@ async function finishedNest(db, s, t) {
   return d && String(d.status || d.state || "") === "done" && (d.result || d.best) ? id : null;
 }
 
+/* RETAKE (11 Dec 2026): a nest its writer is done with is taken again, as a nest that just ended is, when what it left can be put right:
+     unwritten  the writer only drew the sheet's picture in its place (WANTWHOLE, _charmNestFinishOps.js): a layout with more of the sheet's pieces was made and never written;
+     jammed     a Gold Filled / Sterling Silver draft whose nest turned pieces away that are still on it, with other orders waiting behind them: nothing on it changed, so no nest of it is ever asked
+                again. Its writer moves them on, or puts them last in line, and asks the next nest (S8); asked again after half an hour at the soonest.
+   Only a nest of the sheet exactly as it is now, and one that keeps every piece the sheet has placed (keepsLayout). → the nest's id, or null */
+const keepsLayout = (s, j) => {
+  const r = j && (j.result || j.best); if (!s || !r || !Array.isArray(r.placements) || num(j.layoutBase) !== num(s.layoutRev) || num(j.contentBase) !== num(s.contentRev)) return false;
+  const on = new Set(r.placements.map(p => p && String(p.id))); return (s.placements || []).every(p => !p || on.has(String(p.id)));
+};
+async function retakeNest(db, s, t, now) {
+  const ld = t && t.lastDone, nj = s && s.nestJob && typeof s.nestJob === "object" ? s.nestJob : null, id = nj ? String(nj.jobId || nj.id || "") : "";
+  if (!ld || !id || ld.nestJobId !== id || midway(t) || num(s.roseCutAt) > 0 || num(s.laserDoneAt) > 0) return null;
+  const placed = new Set((s.placements || []).map(p => p && String(p.id))), open = new Set((s.charms || []).filter(c => c && !c.excluded && !placed.has(String(c.id))).map(c => String(c.id)));
+  if (!open.size || !placed.size) return null;
+  const idOf = r => String(r && typeof r === "object" ? r.id : r), unwritten = ld.outcome === "skipped" && /^its picture was drawn again/.test(String(ld.why || ""));
+  const jammed = !!s.draft && !s.releaseFull && !s.problem && s.endedBy !== "stopped" && ["gold", "silver"].includes(s.metal) && now - num(ld.at) > REASK_MS && (s.rejects || []).some(r => open.has(idOf(r))) && (s.feedWait || []).some(x => open.has(String(x)));
+  if (!unwritten && !jammed) return null;
+  const js = await db.collection(JOBS).doc(id).get(), j = js.exists ? js.data() || {} : null;
+  if (!j || String(j.status || j.state || "") !== "done" || !keepsLayout(s, j)) return null;
+  return jammed || (j.result || j.best).placements.length > placed.size ? id : null;
+}
+
 async function driveUnit(ctx) {
   const { db, runId } = ctx, now = Date.now(), say = ctx.log || (() => {});
   const sheets = (ctx.sheets || []).filter(s => s && s.id && !s.archived && !(num(s.laserDoneAt) > 0));
@@ -41,6 +63,12 @@ async function driveUnit(ctx) {
     if (t && Lease.held(t, now)) continue;   // (its writer is at work, or was just started)
     const nest = await finishedNest(db, s, t), owed = num(s.filesOwed) > 0 || num(s.artOwed) > 0, going = midway(t);   // (TWOEDITS: a front edit the sheet's files do not show yet is owed, whatever the other mark says)
     const ld = t && t.lastDone, picture = !owed && !nest && !going && num(s.pictureOwed) > 0;
+    const again = owed || nest || going ? null : await retakeNest(db, s, t, now);
+    if (again) {
+      const r = await ctx.call({ op: "finishSheet", id: s.id, start: true, reason: "nest", nestJobId: again, retake: true }, ["files", runId, s.id, "retake", again, num(s.layoutRev), num(s.contentRev), num(ld && ld.at)].join("|"));
+      if (r && r.status < 400 && r.ok) { started++; asked.push(s.id); say(`[drive] files: ${s.fileBase || s.id}: its last nest is taken again`); } else if (r && r.status >= 400) say(`[drive] files: ${s.fileBase || s.id}: ${r.error || r.status}`);
+      continue;
+    }
     if (!owed && !nest && !going && !picture) continue;
     /* (SHIPPEDSTAYS: the sheet's picture alone is drawn again, its shipped pieces grey with a red outline; its files are not touched. One that could not be drawn is asked again after half an hour) */
     if (picture) {
@@ -82,4 +110,4 @@ async function tickWhy(db, runId, now) {
   return q.docs.some(d => { const t = d.data() || {}; return Lease.stale(t, now) || (midway(t) && !Lease.held(t, now)); }) ? "a sheet's files task went quiet" : null;
 }
 
-module.exports = { driveUnit, tickWhy, finishedNest, MAX_START, REASK_MS };
+module.exports = { driveUnit, tickWhy, finishedNest, retakeNest, keepsLayout, MAX_START, REASK_MS };

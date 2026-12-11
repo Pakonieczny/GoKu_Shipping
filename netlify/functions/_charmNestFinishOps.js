@@ -53,7 +53,10 @@ function install(L) {
       if (!can.ok) return { error: can.why, status: 409, notCloud: true };
       const picture = marked() && b.picture === true && !nestJobId;   // (SHIPPEDSTAYS: its picture alone: no file is asked for)
       const owed = picture ? num(s.filesOwed) : b.again === true || !(num(s.filesOwed) > 0) ? now : num(s.filesOwed);
-      const want = { reason, ...(picture ? { picture: num(s.pictureOwed) || now } : {}), nestJobId: picture ? null : nestJobId || (t.want && t.want.nestJobId && !(t.lastDone && t.lastDone.nestJobId === t.want.nestJobId) ? t.want.nestJobId : null), at: now, by, owedAt: owed };
+      /* WANTWHOLE (11 Dec 2026: 6 pieces that fitted on GF Dec 2 Set-2 Sheet-6 were never on it): the ask is merged onto the task, so a picture asked hours before stayed on
+         the ask of a nest and the writer drew the picture in its place. Every mark is said in every ask, null when it is not asked (startWriter below too). */
+      const retake = !!marked() && b.retake === true && !!nestJobId && !picture;   // (RETAKE, _charmNestFinishLane.js)
+      const want = { reason, picture: picture ? num(s.pictureOwed) || now : null, retake: retake || null, nestJobId: picture ? null : nestJobId || (t.want && t.want.nestJobId && !(t.lastDone && t.lastDone.nestJobId === t.want.nestJobId) ? t.want.nestJobId : null), at: now, by, owedAt: owed };
       const requests = (Array.isArray(t.requests) ? t.requests : []).concat([{ at: now, by, reason, ...(nestJobId ? { nestJobId } : {}), cloud: !!marked() }]).slice(-20);
       if (owed !== num(s.filesOwed)) tx.set(sref, { filesOwed: owed, updatedAt: FV.serverTimestamp() }, { merge: true });
       tx.set(tref, { sheetId: id, runId: s.runId || null, sheetName: str(s.fileBase, 120) || null, metal: s.metal || null, want, requests, wantAt: now }, { merge: true });
@@ -183,7 +186,10 @@ function install(L) {
         }
       }
       // (a piece taken off on purpose (held, cancelled, replaced) or already made stays where it is: the take-off or the commit owns it)
-      going = going.filter(c => { const r = rows.get(String(c.poolId)); return r && !["abandoned", "superseded", "committed", "engraved", "labelled"].includes(String(r.state || "")) && !(num(r.heldAt) > 0) && !(num(r.removedAt) > 0); });
+      /* ENGRAVEDMOVES (11 Dec 2026: one approved piece with no room held 495 Gold Filled pieces behind it): "engraved" says the piece's engraving was approved and its file written, not that it
+         was made (GATHER, _charmNestPlaceOp.js), and an engraving may be approved before its piece has a place (ENGPRE). Such a piece moves on as any other, its approved engraving with it
+         (CARRYBACKS below). Committed and labelled pieces stay. */
+      going = going.filter(c => { const r = rows.get(String(c.poolId)); return r && !["abandoned", "superseded", "committed", "labelled"].includes(String(r.state || "")) && !(num(r.heldAt) > 0) && !(num(r.removedAt) > 0); });
       if (!going.length) return { ok: true, id, moved: 0, already: true };
       const gIds = new Set(going.map(c => String(c.id))), gPool = new Set(going.map(c => String(c.poolId)));
       const moving = going.map(c => { const x = require("./_charmNestPlacement").fullSize(Object.assign({}, c, { pinned: null, metal: f.metal })); delete x.arrivalPin; return x; });
@@ -226,7 +232,7 @@ async function kickWriter(sheetId, nonce) {
 async function startWriter(db, sheetId, w) {
   try {
     const now = Date.now(), ref = db.collection(FINISH).doc(String(sheetId)), Lease = require("./_charmNestLease");
-    await ref.set({ sheetId: String(sheetId), runId: w.runId || null, want: { reason: w.reason, nestJobId: w.nestJobId || null, at: now, by: "Cloud", owedAt: now }, wantAt: now }, { merge: true });
+    await ref.set({ sheetId: String(sheetId), runId: w.runId || null, want: { reason: w.reason, picture: null, retake: null, nestJobId: w.nestJobId || null, at: now, by: "Cloud", owedAt: now }, wantAt: now }, { merge: true });
     const got = await Lease.dispatch(db, ref, "finish:" + w.reason, { heartbeat: true }); if (got && got.nonce) await kickWriter(String(sheetId), got.nonce);
   } catch (e) { console.warn("[finish] not started at once:", sheetId, e && e.message); }
 }

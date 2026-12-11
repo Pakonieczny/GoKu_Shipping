@@ -79,6 +79,12 @@ function protectedOf(rec, saved, word) {
    Sterling Silver sheet is nested as before NQ: the pieces already on it stay where they lie and the new ones are placed around them. (The list is kept, empty, so the code above reads as it did.) */
 const WHOLE_METALS = [];
 /** Whether the cloud lays this sheet out whole (see NQ above). */
+/** NOBLOCK (_charmNestFinish.js lastInLine): the orders a sheet's nests try only after every other waiting one: they have no room on it and could not move on. → Set of order numbers */
+const orderNo = c => String((c && c.order) || "").split("/")[0];
+function lastOrders(rec) {
+  const ids = new Set((Array.isArray(rec && rec.feedLast) ? rec.feedLast : []).map(String));
+  return ids.size ? new Set((rec.charms || []).filter(c => c && ids.has(String(c.id))).map(orderNo).filter(Boolean)) : new Set();
+}
 function wholeOf(rec) {
   if (!rec || !WHOLE_METALS.includes(rec.metal)) return false;
   if (rec.roseCutAt || num(rec.laserDoneAt) > 0 || rec.releaseFull || num(rec.committedAt) > 0 || rec.approvedAt) return false;
@@ -146,11 +152,13 @@ async function prepare(ctx) {
      nested together in one nest around the pieces already placed (which stay where they lie), never one at a time: a released sheet passes waiting pieces on (feedNext), which would
      split those orders off the sheet */
   const released = !!rec.releaseFull;
+  const last = lastOrders(rec), isLast = c => (last.has(orderNo(c)) ? 1 : 0);   // (NOBLOCK)
+  if (last.size) env.turnOrder = (sh, it) => { const by = NestPlan.turnOrder(sh, it, env); return (a, b) => isLast(a) - isLast(b) || by(a, b); };
   let items = whole || released ? all : NestPlan.feedTurn(view, all, env);
   /* ONEPIECE (Paul, 21 Nov 2026: "they go on one piece at a time"): every nest places exactly ONE waiting piece next to the pieces already on the sheet (they stay where they lie); the others
      wait for the next nests, one at a time (feedWait). One piece is a search of seconds: no nest ever runs out of time or loses its work. A piece of an order already on the sheet goes first. */
   { const placedIds = new Set((view.placements || []).map(p => String(p.id))), key = c => String((c && c.order) || "").split("/")[0], onSheet = new Set(all.filter(c => placedIds.has(String(c.id))).map(key));
-    const waiting = items.filter(c => !placedIds.has(String(c.id))).map((c, i) => [c, i]).sort((a, b) => (onSheet.has(key(b[0])) ? 1 : 0) - (onSheet.has(key(a[0])) ? 1 : 0) || a[1] - b[1]).map(x => x[0]);
+    const waiting = items.filter(c => !placedIds.has(String(c.id))).map((c, i) => [c, i]).sort((a, b) => isLast(a[0]) - isLast(b[0]) || (onSheet.has(key(b[0])) ? 1 : 0) - (onSheet.has(key(a[0])) ? 1 : 0) || a[1] - b[1]).map(x => x[0]);
     if (!whole && !released && waiting.length > 1) {
       /* PAIRTOGETHER (Paul, 22 Nov 2026: "why are earrings only nesting a single piece"; the Dachshund pair 4243337038 was split, its Right on GF Draft 3 and its Left alone on a new
          draft): the unit of a nest is ONE ORDER, never one piece: the first waiting piece and every other waiting piece of its order (a pair's two earrings, every piece of a
@@ -501,4 +509,4 @@ async function handler(body, deps) {
   return { statusCode: 200, body: JSON.stringify(out).slice(0, 800) };
 }
 
-module.exports = { handler, run, prepare, search, finishCheck, protectedOf, wholeOf, wholePick, WHOLE_METALS, packBits, unpackBits, packJob, unpackJob, loadInput, BUDGET_MS };
+module.exports = { handler, run, prepare, search, finishCheck, protectedOf, wholeOf, lastOrders, wholePick, WHOLE_METALS, packBits, unpackBits, packJob, unpackJob, loadInput, BUDGET_MS };

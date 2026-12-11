@@ -166,7 +166,8 @@ STEP.S0 = async X => {
   if (rec) X.seen = { layoutRev: num(rec.layoutRev), contentRev: num(rec.contentRev), owedAt: num(rec.filesOwed) };
   if (!rec || rec.archived) throw new Stop("skipped", "The sheet is no longer in the Library: no files were written");
   if (num(rec.laserDoneAt) > 0) throw new Stop("skipped", `${rec.fileBase || "This sheet"} has been cut on the laser: its files are not written again`);
-  if (num(want.picture) > 0 && !(num(rec.filesOwed) > 0)) { await pictureOnly(X, rec); throw new Stop("skipped", "its picture was drawn again: its shipped pieces are marked; its files were not touched"); }   // (SHIPPEDSTAYS)
+  // (WANTWHOLE: an ask that names a nest is for that nest, whatever an older ask for the picture left on it)
+  if (num(want.picture) > 0 && !want.nestJobId && !(num(rec.filesOwed) > 0)) { await pictureOnly(X, rec); throw new Stop("skipped", "its picture was drawn again: its shipped pieces are marked; its files were not touched"); }   // (SHIPPEDSTAYS)
   // (a Rose Gold, 10K or 14K sheet whose green-line cut is recorded is never laid out by a nest: what it owes is its files as the record has its pieces now (one was taken off, one was made again in its place), every
   //  other piece where it lies; its line, its physical sheet and its leftover are not touched)
   // what the sheet's own files show, against its layout now (NOREWRITE, FILESCURRENT below); a piece whose own drawing changed in the Charm Editor (CESAVE: artOwed) is a change of it
@@ -196,11 +197,13 @@ STEP.S0 = async X => {
     throw new Stop("skipped", `${rec.fileBase || "This sheet"}'s green-line cut is recorded and its files show its layout: nothing is written again`);
   }
   let nest = null;
-  if (!rec.roseCutAt && want.nestJobId && !(task.lastDone && task.lastDone.nestJobId === String(want.nestJobId))) {
+  // (RETAKE, _charmNestFinishLane.js: the lane asks for a nest already taken to be taken again, once: an ask older than the task's last end is spent)
+  const retake = want.retake === true && num(want.at) > num(task.lastDone && task.lastDone.at);
+  if (!rec.roseCutAt && want.nestJobId && (retake || !(task.lastDone && task.lastDone.nestJobId === String(want.nestJobId)))) {
     const js = await db.collection(JOBS).doc(String(want.nestJobId)).get(), j = js.exists ? js.data() || {} : null;
     const st = j ? String(j.status || j.state || "") : "";
     if (j && st !== "done" && !["error", "stopped", "superseded"].includes(st)) throw new Stop("waiting", `the nest ${want.nestJobId} has not ended: its files wait for it`);
-    const result = j && st === "done" ? j.result || j.best || null : null;
+    const result = j && st === "done" && (!retake || require("./_charmNestFinishLane").keepsLayout(rec, j)) ? j.result || j.best || null : null;
     if (result && Array.isArray(result.placements)) {
       const base = j.layoutRev != null ? num(j.layoutRev) : j.input && j.input.layoutRev != null ? num(j.input.layoutRev) : null;
       if (base != null && base !== num(rec.layoutRev)) throw new Stop("superseded", `the nest ${want.nestJobId} was made for layout ${base}; the sheet is at ${num(rec.layoutRev)} now: it is not written`);
@@ -543,6 +546,19 @@ STEP.S7 = async X => {
 /** S8 (build step 7b, C4): once the files are written, what finishNest did after its save: (b) what the nest turned away goes on to the next sheet (overflowToNextSheet), (c) the later
  *  orders waiting their turn get it (feedOn), (d) the oldest order that cannot fit on an empty sheet is cut in two, or stops the run with those words. Each write is the writer's own
  *  fenced call under this job's unit, so a replay is written once. Only a nest's write moves pieces on: a sheet written as it stands keeps what it has. */
+/* NOBLOCK (11 Dec 2026: a Gold Filled draft stood still with 495 pieces waiting): a nest tries one order (ONEPIECE), the oldest waiting. One that has no room AND cannot move on was tried again by every nest, and since nothing
+   changed on the sheet its next nest was the very same ask, so every order behind it stopped for good. Such an order goes last in line (rec.feedLast: charm ids): the nest tries the others first
+   (_charmNestNestSlot.js), and the ask is a new one (_charmNestNest.js inputKeyOf). Nothing else of the sheet changes. → how many pieces were put last (0: none, or they were last already) */
+async function lastInLine(X, rec, moving) {
+  const now = await readSheet(X.db, X.sheetId); if (!now || num(now.layoutRev) !== num(rec.layoutRev) || num(now.contentRev) !== num(rec.contentRev)) return 0;
+  const placed = new Set((now.placements || []).map(p => p && String(p.id))), here = new Set((now.charms || []).filter(c => c && !c.excluded && !placed.has(String(c.id))).map(c => String(c.id)));
+  const had = (Array.isArray(now.feedLast) ? now.feedLast : []).map(String).filter(id => here.has(id)), stuck = moving.map(c => String(c.id)).filter(id => here.has(id) && !had.includes(id));
+  if (!stuck.length) return 0;
+  const r = await X.call({ op: "putSheet", sheet: { id: rec.id, feedLast: had.concat(stuck).slice(-200) }, contentBase: num(rec.contentRev) }, "feed-last");
+  if (!r || r.status >= 400) { X.notes.push("the pieces that could not move on were not put last in line: " + ((r && r.error) || "no answer")); return 0; }
+  return stuck.length;
+}
+
 STEP.S8 = async X => {
   const { db } = X, job = X.task.job, end = async why => { await endJob(X, "done", [job.doneWhy || "written", why].filter(Boolean).join(" · ")); return "end"; };
   if (!job.nestJobId) {
@@ -586,6 +602,7 @@ STEP.S8 = async X => {
   if (plan.kind === "move") {
     const r = await moveOn(X, rec, plan.moving, `turned away by ${name}'s nest`);   // (b)
     if (r && r.ok && r.moved) said.push(`${r.moved} piece(s) moved on to ${r.to.name || "a new draft"}`);
+    else if (r && !r.conflict && feed.act === "nest") { const n = await lastInLine(X, rec, plan.moving); if (n) said.push(`${n} piece(s) that could not move on wait last in line`); }
   }
   // (c) feedOn: the later orders waiting their turn on this sheet get it, once
   if (feed.act === "nest" || feed.act === "pass+nest") {

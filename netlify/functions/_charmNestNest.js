@@ -214,7 +214,7 @@ function inputKeyOf(rec, rows, S, plate, mode) {
   const pieces = charms.map(c => { const r = rows.get(c[2]); return r ? [c[2], num(r.frontAt), num(r.orderDate), r.artEdit ? [num(r.artEdit.front), num(r.artEdit.back)] : null, String(r.charmHash || ""), String(r.sku || ""), String(r.size || "")] : [c[2]]; });
   return sha(JSON.stringify([1, mode || "auto", rec.metal, [+st.wPt.toFixed(3), +st.hPt.toFixed(3)], plate.roseStock ? [plate.roseStock.id, plate.roseStock.revision, sha(plate.roseStock.profileJson || "", 12)] : null,
     [set.clearancePt, set.insetPt, set.maxFill, cornerPt(S, rec), set.angleStep, set.budgetS, set.silhouetteRes, set.minPt, set.nospread || "on", set.nospreadMargin == null ? null : set.nospreadMargin],
-    sha(String(rec.roseProtectedJson || "") + "|" + String(rec.rosePlanJson || ""), 12), rec.topup || null, charms, pieces]), 32);
+    sha(String(rec.roseProtectedJson || "") + "|" + String(rec.rosePlanJson || ""), 12), rec.topup || null, charms, pieces].concat(Array.isArray(rec.feedLast) && rec.feedLast.length ? [["last", rec.feedLast.map(String).sort()]] : [])), 32);   // (NOBLOCK: the orders put last in line; a sheet with none has the key it had)
 }
 
 /** Why a sheet cannot be nested at all, in words, or "". */
