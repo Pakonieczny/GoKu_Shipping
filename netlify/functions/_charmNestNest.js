@@ -358,7 +358,8 @@ async function kickDriver(db, by, o = {}) {
   try {
     const dv = await db.collection(OPEN).doc("drive").get(), d = dv.exists ? dv.data() || {} : null;
     if (!d || (d.mode !== "standby" && d.mode !== "on")) return { off: true };
-    const got = await Lease.dispatch(db, db.collection("Charm_Nest_Drive").doc("lease"), "task:" + str(by, 40), { heartbeat: true });
+    const got = await Lease.dispatch(db, db.collection("Charm_Nest_Drive").doc("lease"), "task:" + str(by, 40), { heartbeat: true, skipIf: require("./_charmNestDrive").sleeping });   // (NIGHTSLEEP: not while the driver sleeps)
+    if (got && got.skipped) return { night: true };
     if (!got || !got.nonce) return { queued: true };
     if (typeof o.kick === "function") await o.kick(got.nonce); else await require("./_charmNestDrive").kick(got.nonce);
     return { dispatched: true };

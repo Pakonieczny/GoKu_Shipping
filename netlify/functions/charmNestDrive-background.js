@@ -38,7 +38,7 @@ exports.handler = async (event) => {
     out = await Drive.pass({ db, Lib: { call: Lib.call, cloudOps: Lib.cloudOps }, worldSoon: Lib.worldSoon, nonce, budgetMs: 12 * 60000, log: t => console.log(t), steps: Steps.steps, passItems: Steps.passItems, shadow: Steps.shadow });
     console.log("[drive] pass", JSON.stringify(out).slice(0, 800));
   } catch (e) { console.error("[drive] pass failed:", (e && e.message) || e); }
-  // (work is left, or a change was asked while it ran: the next pass, at once)
-  if (out && out.again) { const next = await Lease.dispatch(db, db.collection("Charm_Nest_Drive").doc("lease"), "again", { heartbeat: true }).catch(() => null); if (next && next.nonce) await Drive.kick(next.nonce); }
+  // (work is left, or a change was asked while it ran: the next pass, at once; NIGHTSLEEP: not while the driver sleeps, the hour's pass takes it up)
+  if (out && out.again) { const next = await Lease.dispatch(db, db.collection("Charm_Nest_Drive").doc("lease"), "again", { heartbeat: true, skipIf: Drive.sleeping }).catch(() => null); if (next && next.nonce) await Drive.kick(next.nonce); }
   return { statusCode: 200, body: out && out.ok ? "passed" : "not passed" };
 };

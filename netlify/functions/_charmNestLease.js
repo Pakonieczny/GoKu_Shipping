@@ -30,12 +30,16 @@ function held(d, now) {
 }
 const stale = (d, now) => !!(d && d.nonce && (d.state === "dispatched" || d.state === "running") && !held(d, now));
 
+/* NIGHTSLEEP (Paul, 11 Dec 2026): o.skipIf(lease, now) true → nothing is written and no nonce is given ({ skipped: true }): the driver's routine wake-ups at night.
+   o.person → the lease keeps personAt (a person's press): the driver stays awake a while after it, day rules. Both optional: every other caller is unchanged. */
 async function dispatch(db, ref, by, o = {}) {
   const now = Date.now(), nonce = crypto.randomBytes(12).toString("hex");
   return db.runTransaction(async tx => {
     const s = await tx.get(ref), d = s.exists ? s.data() || {} : {};
-    if (held(d, now)) { tx.set(ref, { again: true, againBy: String(by || "").slice(0, 60), againAt: now }, { merge: true }); return { ok: true, queued: true, state: d.state }; }
-    tx.set(ref, { nonce, state: "dispatched", at: now, by: String(by || "").slice(0, 60), again: false, startedAt: null, beatAt: null, endedAt: null, error: null, heartbeat: !!o.heartbeat, ...(stale(d, now) ? { tookFrom: { nonce: d.nonce, state: d.state, at: +d.at || 0 } } : {}) }, { merge: true });
+    if (typeof o.skipIf === "function" && o.skipIf(d, now)) return { ok: true, skipped: true, state: d.state };
+    const person = o.person ? { personAt: now } : {};
+    if (held(d, now)) { tx.set(ref, { again: true, againBy: String(by || "").slice(0, 60), againAt: now, ...person }, { merge: true }); return { ok: true, queued: true, state: d.state }; }
+    tx.set(ref, { nonce, state: "dispatched", at: now, by: String(by || "").slice(0, 60), again: false, startedAt: null, beatAt: null, endedAt: null, error: null, heartbeat: !!o.heartbeat, ...person, ...(stale(d, now) ? { tookFrom: { nonce: d.nonce, state: d.state, at: +d.at || 0 } } : {}) }, { merge: true });
     return { ok: true, nonce };
   });
 }

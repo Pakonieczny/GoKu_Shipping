@@ -637,7 +637,7 @@ async function tick(env) {
     /* TICKLEAN (Paul, 8 Dec 2026: the bill): the look at the sheet writers' tasks reads one record per sheet of the run (~135), every minute. A task counts as quiet only after
        2 to 14 minutes (Lease.held), and every pass looks at them itself (the files lane), so in the live cloud the tick looks every FINISH_LOOK_MS; a look that finds one quiet
        keeps looking every minute until none is. */
-    if (cloudCarries && cloudSteps.includes("files") && finishLookDue(now)) { const w = await require("./_charmNestFinishLane").tickWhy(db, runId, now).catch(() => null); out.reads++; if (w) why.push(w); else FINISH_LOOK.at = now; }   // (build step 7a: a sheet writer's task that went quiet)
+    if (cloudCarries && cloudSteps.includes("files") && finishLookDue(now, L)) { const w = await require("./_charmNestFinishLane").tickWhy(db, runId, now).catch(() => null); out.reads++; if (w) why.push(w); if (!w || sleeping(L, now)) FINISH_LOOK.at = now; }   // (NIGHTSLEEP: asleep, the look is hourly even when it finds one)   // (build step 7a: a sheet writer's task that went quiet)
     // (build step 8, C5: a run the cloud parked at the checkpoint step keeps placing new orders: a new world is a reason to look)
     if (run.status === "stopped" && run.stopKind === "parked" && run.step === "checkpoint" && (owned.includes("pool") || owned.includes("nest")) && ms(W.at) > num(S.seenWorldAt)) why.push("new orders for a parked run");
     if (cloudCarries || !carrier) {
@@ -674,7 +674,10 @@ async function tick(env) {
   /* NIGHTQUIET (Paul, 25 Nov 2026: "Why do you need to do the same reads at night time let's say between 9pm to 7am … nobody's really working"): from 9 PM to 7 AM (Toronto) the minute's
      look still runs (it is a dozen reads and keeps the cloud's carrier alive), but a pass for the run's routine work starts at most every NIGHT_GAP_MS; whatever a person waits on (a press,
      a request, a label, a release) starts one at once, as by day. A pass that asks for the next one itself goes on as always. */
-  if (nightNow(now) && !why.some(w => NIGHT_URGENT.test(w)) && now - Math.max(num(L.at), num(L.startedAt)) < NIGHT_GAP_MS) { out.night = true; return out; }
+  /* NIGHTSLEEP (Paul, 11 Dec 2026: "at night time we don't have to do much … the absolute minimum just to keep the system primed and ready"): 9 PM to 6:15 AM the routine pass waits an
+     hour (NIGHT_GAP_MS), and nothing routine wakes it between (a pass's "again", a world build, a task's end: sleeping() in their dispatch). A person's press is answered at once and
+     keeps the driver awake, day rules, for AWAKE_MS after it (personAt, on the lease this tick has read already). */
+  if (sleeping(L, now) && !why.some(w => NIGHT_URGENT.test(w)) && now - Math.max(num(L.at), num(L.startedAt)) < NIGHT_GAP_MS) { out.night = true; return out; }
   /* IDLEWAIT (Paul, 25 Nov 2026: "be clever about when and how things get used"): the last pass ended WAITING (a nest running, the world's next build, a take-off) and the only reason now
      is that the run is running. Whatever ends such a wait wakes the driver itself (a nest's end and a sheet writer's: kickDriver / driveSoon("task"); a world build: driveSoon("world"); a
      person's press: DRIVE_TRIGGERS), so the minute's look does not start a pass only to find it still waiting: one every WAIT_GAP_MS all the same, the net under a kick that was lost. */
@@ -689,17 +692,27 @@ async function tick(env) {
 const FINISH_LOOK = { at: 0 }, FINISH_LOOK_MS = 3 * 60000;
 /* (CLOUDRUN: the live cloud is Netlify's Lambda or the Cloud Run service, K_SERVICE being set by Cloud Run itself; a test sets none of them) */
 const liveCloud = () => !!(process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NETLIFY || process.env.K_SERVICE);
-function finishLookDue(now) { if (!liveCloud()) return true; return now - FINISH_LOOK.at >= FINISH_LOOK_MS; }
-/** NIGHTQUIET: 9 PM to 7 AM in Toronto, when nobody works; what a person waits on is never held back. */
-const WAIT_GAP_MS = 5 * 60000, NIGHT_GAP_MS = 15 * 60000, NIGHT_URGENT = /press waits|request waits|request is under way|label ask|asked again|change of mode|lift|release|a take-off waits|cancel was recorded|engraving file/i;
+function finishLookDue(now, L) { if (!liveCloud()) return true; return now - FINISH_LOOK.at >= (sleeping(L, now) ? NIGHT_GAP_MS : FINISH_LOOK_MS); }
+/** NIGHTQUIET / NIGHTSLEEP: 9 PM to 6:15 AM in Toronto, when nobody works (the day's first passes and world builds, from 6:15, have it ready by 6:30); what a person waits on is never
+    held back. ("asked again" is no longer a reason at night by itself: a person's press keeps the driver awake, personAt; the cron's own "again" waits like the rest.) */
+const WAIT_GAP_MS = 5 * 60000, NIGHT_GAP_MS = 60 * 60000, AWAKE_MS = 30 * 60000, NIGHT_URGENT = /press waits|request waits|request is under way|label ask|change of mode|lift|release|a take-off waits|cancel was recorded|engraving file/i;
+const NIGHT_END_MIN = 6 * 60 + 15, NIGHT_START_MIN = 21 * 60;
 function nightNow(t) { const f = String(process.env.CN_NIGHT || "").toLowerCase(); if (f === "on" || f === "off") return f === "on";   // (CN_NIGHT=on|off: a test, or the owner, decides)
   if (!liveCloud()) return false;   // (only the live cloud keeps quiet at night: a test runs the same at any hour)
-  try { const h = +new Intl.DateTimeFormat("en-CA", { timeZone: "America/Toronto", hour: "numeric", hourCycle: "h23" }).format(new Date(t || Date.now())); return h >= 21 || h < 7; } catch (_) { return false; } }
+  return nightAt(t); }
+/** Whether Toronto's clock at t is in the night (9 PM to 6:15 AM), whatever the cloud: the window alone. */
+function nightAt(t) {
+  try { const p = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Toronto", hour: "numeric", minute: "numeric", hourCycle: "h23" }).formatToParts(new Date(t || Date.now())), v = k => +((p.find(x => x.type === k) || {}).value || 0), m = v("hour") * 60 + v("minute");
+    return m >= NIGHT_START_MIN || m < NIGHT_END_MIN; } catch (_) { return false; } }
+/** NIGHTSLEEP: the driver sleeps (night, and no person's press on the lease L for AWAKE_MS). Also the skipIf of the routine wake-ups (Lease.dispatch). */
+function sleeping(L, now) { now = now || Date.now(); return nightNow(now) && now - num(L && L.personAt) >= AWAKE_MS; }
+/** NIGHTSLEEP: what driveSoon is told that no person asked for (a world build, a task's end, a gap fill waiting for a pass): it sleeps at night. Anything else is a person's. */
+const routineBy = by => /^(world|task|fill waits)$/.test(String(by || ""));
 /** POST charmNestDrive-background { nonce } (the cron, driveSoon, a pass that asks again). Best-effort. */
 async function kick(nonce) {
   try { await require("./_charmNestCloudRoute").post("charmNestDrive-background", { nonce }); }   // (CLOUDRUN: Netlify, or the Cloud Run service when switched there)
   catch (e) { console.warn("[drive] could not start the next pass:", e && e.message); }
 }
 
-module.exports = { pass, tick, kick, nightNow, kindOf, stopKindOf, autoResumable, stopRead, freshnessGate, recordOf, sizeCheck, archiveFinished, updatePending, workSignature, carrierCheck, stubSteps, defaultSteps, defaultLanes, laneOn,
-  PASSING, AUTO_WAIT, RETRY_IN_PASS, RUN_STEPS, LANES, LEASE_PATH, CLOUD_FRESH_MS, COMPUTER_FRESH_MS, DISPATCH_STALE_MS };
+module.exports = { pass, tick, kick, nightNow, nightAt, sleeping, routineBy, kindOf, stopKindOf, autoResumable, stopRead, freshnessGate, recordOf, sizeCheck, archiveFinished, updatePending, workSignature, carrierCheck, stubSteps, defaultSteps, defaultLanes, laneOn,
+  PASSING, AUTO_WAIT, RETRY_IN_PASS, RUN_STEPS, LANES, LEASE_PATH, CLOUD_FRESH_MS, COMPUTER_FRESH_MS, DISPATCH_STALE_MS, NIGHT_GAP_MS, AWAKE_MS };

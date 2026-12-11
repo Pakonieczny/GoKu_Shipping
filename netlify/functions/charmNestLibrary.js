@@ -7379,7 +7379,11 @@ const DRIVE_TRIGGERS = new Set(["setOverride", "runControl", "runCmdPut", "runCm
 async function driveSoon(by) {   // (the handler calls it only for a page's own press: never for the cloud's call, never in the sandbox)
   try {
     if (driveModeOf(await driveDoc()) === "off") return { skipped: true, off: true };
-    const Lease = require("./_charmNestLease"), got = await Lease.dispatch(db, db.collection(DRIVE_LEASE[0]).doc(DRIVE_LEASE[1]), "soon:" + str(by, 40), { heartbeat: true });
+    /* NIGHTSLEEP (11 Dec 2026): a world build's, a task's end or a gap fill's call (routineBy) does not wake a sleeping driver (the hour's pass takes it up); a person's press always
+       does, and keeps it awake a while (person: personAt) */
+    const Drive = require("./_charmNestDrive"), routine = Drive.routineBy(by);
+    const Lease = require("./_charmNestLease"), got = await Lease.dispatch(db, db.collection(DRIVE_LEASE[0]).doc(DRIVE_LEASE[1]), "soon:" + str(by, 40), { heartbeat: true, person: !routine, skipIf: routine ? Drive.sleeping : null });
+    if (got && got.skipped) return { skipped: true, night: true };
     if (!got || !got.nonce) return { queued: true };
     await Promise.race([require("./_charmNestCloudRoute").post("charmNestDrive-background", { nonce: got.nonce }).catch(() => null), new Promise(r => setTimeout(r, 1500))]);
     return { dispatched: true };
