@@ -331,7 +331,7 @@ async function seatChanged(X, rec) {
   return rec;
 }
 /** Pieces a sheet turned away go on to the next sheet in line (charm-nest-place.js nextSheet: NOSPREAD, PAIR / PAIR2, ONEFILL / PAIRFIX), or a new draft, in one transaction; that sheet nests them at once. */
-const FILL_NEXT = 60, MOVE_MAX = 120;   // (FILLNEXT: about a sheet's worth; WHOLEORDERS: one move's pieces, so the drafts nest side by side; finishOverflow takes 300 at most)
+const FILL_NEXT = 60, FILL_MIN = 12, MOVE_MAX = 120;   // (FILLNEXT: about a sheet's worth; WHOLEORDERS: one move's pieces, so the drafts nest side by side; finishOverflow takes 300 at most)
 async function moveOn(X, rec, moving, why, unit) {
   const Nest = require("./_charmNestNest"), NP = require("../../charm-nest-nest-plan.js"), Place = require("../../charm-nest-place.js"), S = await Nest.readSettings(X.db);
   const world = await require("./_charmNestPlaceUnit").readWorld({ db: X.db, runId: rec.runId, read: X.read });
@@ -355,13 +355,23 @@ async function moveOn(X, rec, moving, why, unit) {
   else {
     if (fast && moving.length > MOVE_MAX) moving = upTo(moving, MOVE_MAX);
     next = choose(H, moving);
-    if (fast && moving.length > FILL_NEXT) {
-      // (what already waits on a sheet counts: no sheet is sent more than about a sheet's worth, so the drafts fill side by side)
-      const part = upTo(moving, FILL_NEXT), H2 = mk(), n2 = part.length < moving.length ? choose(H2, part) : null, real = v => !!v && !v._new && !!v.sheetId;
-      const waits = v => { const on = new Set((v.placements || []).map(p => p && String(p.id))); return (v.charms || []).filter(c => c && !c.excluded && !on.has(String(c.id))).length; };
-      const room = real(n2) ? FILL_NEXT - waits(n2) : 0, fit = room > 0 ? upTo(part, room) : [];
-      if (fit.length && fit.length <= room) { H = H2; next = n2; moving = fit; }
-      else if (real(next)) next = null;   // (a new draft)
+    if (fast && moving.length > FILL_MIN) {
+      /* (FILLNEXT, order by order: one order tied to another silver sheet kept a whole line off the half-empty draft, PAIR2 judging all of them together. Each order is judged by itself, oldest first; those the
+         draft may take go to it. What already waits on a sheet counts: no sheet is sent more than about a sheet's worth, so the drafts fill side by side) */
+      const real = v => !!v && !v._new && !!v.sheetId, waits = v => { const on = new Set((v.placements || []).map(p => p && String(p.id))); return (v.charms || []).filter(c => c && !c.excluded && !on.has(String(c.id))).length; };
+      const H2 = mk(), me2 = H2.views().find(v => v.sheetId === rec.id) || H2.refresh(rec), env = Nest.planEnv(S), by = new Map(), want = new Set(moving.map(c => String(c.id)));
+      const line = (me2.charms || []).filter(c => want.has(String(c.id))), skip = new Set(line), crowded = new Map(H2.views().map(v => [v, waits(v)]));
+      for (const c of line.slice().sort((a, b) => NP.orderRank(a, O) - NP.orderRank(b, O))) { const k = ord(c) || String(c.id); if (!by.has(k)) by.set(k, []); by.get(k).push(c); }
+      let target = null; const part = [];
+      for (const u of by.values()) {
+        const full = target ? crowded.get(target) + part.length + u.length > FILL_NEXT : false; if (full) { if (FILL_NEXT - crowded.get(target) - part.length < 2) break; continue; }
+        const oids = [...new Set(u.map(ord).filter(Boolean))];
+        const v = H2.rules.nextSheet(me2, u, { orderKey: NP.orderKey, admitted: (p, units) => env.nospreadAdmitted(p, units), shut: x => H2.closed(x) || (crowded.get(x) || 0) > FILL_NEXT - FILL_MIN });
+        if (!real(v) || v === me2 || (target && v !== target) || (crowded.get(v) || 0) + part.length + u.length > FILL_NEXT || H2.closed(v) || !H2.rules.lineFits(v, oids, run, { skip })) continue;
+        target = v; part.push(...u);
+      }
+      if (target && part.length >= FILL_MIN) { H = H2; next = target; moving = part; }
+      else if (real(next) && moving.length > FILL_NEXT) next = null;   // (a new draft)
     }
   }
   const ids = new Set(moving.map(c => String(c.id)));
@@ -638,7 +648,7 @@ STEP.S8 = async X => {
     else if (r && !r.conflict && feed.act === "nest") { const n = await lastInLine(X, rec, plan.moving); if (n) said.push(`${n} piece(s) that could not move on wait last in line`); }
     /* ALLMOVE (11 Dec 2026: 196 of 496 pieces stayed on a full Gold Filled draft): one move takes 300 pieces at most (finishOverflow); what is left of the line follows in the next ones, each a write of its own */
     const wanted = new Set(plan.moving.map(c => String(c.id)));
-    for (let k = 2; k <= 10 && r && r.ok && r.moved; k++) {
+    for (let k = 2; k <= 16 && r && r.ok && r.moved; k++) {
       const now = await readSheet(db, X.sheetId), on = new Set(((now && now.placements) || []).map(p => p && String(p.id))), rest = ((now && now.charms) || []).filter(c => c && !c.excluded && wanted.has(String(c.id)) && !on.has(String(c.id)));
       if (!rest.length || rest.length >= wanted.size) break;
       const r2 = await moveOn(X, now, rest, `turned away by ${name}'s nest`, `overflow-${k}`);
