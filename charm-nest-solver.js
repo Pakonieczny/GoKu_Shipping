@@ -334,6 +334,16 @@
   function cornerPadPt(halfGapCells, res) { return (halfGapCells + .5) / res; }
   function clearOfCorners(cn, u, x, y) {
     const res = cn.res, ox = x + u.off, oy = y + u.off, H = u.rows.length;
+    // (SEARCHFAST, 11 Dec 2026: an outline whose whole box keeps off every corner does so in every row: most positions of a sheet are told here, at once. The same answer as the rows')
+    let bx = u.cornerBox; if (!bx) { let a = Infinity, b = -Infinity; for (let r = 0; r < H; r++) if (u.rows[r] !== NO_CELL) { if (u.rows[r] < a) a = u.rows[r]; if (u.ends[r] > b) b = u.ends[r]; } bx = u.cornerBox = { a, b }; }
+    if (bx.b < bx.a) return true;
+    const X0 = (ox + bx.a - 1) / res, X1 = (ox + bx.b + 2) / res, Y0 = (oy - 1) / res, Y1 = (oy + H + 1) / res;
+    let near = false;
+    for (const t of cn.tris) {
+      const ul = Math.min((X0 - t.x) * t.sx, (X1 - t.x) * t.sx), vl = Math.min((Y0 - t.y) * t.sy, (Y1 - t.y) * t.sy), far = t.c + cn.pad + 2 / res;
+      if (ul < far && vl < far) { near = true; break; }
+    }
+    if (!near) return true;
     for (let r = 0; r < H; r++) {
       const a = u.rows[r]; if (a === NO_CELL) continue;
       const gy = (oy + r) / res, x0 = (ox + a) / res, x1 = (ox + u.ends[r] + 1) / res;
@@ -1207,18 +1217,20 @@
         for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
           const i0 = y * W + x; if (occ[i0] || out[i0] || label[i0] >= 0) continue;
           const id = regions.length, r = { size: 0, bb: [x, y, x + 1, y + 1], maxA: 0, edge: false, kept: 0, same: -2 };
-          let sp = 0; stack[sp++] = i0; label[i0] = id;
+          // (SEARCHFAST: a cell on the stack is its row and column together, so neither is worked out again by a division; the same cells in the same order)
+          let sp = 0, size = 0, bx0 = x, by0 = y, bx1 = x + 1, by1 = y + 1, maxA = 0, edge = false; stack[sp++] = y << 14 | x; label[i0] = id;
           while (sp) {
-            const i = stack[--sp], cx = i % W, cy = (i - cx) / W;
-            r.size++; if (A[i] > r.maxA) r.maxA = A[i];
-            if (cx < r.bb[0]) r.bb[0] = cx; if (cx >= r.bb[2]) r.bb[2] = cx + 1; if (cy < r.bb[1]) r.bb[1] = cy; if (cy >= r.bb[3]) r.bb[3] = cy + 1;
-            if (cx === x0 || cy === y0 || cx === x1 - 1 || cy === y1 - 1) r.edge = true;
-            if (visit) visit(r, i);
-            if (cx > x0 && !occ[i - 1] && !out[i - 1] && label[i - 1] < 0) { label[i - 1] = id; stack[sp++] = i - 1; }
-            if (cx < x1 - 1 && !occ[i + 1] && !out[i + 1] && label[i + 1] < 0) { label[i + 1] = id; stack[sp++] = i + 1; }
-            if (cy > y0 && !occ[i - W] && !out[i - W] && label[i - W] < 0) { label[i - W] = id; stack[sp++] = i - W; }
-            if (cy < y1 - 1 && !occ[i + W] && !out[i + W] && label[i + W] < 0) { label[i + W] = id; stack[sp++] = i + W; }
+            const at = stack[--sp], cx = at & 16383, cy = at >> 14, i = cy * W + cx, av = A[i];
+            size++; if (av > maxA) maxA = av;
+            if (cx < bx0) bx0 = cx; if (cx >= bx1) bx1 = cx + 1; if (cy < by0) by0 = cy; if (cy >= by1) by1 = cy + 1;
+            if (cx === x0 || cy === y0 || cx === x1 - 1 || cy === y1 - 1) edge = true;
+            if (visit) visit(r, i, cx, cy);
+            if (cx > x0 && !occ[i - 1] && !out[i - 1] && label[i - 1] < 0) { label[i - 1] = id; stack[sp++] = at - 1; }
+            if (cx < x1 - 1 && !occ[i + 1] && !out[i + 1] && label[i + 1] < 0) { label[i + 1] = id; stack[sp++] = at + 1; }
+            if (cy > y0 && !occ[i - W] && !out[i - W] && label[i - W] < 0) { label[i - W] = id; stack[sp++] = at - 16384; }
+            if (cy < y1 - 1 && !occ[i + W] && !out[i + W] && label[i + W] < 0) { label[i + W] = id; stack[sp++] = at + 16384; }
           }
+          r.size = size; r.maxA = maxA; r.edge = edge; r.bb[0] = bx0; r.bb[1] = by0; r.bb[2] = bx1; r.bb[3] = by1;
           regions.push(r);
         }
         return regions;
@@ -1283,8 +1295,8 @@
         sliverCells(occ, W, H, rU, local.A, local.B, local.out);
         const ax0 = Math.max(cx0, X0) - X0, ay0 = Math.max(cy0, Y0) - Y0, ax1 = Math.min(cx1, X1) - X0, ay1 = Math.min(cy1, Y1) - Y0;
         local.label.fill(-1, 0, n);
-        const regions = regionsOf(occ, local.out, local.A, local.label, local.stack, W, ax0, ay0, ax1, ay1, (r, i) => {
-          const gi = (Y0 + ((i / W) | 0)) * FW + X0 + (i % W), gl = all.label[gi];
+        const regions = regionsOf(occ, local.out, local.A, local.label, local.stack, W, ax0, ay0, ax1, ay1, (r, i, cx, cy) => {
+          const gi = (Y0 + cy) * FW + X0 + cx, gl = all.label[gi];
           r.kept += all.sh[gi]; r.same = r.same === -2 ? gl : r.same === gl ? gl : -1;
         });
         let after = 0;
@@ -1320,8 +1332,8 @@
         local.label.fill(-1, 0, n);
         // regions that run out of the window are still part of the space beyond it and keep their worth cell by cell;
         // one inside it is a pocket: worth what it was if it is a region the sheet already had, else what PROBES say
-        const regions = regionsOf(occ, local.out, local.A, local.label, local.stack, W, ax0, ay0, ax1, ay1, (r, i) => {
-          const gi = (Y0 + ((i / W) | 0)) * FW + X0 + (i % W), gl = all.label[gi];
+        const regions = regionsOf(occ, local.out, local.A, local.label, local.stack, W, ax0, ay0, ax1, ay1, (r, i, cx, cy) => {
+          const gi = (Y0 + cy) * FW + X0 + cx, gl = all.label[gi];
           r.kept += all.val[gi]; r.same = r.same === -2 ? gl : r.same === gl ? gl : -1;
         });
         const D = { W, H, occ, label: local.label };
@@ -2677,7 +2689,53 @@
     }
     return fit / probes.length;
   }
+  /* (SEARCHFAST, 11 Dec 2026: the same distances, cell for cell; a row's three cells of the row before are carried along it, so each is read once, and the first and last cell of a row are
+     taken apart from the rest, which need no test of the edge) */
   function chamfer(src, W, H, D) {
+    const INF = 1 << 28, n = W * H;
+    if (W < 2 || H < 1) return chamferPlain(src, W, H, D);
+    {
+      let d = src[0] ? 0 : INF; D[0] = d;
+      for (let i = 1; i < W; i++) { if (src[i]) d = 0; else { d += 3; if (d > INF) d = INF; } D[i] = d; }
+    }
+    for (let y = 1; y < H; y++) {
+      let i = y * W, j = i - W, b = D[j], c = D[j + 1], a = 0, d;
+      if (src[i]) d = 0; else { d = b + 3; if (c + 4 < d) d = c + 4; if (d > INF) d = INF; }
+      D[i] = d;
+      const end = i + W - 1;
+      for (i++, j++; i < end; i++, j++) {
+        a = b; b = c; c = D[j + 1];
+        if (src[i]) d = 0;
+        else { d += 3; let m = a < c ? a + 4 : c + 4; if (b + 3 < m) m = b + 3; if (m < d) d = m; if (d > INF) d = INF; }
+        D[i] = d;
+      }
+      a = b; b = c;
+      if (src[i]) d = 0; else { d += 3; if (b + 3 < d) d = b + 3; if (a + 4 < d) d = a + 4; if (d > INF) d = INF; }
+      D[i] = d;
+    }
+    {
+      let d = D[n - 1];
+      for (let i = n - 2; i >= n - W; i--) { const o = D[i]; d += 3; if (o < d) d = o; D[i] = d; }
+    }
+    for (let y = H - 2; y >= 0; y--) {
+      let i = y * W + W - 1, j = i + W, b = D[j], c = D[j - 1], a = 0, d = D[i];
+      if (d) { if (b + 3 < d) d = b + 3; if (c + 4 < d) d = c + 4; D[i] = d; }
+      const end = y * W;
+      for (i--, j--; i > end; i--, j--) {
+        a = b; b = c; c = D[j - 1];
+        const o = D[i];
+        if (!o) { d = 0; continue; }
+        d += 3; if (o < d) d = o;
+        const m = a < c ? a + 4 : c + 4; if (m < d) d = m; if (b + 3 < d) d = b + 3;
+        D[i] = d;
+      }
+      a = b; b = c;
+      const o = D[i];
+      if (o) { d += 3; if (o < d) d = o; if (b + 3 < d) d = b + 3; if (a + 4 < d) d = a + 4; D[i] = d; }
+    }
+    return D;
+  }
+  function chamferPlain(src, W, H, D) {
     const INF = 1 << 28, n = W * H;
     for (let i = 0; i < n; i++) D[i] = src[i] ? 0 : INF;
     for (let y = 0; y < H; y++) for (let x = 0, i = y * W; x < W; x++, i++) {
