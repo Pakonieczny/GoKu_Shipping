@@ -16,10 +16,16 @@
  *      never re-sent here; the library and the callers keep their own rules for those.
  *   3. The bytes that arrive are counted into the read meter (Ops_Read_Meter/<hour>: "<fn>|wire|firestore|wkb" = KB received, "<fn>|wire|firestore|rpc" = requests), so the
  *      saving is measured, not estimated. The meter's other keys (each document's JSON size) are unchanged, and its readers skip these two suffixes.
+ *   4. WIREWHOLE (11 Dec 2026: the Nest and the Library came up empty, "Premature close"). node-fetch 2.7 guesses whether an answer sent in chunks (all of Google's) was cut short: when the
+ *      answer closes, a listener still on its connection means it was. But this agent hands a connection straight to the next waiting request, whose listener is the one it sees, so
+ *      every answer was called cut short once more reads were asked at once than there are connections (32; a run has 139 sheets). Firestore's requests are no longer sent by node-fetch:
+ *      ask() sends them on the same agent, takes the answer whole, and lets Node itself say whether it is complete (res.complete). So a whole answer is never refused, and one really
+ *      cut short is found before the library sees any of it: a read is then asked again (2, above, which covered only a connection lost before the answer began).
  *  On only in a function whose entry asks for it (global.__firestoreRest = true: the Charm Sorter functions), never elsewhere. FIRESTORE_REST=off in the environment turns it off
  *  everywhere at the next cold start. Anything unexpected while installing (another library layout, Firestore already in use) leaves gRPC exactly as it was.               */
 "use strict";
 const https = require("https");
+const zlib = require("zlib");
 const IDLE_MS = 4000;      // (a free connection older than this is closed, not reused: a frozen instance's connections may be dead)
 const MAX_RETRY = 2;       // (a read that failed on its connection is asked again at most this many times)
 const READ_RPC = /:(batchGet|runQuery|runAggregationQuery|beginTransaction|rollback|listCollectionIds|partitionQuery)(\?|$)/;
@@ -71,8 +77,43 @@ class WireAgent extends https.Agent {
   }
 }
 
-/** fetch for the library's REST transport: Firestore's requests on the WireAgent, a read asked again after a connection failure, every other request exactly as before. */
+/** One request to Firestore and its whole answer (WIREWHOLE, above), as a node-fetch Response. nf = node-fetch, for its Response, Headers and errors: the library sees what it always saw. */
+function ask(nf, u, opts) {
+  return new Promise((resolve, reject) => {
+    const sig = opts.signal || null, headers = {};
+    new nf.Headers(opts.headers || {}).forEach((v, k) => { headers[k] = v; });
+    headers.accept = headers.accept || "*/*"; headers["user-agent"] = headers["user-agent"] || "node-fetch/1.0 (+https://github.com/bitinn/node-fetch)";   // (what node-fetch sent)
+    headers["accept-encoding"] = "gzip";
+    let req = null, answered = false, done = false;
+    const end = (err, answer) => { if (done) return; done = true; if (sig) sig.removeEventListener("abort", stop); if (err) reject(err); else resolve(answer); };
+    const stop = () => { end(new nf.AbortError("The user aborted a request.")); if (req) req.destroy(); };
+    const fail = e => end(new nf.FetchError(`request to ${u} failed, reason: ${e.message}`, "system", e));
+    const cut = () => fail(Object.assign(new Error("the connection closed before the whole answer came"), { code: "ECONNRESET" }));
+    if (sig) { if (sig.aborted) { stop(); return; } sig.addEventListener("abort", stop); }
+    req = https.request(u, { method: opts.method || "GET", headers, agent: opts.agent });
+    req.on("error", fail);
+    req.on("close", () => { if (!answered) cut(); });
+    req.on("response", res => {
+      answered = true;
+      const parts = [];
+      res.on("data", d => parts.push(d));
+      res.on("error", fail);
+      res.on("close", cut);   // (after "end", when the answer was whole: nothing left to do then)
+      res.on("end", () => {
+        if (!res.complete) { cut(); return; }
+        const buf = Buffer.concat(parts), gz = buf.length > 0 && /gzip/i.test(res.headers["content-encoding"] || "");
+        const body = gz ? zlib.createGunzip() : new (require("stream").PassThrough)();   // (unzipped as the library reads it: what is held is the small copy)
+        body.end(buf);
+        end(null, new nf.Response(body, { url: u, status: res.statusCode, statusText: res.statusMessage, headers: { "content-type": res.headers["content-type"] || "application/json" } }));
+      });
+    });
+    req.end(opts.body === undefined || opts.body === null ? undefined : opts.body);
+  });
+}
+
+/** fetch for the library's REST transport: Firestore's requests on the WireAgent (ask), a read asked again after a connection failure, every other request exactly as before. */
 function wrapFetch(orig, agent, o = {}) {
+  for (const k of ["Response", "Headers", "FetchError", "AbortError"]) if (typeof orig[k] !== "function") throw new Error("node-fetch has no " + k);   // (another node-fetch: gRPC then, install())
   const host = o.host || HOST, sleep = o.sleep || (ms => new Promise(r => setTimeout(r, ms))), rpc = o.rpc || (() => {});
   const fetchFs = function (url, init) {
     const u = typeof url === "string" ? url : (url && url.href) || String(url);
@@ -80,7 +121,7 @@ function wrapFetch(orig, agent, o = {}) {
     const opts = Object.assign({}, init || {}, { agent });
     const again = READ_RPC.test(u) || String(opts.method || "GET").toUpperCase() === "GET";
     G.rpc++; rpc(1);
-    const go = n => orig(u, opts).catch(err => {
+    const go = n => ask(orig, u, opts).catch(err => {
       if (n >= MAX_RETRY || !again || (opts.signal && opts.signal.aborted) || !transient(err)) throw err;
       G.retries++;
       return sleep(40 * (n + 1)).then(() => go(n + 1));
@@ -116,4 +157,4 @@ function install(admin, o = {}) {
   return G;
 }
 
-module.exports = { install, wrapFetch, WireAgent, transient, gaxFetchModule, state: G, IDLE_MS, MAX_RETRY, READ_RPC, _reset: () => { G.on = false; G.why = ""; G.tried = false; G.rpc = 0; G.retries = 0; G.fresh = 0; G.bytes = 0; } };
+module.exports = { install, wrapFetch, ask, WireAgent, transient, gaxFetchModule, state: G, IDLE_MS, MAX_RETRY, READ_RPC, _reset: () => { G.on = false; G.why = ""; G.tried = false; G.rpc = 0; G.retries = 0; G.fresh = 0; G.bytes = 0; } };
