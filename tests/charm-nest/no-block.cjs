@@ -103,8 +103,8 @@ const s8 = (id, n) => ({ job: { jobId: 'fin-' + id + '-' + n, step: 'S8', steps:
     rec = seedSheet('mv', { placed: ['65_1'], loose: ['66_1'], rec: Object.assign({}, set, nj('mv')) }); nestDoc('nest-mv', rec, { more: [pl('66_1', 200)], job: { contentBase: 2 } });
     c = await asks(rec, { lastDone: Object.assign({ nestJobId: 'nest-mv', at: 1 }, PIC) }); ok('4 · nor one made before the sheet changed', !c.length, c);
     rec = seedSheet('jamdraft', { placed: ['71_1'], rejects: ['72_1'], wait: ['73_1'], rec: nj('jamdraft') }, { '72_1': 'engraved' }); nestDoc('nest-jamdraft', rec);
-    c = await asks(rec, { lastDone: Object.assign({ nestJobId: 'nest-jamdraft', at: Date.now() - 31 * M }, OLD) }); ok('4 · a jammed gold draft is taken again', c.length === 1 && c[0].retake === true && c[0].nestJobId === 'nest-jamdraft', c);
-    c = await asks(rec, { lastDone: Object.assign({ nestJobId: 'nest-jamdraft', at: Date.now() - 20 * M }, OLD) }); ok('4 · at most every half hour', !c.length, c);
+    c = await asks(rec, { lastDone: Object.assign({ nestJobId: 'nest-jamdraft', at: Date.now() - 6 * M }, OLD) }); ok('4 · a jammed gold draft is taken again after five minutes', c.length === 1 && c[0].retake === true && c[0].nestJobId === 'nest-jamdraft', c);
+    c = await asks(rec, { lastDone: Object.assign({ nestJobId: 'nest-jamdraft', at: Date.now() - 4 * M }, OLD) }); ok('4 · at most every five minutes', !c.length, c);
     for (const [why, o] of [['full', { releaseFull: true }], ['in a set', { draft: false, setId: 's' }], ['cut', { laserDoneAt: 5 }], ['stopped by a person', { endedBy: 'stopped' }], ['Rose Gold', { metal: 'rose' }], ['with nothing waiting behind', { feedWait: null }]]) {
       F.seed('Charm_Nest_Sheets/jamdraft', Object.assign({}, rec, o)); c = await asks(rec, { lastDone: Object.assign({ nestJobId: 'nest-jamdraft', at: 1 }, OLD) }); ok(`4 · a sheet ${why} is left alone`, !c.length, c); }
     F.seed('Charm_Nest_Sheets/jamdraft', rec);

@@ -25,7 +25,8 @@ let fails = 0; const check = (id, ok, ev) => { if (!ok) fails++; console.log(`${
 
 /* ── a scene's sheet, three ways: a page (the page's memory), a record (the cloud's) ── */
 // s: { id, metal, page, pool: ['<order>_<n>'], full, setId?, draft?, leftSet?, keepInSet?, ownerSet?, solidPick?, sheetIndex? }
-const charmsOf = s => s.pool.map(x => ({ id: 'c-' + x, poolId: x, order: x.split('_')[0] }));
+// (line: pieces given to the sheet but not nested on it, the ones that stand in its line: on its list, no placement)
+const charmsOf = s => s.pool.concat(s.line || []).map(x => ({ id: 'c-' + x, poolId: x, order: x.split('_')[0] }));
 function pageOf(s, sets) {
   const set = s.setId ? sets.find(t => t.setId === s.setId) : null, inSet = !!set && !s.draft;
   const p = { metal: s.metal, page: s.page, runId: RUN, sheetId: s.id, draft: !inSet, setId: s.setId && (inSet || s.leftSet) ? s.setId : null, seq: inSet ? set.seq : null, setDay: DAY, group: 'dispatch',
@@ -43,7 +44,7 @@ function recordOf(s, sets, i) {
   const set = s.setId ? sets.find(t => t.setId === s.setId) : null, inSet = !!set && !s.draft;
   return { id: s.id, runId: RUN, metal: s.metal, page: s.page, day: DAY, draft: !inSet, setId: s.setId || null, setSeq: set ? set.seq : null, sheetIndex: inSet ? s.sheetIndex || s.page : null,
     fileBase: inSet ? `${s.metal}-Set-${set.seq}-${s.sheetIndex || s.page}` : `${s.metal}_working_${s.id}`, outputs: { ai: { path: `x/${s.id}.ai` } }, status: 'complete', density: s.full ? .8 : .3,
-    placements: s.pool.map(x => ({ id: 'c-' + x })), charms: charmsOf(s), poolIds: s.pool.slice(), verification: { ok: true }, releaseFull: !!s.full,
+    placements: s.pool.map(x => ({ id: 'c-' + x })), charms: charmsOf(s), poolIds: s.pool.concat(s.line || []), verification: { ok: true }, releaseFull: !!s.full,
     ...(s.leftSet ? { leftSet: s.leftSet } : {}), ...(typeof s.solidPick === 'boolean' && ['rose', 'gold10k', 'gold14k'].includes(s.metal) ? { solidIncluded: s.solidPick } : {}),
     ...(s.keepInSet ? { keepInSet: s.keepInSet } : {}), ...(s.ownerSet ? { ownerSet: s.ownerSet } : {}), ...(s.roseCutAt ? { roseCutAt: s.roseCutAt } : {}), cardStartedAt: 1000 + (i || 0) };
 }
@@ -125,6 +126,25 @@ const scenes = [
     sheets: [S('GF1', 'gold', 1, ['401_1', '402_1']), S('SS1', 'silver', 1, ['403_1'])],
     lines: [{ orderId: '401', material: 'silver', state: 'pooled', poolIds: ['401_9'] }, { orderId: '401', material: 'gold', state: 'pooled', poolIds: ['401_1'] }],
     expect: (d, r) => !Object.keys(d.sets).length && /^Waits for its set: order 401 still has Sterling Silver pieces waiting to be placed, and no set forms while an order is split$/.test((d.marks.GF1 || {}).setWait || '') },
+  { rule: 'LINEWAITS', why: 'no set forms with an order\'s silver while its gold stands in the line of a gold sheet still filling', sets: [], skipOld: true,
+    sheets: [S('GF1', 'gold', 1, ['411_1']), S('GF2', 'gold', 2, ['412_1'], { full: false, line: ['413_1', '414_1'] }), S('SS1', 'silver', 1, ['413_2'])],
+    lines: [{ orderId: '413', material: 'gold', state: 'pooled', poolIds: ['413_1'] }, { orderId: '413', material: 'silver', state: 'pooled', poolIds: ['413_2'] }],
+    expect: d => !Object.keys(d.sets).length && /^Waits for its set: order 413 still has Gold Filled pieces waiting to be placed, and no set forms while an order is split$/.test((d.marks.SS1 || {}).setWait || '') },
+  { rule: 'LINEWAITS', why: 'the same with gold and silver the other way round', sets: [], skipOld: true,
+    sheets: [S('GF1', 'gold', 1, ['415_1']), S('SS1', 'silver', 1, ['416_1']), S('SS2', 'silver', 2, ['417_1'], { full: false, line: ['415_2'] })],
+    expect: d => !Object.keys(d.sets).length && /order 415 still has Sterling Silver pieces waiting/.test((d.marks.GF1 || {}).setWait || '') },
+  { rule: 'LINEWAITS', why: 'sheets whose orders do not wait form their set while another sheet is held', sets: [], skipOld: true,
+    sheets: [S('GF1', 'gold', 1, ['421_1']), S('GF2', 'gold', 2, ['422_1'], { full: false, line: ['423_1'] }), S('SS1', 'silver', 1, ['423_2']), S('SS2', 'silver', 2, ['424_1'])],
+    expect: d => JSON.stringify(d.sets) === JSON.stringify({ 'Set-1': ['GF1', 'SS2'] }) && /order 423/.test((d.marks.SS1 || {}).setWait || '') },
+  { rule: 'LINEWAITS', why: 'the hold ends by itself once the gold is nested and its sheet is full: the order\'s sheets form one set', sets: [], skipOld: true,
+    sheets: [S('GF2', 'gold', 2, ['422_1', '423_1']), S('SS1', 'silver', 1, ['423_2'])],
+    expect: d => JSON.stringify(d.sets) === JSON.stringify({ 'Set-1': ['GF2', 'SS1'] }) },
+  { rule: 'LINEWAITS', why: 'no lock: a full sheet is never held by pieces that only stand in its own line (no other piece of their orders is nested)', sets: [], skipOld: true,
+    sheets: [S('GF1', 'gold', 1, ['431_1'], { line: ['432_1', '433_1'] }), S('SS1', 'silver', 1, ['434_1'])],
+    expect: d => JSON.stringify(d.sets) === JSON.stringify({ 'Set-1': ['GF1', 'SS1'] }) },
+  { rule: 'LINEWAITS', why: 'a set that has formed is not touched', sets: [{ setId: 'set-1', seq: 1, formedAt: 1, sheetIds: ['GF1', 'SS1'] }], skipOld: true,
+    sheets: [S('GF1', 'gold', 1, ['441_1'], { setId: 'set-1' }), S('SS1', 'silver', 1, ['442_1'], { setId: 'set-1' }), S('GF2', 'gold', 2, ['443_1'], { full: false, line: ['442_2'] })],
+    expect: d => JSON.stringify(d.sets['Set-1']) === JSON.stringify(['GF1', 'SS1']) },
   { rule: 'KEEPINSET', why: 'a partial SS sheet the owner put back in its set stays in it and is not partial there (isPartial false)', sets: [{ setId: 'set-1', seq: 1, formedAt: 1, sheetIds: ['GF1', 'SS1'] }],
     sheets: [S('GF1', 'gold', 1, ['501_1'], { setId: 'set-1' }), S('SS1', 'silver', 1, ['502_1'], { setId: 'set-1', full: false, keepInSet: { setId: 'set-1', by: 'Paul' } })],
     expect: (d, r) => JSON.stringify(d.sets['Set-1']) === JSON.stringify(['GF1', 'SS1']) && SR.isPartial(r.pages.find(p => p.sheetId === 'SS1')) === false },
