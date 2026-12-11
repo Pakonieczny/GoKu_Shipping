@@ -95,7 +95,8 @@ function install(L) {
         const nj = s.nestJob && typeof s.nestJob === "object" ? s.nestJob : null, njId = nj ? str(nj.jobId || nj.id, 120) : "";
         if (njId && njId !== str(b.nestJobId, 120) && !nj.endedAt && !nj.done && !["done", "error", "stopped", "superseded"].includes(String(nj.state || nj.status || ""))) {
           const js = await tx.get(db.collection(JOBS).doc(njId)), j = js.exists ? js.data() || {} : null;
-          if (j && !["done", "error", "stopped", "superseded"].includes(String(j.status || j.state || ""))) return { error: `${label(s)} is being nested: its files wait for the nest`, status: 409, busy: "nesting" };
+          // (SAVEFIRST: a nest that only stands queued holds no save of the one that ended: it starts after it, _charmNestNest.js unsaved)
+          if (j && !(str(b.nestJobId, 120) && String(j.status || j.state || "") === "queued") && !["done", "error", "stopped", "superseded"].includes(String(j.status || j.state || ""))) return { error: `${label(s)} is being nested: its files wait for the nest`, status: 409, busy: "nesting" };
         }
         const owed = num(s.filesOwed) > 0 ? num(s.filesOwed) : now;
         tx.set(sref, { filesJob: { jobId, at: now }, filesOwed: owed, updatedAt: FV.serverTimestamp() }, { merge: true });

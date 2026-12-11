@@ -346,17 +346,33 @@ async function keepSlots(db, job, o, out) {
 /* THREEATONCE (11 Dec 2026, Paul: "start nesting all the backlog immediately and quickly"): up to LANE_WIDTH Gold Filled (or Sterling Silver) sheets of a run nest side by side, each sheet one nest at a
    time, the oldest queued first; every other metal's sheets nest one after another, as before. A sheet that is nesting takes pieces all the same (NOBUSY): they go on with its next nest. */
 const LANE_WIDTH = 3, widthOf = lane => (/~(gold|silver)$/.test(String(lane)) ? LANE_WIDTH : 1);
+/* SAVEFIRST (11 Dec 2026: a Gold Filled nest seated 18 pieces; a piece that joined the sheet meanwhile had queued the next nest, which started the moment the first ended, before its writer saved it: the 18 were
+   nested again): a queued nest of a sheet waits while the sheet's last nest is being written (five minutes at most, so nothing is ever held for good); what the writer saves, the next nest keeps. */
+const SAVE_WAIT_MS = 5 * 60000;
+async function unsaved(db, jobs, now) {
+  const ids = [...new Set((jobs || []).filter(j => j && j.status === "queued" && j.sheetId).map(j => String(j.sheetId)))], out = new Map(); if (!ids.length) return out;
+  try {
+    const snaps = await db.getAll(...ids.map(id => db.collection("Charm_Nest_Finish").doc(id)), { fieldMask: ["want", "lastDone"] });
+    snaps.forEach((s, i) => {
+      const t = s.exists ? s.data() || {} : {}, w = t.want || {}, ld = t.lastDone || {}; if (!w.nestJobId || !(now - num(w.at) < SAVE_WAIT_MS)) return;
+      if (String(ld.nestJobId || "") === String(w.nestJobId) || (num(ld.wantAt) >= num(w.at) && ld.outcome !== "waiting")) return;   // (that nest was taken, or its ask was answered)
+      out.set(ids[i], String(w.nestJobId));
+    });
+  } catch (_) { /* not read: the lanes go on as before */ }
+  return out;
+}
 /** One lane per run and metal: the oldest queued job of a free lane starts; a running job's slots are kept alive. A queued job asked to stop is let start, so it closes itself. */
 async function pumpLanes(db, jobs, o = {}) {
   const out = { dispatched: [] }, lanes = new Map();
   for (const j of jobs || []) if (j && (j.status === "queued" || j.status === "running")) { const k = j.lane || j.id; if (!lanes.has(k)) lanes.set(k, []); lanes.get(k).push(j); }
+  const saving = await unsaved(db, jobs, Date.now());   // (SAVEFIRST)
   for (const [lane, list] of lanes) {
     list.sort((a, b) => num(a.createdMs) - num(b.createdMs) || String(a.id).localeCompare(String(b.id)));
     for (const j of list) if (j.status === "queued" && j.stopRequested) await ensureSlot(db, j, 0, o, out);
     const running = list.filter(j => j.status === "running");
     for (const j of running) await keepSlots(db, j, o, out);
     const busy = new Set(running.map(j => String(j.sheetId))); let room = widthOf(lane) - running.length;
-    for (const j of list) if (room > 0 && j.status === "queued" && !j.stopRequested && !busy.has(String(j.sheetId))) { busy.add(String(j.sheetId)); room--; await ensureSlot(db, j, 0, o, out); }
+    for (const j of list) if (room > 0 && j.status === "queued" && !j.stopRequested && !busy.has(String(j.sheetId)) && !(saving.has(String(j.sheetId)) && saving.get(String(j.sheetId)) !== String(j.id))) { busy.add(String(j.sheetId)); room--; await ensureSlot(db, j, 0, o, out); }
   }
   return out;
 }

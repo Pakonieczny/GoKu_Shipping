@@ -331,7 +331,7 @@ async function seatChanged(X, rec) {
   return rec;
 }
 /** Pieces a sheet turned away go on to the next sheet in line (charm-nest-place.js nextSheet: NOSPREAD, PAIR / PAIR2, ONEFILL / PAIRFIX), or a new draft, in one transaction; that sheet nests them at once. */
-const FILL_NEXT = 60, MOVE_MAX = 240;   // (FILLNEXT: about a sheet's worth; WHOLEORDERS: finishOverflow takes 300 pieces at most)
+const FILL_NEXT = 60, MOVE_MAX = 120;   // (FILLNEXT: about a sheet's worth; WHOLEORDERS: one move's pieces, so the drafts nest side by side; finishOverflow takes 300 at most)
 async function moveOn(X, rec, moving, why, unit) {
   const Nest = require("./_charmNestNest"), NP = require("../../charm-nest-nest-plan.js"), Place = require("../../charm-nest-place.js"), S = await Nest.readSettings(X.db);
   const world = await require("./_charmNestPlaceUnit").readWorld({ db: X.db, runId: rec.runId, read: X.read });
