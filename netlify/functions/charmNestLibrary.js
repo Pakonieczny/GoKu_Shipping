@@ -39,6 +39,7 @@
  *    + traced pictures (TRACESRC, 28 Oct 2026): traceSrcPut · traceSrcGet   (the picture a Charm Editor image was traced from, by its own hash, charm-nest-ce-image.js)
  *  ═══════════════════════════════════════════════════════════════════════ */
 "use strict";
+global.__firestoreRest = true;   // (GZIPWIRE, _firestoreWire.js: this function reads Firestore over gzipped REST; set before anything loads firebaseAdmin.js)
 const admin = require("./firebaseAdmin");
 const { json, gate, parseBody, str, num } = require("./_charmNestAuth");
 const db = admin.firestore();

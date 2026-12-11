@@ -3,6 +3,7 @@
  *  only write) and starts a pass of the driver (charmNestDrive-background.js) when something is to be done. It only dispatches; it never starts a world build.
  *  Declared here and in netlify.toml, like every other cron.                                                                                                    */
 "use strict";
+global.__firestoreRest = true;   // (GZIPWIRE, _firestoreWire.js: this function reads Firestore over gzipped REST; set before anything loads firebaseAdmin.js)
 exports.handler = async function () {
   try {
     const admin = require("./firebaseAdmin"), db = admin.firestore(), Drive = require("./_charmNestDrive");

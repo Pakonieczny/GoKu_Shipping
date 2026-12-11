@@ -4,6 +4,7 @@
  *  "off" the lease refuses the pass and nothing is written. The driver is given Lib.call and Lib.cloudOps only, through the library module (never its ops table).
  *  Its steps and pass items are the build steps' unit modules (_charmNestSteps.js; hard-parts §0.1).                                                                   */
 "use strict";
+global.__firestoreRest = true;   // (GZIPWIRE, _firestoreWire.js: this function reads Firestore over gzipped REST; set before anything loads firebaseAdmin.js)
 const { parseBody } = require("./_charmNestAuth");
 
 /* PASSNOW (23 Nov 2026, items 21 and 22: a press waited 61 s): a worker that found no pass running left its request for the next one and started none, so it waited for the cron, up to a minute. It asks for a pass now (driveSoon: never while the drive is off; one that runs already is asked to go again). */

@@ -5,6 +5,7 @@
  *  DORMANT: while Charm_Nest_Open/drive is absent or "off" (or "files" is not in its cloudSteps, or a computer carries the sheet's run) the lease refuses to begin and nothing is written.
  *  The writer is given Lib.call only (the cloud's in-process, fenced call of charmNestLibrary), never its ops table. When a job ends it kicks the driver (driveSoon "task"). */
 "use strict";
+global.__firestoreRest = true;   // (GZIPWIRE, _firestoreWire.js: this function reads Firestore over gzipped REST; set before anything loads firebaseAdmin.js)
 const { parseBody } = require("./_charmNestAuth");
 
 exports.handler = async (event) => {
