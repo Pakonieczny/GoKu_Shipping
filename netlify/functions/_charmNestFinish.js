@@ -165,6 +165,19 @@ async function endJob(X, kind, why) {
 /* ════ the steps ════ */
 const STEP = {};
 
+/* OLDROUND (11 Dec 2026, GF Draft 65: 64 pieces placed and saved at 12:09; a round begun before that one, still running beside it, ended 77 seconds later and was written over it: 22 pieces lost their places):
+   a nest is written only on the sheet it read. Why this one is out of date, "" when it is not: another nest's layout was written on the sheet after this one read it (the revision it wrote is past this one's
+   base); or the sheet has placed pieces this nest says nothing of (neither placed, nor turned away, nor taken off to keep an order whole). Pieces that only joined the sheet meanwhile change nothing. */
+function outdated(rec, j, result, task, id) {
+  const ld = (task && task.lastDone) || {};
+  if (!j || j.cloud !== true || j.layoutBase == null) return "";
+  if (ld.outcome === "done" && ld.forNest === true && ld.nestJobId && String(ld.nestJobId) !== String(id) && ld.written && num(ld.written.layoutRev) > num(j.layoutBase)) return `the nest ${ld.nestJobId} was written on it`;
+  if (!["gold", "silver"].includes(rec.metal)) return "";
+  const w = result.ordersWhole || {}, said = new Set([...(result.placements || []).map(p => p && p.id), ...(result.rejects || []), ...(w.lifted || []), ...(w.mates || []), ...(w.wholeMates || [])].map(String));
+  const live = new Set((rec.charms || []).filter(c => c && !c.excluded).map(c => String(c.id))), lost = (rec.placements || []).filter(p => p && live.has(String(p.id)) && !said.has(String(p.id)));
+  return lost.length ? `${lost.length} piece(s) were placed on it` : "";
+}
+
 /** S0: the job — what is written (a finished nest, or the record as it stands), and the sheet taken for it (finishClaim begin). */
 STEP.S0 = async X => {
   const { db, task } = X, want = task.want || {}; let rec = await readSheet(db, X.sheetId);
@@ -213,6 +226,8 @@ STEP.S0 = async X => {
     if (result && Array.isArray(result.placements)) {
       const base = j.layoutRev != null ? num(j.layoutRev) : j.input && j.input.layoutRev != null ? num(j.input.layoutRev) : null;
       if (base != null && base !== num(rec.layoutRev)) throw new Stop("superseded", `the nest ${want.nestJobId} was made for layout ${base}; the sheet is at ${num(rec.layoutRev)} now: it is not written`);
+      const old = outdated(rec, j, result, task, want.nestJobId);   // (OLDROUND)
+      if (old) throw new Stop("superseded", `the nest ${want.nestJobId} read the sheet before ${old}: it is not written`);
       nest = { jobId: String(want.nestJobId), result, appendOnly: j.appendOnly != null ? !!j.appendOnly : result.appendOnly != null ? !!result.appendOnly : j.input && j.input.appendOnly != null ? !!j.input.appendOnly : null,   // (ONCEWHOLE: the cloud's pick says it in its result)
         intakePhase: j.auto && String(j.mode || "auto") !== "fresh" ? "fill" : null };   // (build step 7b: the cloud's own ask of a nest is the page's live intake, its quick gap fill: phase "fill")
     }
@@ -896,4 +911,4 @@ async function membershipCheck(X) {
   return { own, wanted, differs, why: differs ? "NOPARTIALSET: a partial sheet its set does not list is a draft; the writer changes no membership (P4): the assembly unit drafts it" : null, at: Date.now() };
 }
 
-module.exports = { run, carries, STEPS, STEP, WRITER_FIELDS, workDir, FINISH, BUDGET_MS, afterNestMarks, pathsOf, layoutOf, sheetOf, liftedOf, dirtyAfter };
+module.exports = { run, carries, STEPS, STEP, WRITER_FIELDS, workDir, FINISH, BUDGET_MS, afterNestMarks, pathsOf, layoutOf, sheetOf, liftedOf, dirtyAfter, outdated };

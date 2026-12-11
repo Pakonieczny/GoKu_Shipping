@@ -302,7 +302,9 @@ async function start(L, b) {
   });
   if (out && out.ok && L.revTouch) L.revTouch(["s:" + sheetId]);
   // (a nest a person asked for, or their change left owing, starts here, beside an automatic one of its metal: it stood queued 2.5 minutes for 27 s of work, order 4245537582)
-  if (out && out.ok && !auto && !out.held && out.status === "queued") await ensureSlot(db, { id: out.jobId }, 0, { by: "person", kick: L.kickSlot }, { dispatched: [] }).catch(e => console.warn("[nest] not started at once:", out.jobId, e && e.message));
+  // (OLDROUND, 11 Dec 2026: a press never starts a second nest of a sheet beside the one running: each would be written over the other. It stands queued, and starts when that one ends)
+  const nesting = out && out.ok && !auto && !out.held && out.status === "queued" && rec.runId ? (await liveJobsOfRun(db, rec.runId).catch(() => [])).some(j => String(j.sheetId) === String(sheetId) && j.status === "running" && j.id !== out.jobId) : false;
+  if (out && out.ok && !auto && !out.held && !nesting && out.status === "queued") await ensureSlot(db, { id: out.jobId }, 0, { by: "person", kick: L.kickSlot }, { dispatched: [] }).catch(e => console.warn("[nest] not started at once:", out.jobId, e && e.message));
   /* NEXTATONCE (11 Dec 2026: a long Gold Filled line; each nest's writer asked the next one within a second, and it stood queued until the driver's pass came round to the lanes, five to fifteen minutes):
      a nest the cloud asks for starts at once where its lane is free, by the lanes' own rule (pumpLanes: one nest at a time of a run and metal, the oldest queued first, each slot through its own lease, so
      the driver can never start it twice). Not at night while the driver sleeps (NIGHTSLEEP), as every other routine start. */
