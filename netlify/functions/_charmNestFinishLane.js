@@ -10,7 +10,7 @@
  *    tickWhy(db, runId)   the cron's reason to start a driver pass: a writer's task that went quiet (its lease stale, or a job left mid-way with no writer).                   */
 "use strict";
 const Lease = require("./_charmNestLease");
-const FINISH = "Charm_Nest_Finish", JOBS = "Charm_Nest_Jobs", MAX_START = 6, REASK_MS = 30 * 60000;
+const FINISH = "Charm_Nest_Finish", JOBS = "Charm_Nest_Jobs", MAX_START = 6, REASK_MS = 30 * 60000, JAM_MS = 5 * 60000;
 const ENDED = new Set(["done", "superseded", "failed", "skipped", "waiting"]);
 const num = v => (Number.isFinite(+v) ? +v : 0);
 const midway = t => !!(t && t.job && t.job.step && !ENDED.has(t.job.step));
@@ -32,7 +32,7 @@ async function finishedNest(db, s, t) {
 /* RETAKE (11 Dec 2026): a nest its writer is done with is taken again, as a nest that just ended is, when what it left can be put right:
      unwritten  the writer only drew the sheet's picture in its place (WANTWHOLE, _charmNestFinishOps.js): a layout with more of the sheet's pieces was made and never written;
      jammed     a Gold Filled / Sterling Silver draft whose nest turned pieces away that are still on it, with other orders waiting behind them: nothing on it changed, so no nest of it is ever asked
-                again. Its writer moves them on, or puts them last in line, and asks the next nest (S8); asked again after half an hour at the soonest.
+                again. Its writer moves them on, or puts them last in line, and asks the next nest (S8); asked again after five minutes at the soonest.
    Only a nest of the sheet exactly as it is now, and one that keeps every piece the sheet has placed (keepsLayout). → the nest's id, or null */
 const keepsLayout = (s, j) => {
   const r = j && (j.result || j.best); if (!s || !r || !Array.isArray(r.placements) || num(j.layoutBase) !== num(s.layoutRev) || num(j.contentBase) !== num(s.contentRev)) return false;
@@ -44,7 +44,7 @@ async function retakeNest(db, s, t, now) {
   const placed = new Set((s.placements || []).map(p => p && String(p.id))), open = new Set((s.charms || []).filter(c => c && !c.excluded && !placed.has(String(c.id))).map(c => String(c.id)));
   if (!open.size || !placed.size) return null;
   const idOf = r => String(r && typeof r === "object" ? r.id : r), unwritten = ld.outcome === "skipped" && /^its picture was drawn again/.test(String(ld.why || ""));
-  const jammed = !!s.draft && !s.releaseFull && !s.problem && s.endedBy !== "stopped" && ["gold", "silver"].includes(s.metal) && now - num(ld.at) > REASK_MS && (s.rejects || []).some(r => open.has(idOf(r))) && (s.feedWait || []).some(x => open.has(String(x)));
+  const jammed = !!s.draft && !s.releaseFull && !s.problem && s.endedBy !== "stopped" && ["gold", "silver"].includes(s.metal) && now - num(ld.at) > JAM_MS && (s.rejects || []).some(r => open.has(idOf(r))) && (s.feedWait || []).some(x => open.has(String(x)));
   if (!unwritten && !jammed) return null;
   const js = await db.collection(JOBS).doc(id).get(), j = js.exists ? js.data() || {} : null;
   if (!j || String(j.status || j.state || "") !== "done" || !keepsLayout(s, j)) return null;
@@ -110,4 +110,4 @@ async function tickWhy(db, runId, now) {
   return q.docs.some(d => { const t = d.data() || {}; return Lease.stale(t, now) || (midway(t) && !Lease.held(t, now)); }) ? "a sheet's files task went quiet" : null;
 }
 
-module.exports = { driveUnit, tickWhy, finishedNest, retakeNest, keepsLayout, MAX_START, REASK_MS };
+module.exports = { driveUnit, tickWhy, finishedNest, retakeNest, keepsLayout, MAX_START, REASK_MS, JAM_MS };

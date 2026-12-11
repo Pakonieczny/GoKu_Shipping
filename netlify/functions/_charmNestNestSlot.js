@@ -78,6 +78,25 @@ function protectedOf(rec, saved, word) {
 /* NOWHOLE (Paul, 21 Nov 2026: "You must remove that rule. You cannot reinstate every part on a sheet after one part comes"): NQ's whole layout is OFF for every metal. A Gold Filled or
    Sterling Silver sheet is nested as before NQ: the pieces already on it stay where they lie and the new ones are placed around them. (The list is kept, empty, so the code above reads as it did.) */
 const WHOLE_METALS = [];
+/* BACKLOG (11 Dec 2026, Paul: "start nesting all the backlog immediately and quickly"; 500 Gold Filled pieces of 362 orders in line, and a nest of one order takes two minutes of making the sheet's
+   pieces and writing its files for seconds of search): a Gold Filled / Sterling Silver draft with BACKLOG.orders or more orders waiting seats them in ONE nest. The rule is the same, only the files are
+   written once for many: the orders are tried one at a time, the oldest first, each whole, beside the pieces on the sheet, which stay where they lie (searchSeq: a search of its own for each order).
+   It stops when the sheet has no room for five orders in a row (it is full then: FULLAFTER5), when BACKLOG.ms is up, or at BACKLOG.pieces; the orders not tried yet wait for the next nest. */
+const WHOLE_LINE = ["gold", "silver"];
+const BACKLOG = { orders: 3, pieces: 60, ms: 4 * 60000, misses: 5 };
+/** The orders a nest of a long line tries, in turn. o: { all, placedIds, keyOf (the order's number), onSheet (Set of keys), isLast, turn }. → { units: [[id]], wait: [id] } | null (no long line). */
+function backlogTurn(o) {
+  const by = new Map();
+  for (const c of o.all.filter(c => !o.placedIds.has(String(c.id))).sort(o.turn)) { const k = o.keyOf(c); if (!by.has(k)) by.set(k, []); by.get(k).push(c); }
+  if (by.size < BACKLOG.orders) return null;
+  const list = [...by].map(([k, u], i) => ({ u, i, last: u.some(c => o.isLast(c)) ? 1 : 0, mine: o.onSheet.has(k) ? 1 : 0 })).sort((a, b) => a.last - b.last || b.mine - a.mine || a.i - b.i).map(x => x.u);
+  const units = []; let n = 0;
+  // (an order bigger than a sheet, cut in chunks, is nested by itself, as it always was)
+  for (const u of list) { if (u.some(c => c.chunk) || (n && n + u.length > BACKLOG.pieces)) break; units.push(u.map(c => String(c.id))); n += u.length; }
+  if (units.length < 2) return null;
+  const take = new Set(units.flat());
+  return { units, wait: list.flat().map(c => String(c.id)).filter(id => !take.has(id)) };
+}
 /** Whether the cloud lays this sheet out whole (see NQ above). */
 /** NOBLOCK (_charmNestFinish.js lastInLine): the orders a sheet's nests try only after every other waiting one: they have no room on it and could not move on. → Set of order numbers */
 const orderNo = c => String((c && c.order) || "").split("/")[0];
@@ -155,11 +174,16 @@ async function prepare(ctx) {
   const last = lastOrders(rec), isLast = c => (last.has(orderNo(c)) ? 1 : 0);   // (NOBLOCK)
   if (last.size) env.turnOrder = (sh, it) => { const by = NestPlan.turnOrder(sh, it, env); return (a, b) => isLast(a) - isLast(b) || by(a, b); };
   let items = whole || released ? all : NestPlan.feedTurn(view, all, env);
+  let seq = null;   // (BACKLOG)
   /* ONEPIECE (Paul, 21 Nov 2026: "they go on one piece at a time"): every nest places exactly ONE waiting piece next to the pieces already on the sheet (they stay where they lie); the others
      wait for the next nests, one at a time (feedWait). One piece is a search of seconds: no nest ever runs out of time or loses its work. A piece of an order already on the sheet goes first. */
   { const placedIds = new Set((view.placements || []).map(p => String(p.id))), key = c => String((c && c.order) || "").split("/")[0], onSheet = new Set(all.filter(c => placedIds.has(String(c.id))).map(key));
     const waiting = items.filter(c => !placedIds.has(String(c.id))).map((c, i) => [c, i]).sort((a, b) => isLast(a[0]) - isLast(b[0]) || (onSheet.has(key(b[0])) ? 1 : 0) - (onSheet.has(key(a[0])) ? 1 : 0) || a[1] - b[1]).map(x => x[0]);
-    if (!whole && !released && waiting.length > 1) {
+    // (BACKLOG: a draft with a long line tries its orders one after another in this one nest)
+    seq = !whole && !fresh && !released && !noDrop && !keepPlaced && rec.draft === true && WHOLE_LINE.includes(rec.metal) && !NestPlan.gapFilling(view)
+      ? backlogTurn({ all, placedIds, keyOf: key, onSheet, isLast, turn: (env.turnOrder || ((sh, it) => NestPlan.turnOrder(sh, it, env)))(view, all) }) : null;
+    if (seq) { const take = new Set(seq.units.flat()); items = all.filter(c => placedIds.has(String(c.id)) || take.has(String(c.id))); view.feedWait = seq.wait; }
+    else if (!whole && !released && waiting.length > 1) {
       /* PAIRTOGETHER (Paul, 22 Nov 2026: "why are earrings only nesting a single piece"; the Dachshund pair 4243337038 was split, its Right on GF Draft 3 and its Left alone on a new
          draft): the unit of a nest is ONE ORDER, never one piece: the first waiting piece and every other waiting piece of its order (a pair's two earrings, every piece of a
          multi-piece order) are nested together, so they are placed together or turned away together (keepOrdersWhole moves them on as one) */
@@ -200,14 +224,15 @@ async function prepare(ctx) {
   }
   let n = Math.max(1, Math.min(Nest.MAX_SLOTS, NestPlan.searchCount(solverJob, items.length, () => 1)));
   if (alt) { n = Math.min(Nest.MAX_SLOTS, n + 1); altSlot = n - 1; }   // (a slot of its own beside the whole layout's searches; at six, five search the whole layout)
-  const keep = NestPlan.keepPlan(solverJob, n, items.length, 0);
+  if (seq) n = 1;   // (BACKLOG: one slot, one order after another)
+  const keep = seq ? null : NestPlan.keepPlan(solverJob, n, items.length, 0);
   const infoOf = new Map(charms.map(c => [c.id, c.orderInfo]));
   const meta = { charms: all.map(c => metaCharm(c, infoOf.get(c.id) ? flat(infoOf.get(c.id)) : null, c.pinned ? flat(c.pinned) : null)), feedWait: (view.feedWait || []).map(String), appendOnly: view.appendOnly,
     nestInitial: view.nestInitial ? view.nestInitial.map(flat) : null, noDrop, protectedIds: roseProtected ? (roseProtected.placements || []).map(p => String(p.id)) : [], topup: view.topup || null,
     stock: flat(Nest.stockFor(S, rec.metal, view)), usablePt2: Nest.usableArea(S, view), clearancePt: +S.settings.clearancePt || 0, maxFill: +S.settings.maxFill || 0.8, nospread: S.settings.nospread !== "off",
     missing, verifyRes: [4, 6, 8].includes(+S.settings.verifyRes) ? +S.settings.verifyRes : 6, ...(offMetal.length ? { offMetal } : {}) };
   if (whole) Object.assign(meta, { whole: true, seated, altSlot, altNestInitial: alt ? alt.lockedPlacements.filter(p => seated.includes(p.id)).map(flat) : null });
-  return { input: Object.assign({ v: 1, jobId: job.id, sheetId: rec.id, metal: rec.metal, n, keepMax: keep ? keep.max : 0, job: packJob(solverJob), meta }, alt ? { alt: packJob(alt), altSlot } : {}), n, keep, items: items.length, missing, feedWait: meta.feedWait, solverJob, altJob: alt };
+  return { input: Object.assign({ v: 1, jobId: job.id, sheetId: rec.id, metal: rec.metal, n, keepMax: keep ? keep.max : 0, job: packJob(solverJob), meta }, alt ? { alt: packJob(alt), altSlot } : {}, seq ? { seq: { units: seq.units, run: Array.isArray(rec.noRoomRun) ? rec.noRoomRun.length : 0 } } : {}), n, keep, items: items.length, missing, feedWait: meta.feedWait, solverJob, altJob: alt };
 }
 
 /* ── the slot's fenced writes ── */
@@ -269,7 +294,47 @@ async function endJob(ctx, status, why) {
 const writeFinal = (ctx, best, final) => fencedTx(ctx, async tx => { tx.set(ctx.sref, Object.assign({ final: flat(Object.assign({ at: Date.now() }, final)) }, best ? { bestJson: layoutText(best), placed: best.placements.length } : {}), { merge: true }); });
 
 /* ── search ── */
+/* BACKLOG: the orders of a long line, one after another: each is a search of its own, the job a nest of that one order would run (the sheet's pieces held where they lie, as the last order left them).
+   An order that finds no place is turned away, whole, and the next is tried. The layout so far is the slot's checkpoint: a slot taken up again goes on after the orders it has tried.
+   What it ends with: the layout, what was turned away (rejects; missedEarly: before the last order it seated, so they say nothing of the sheet as it is now), and the pieces not tried yet (seqWait). */
+async function searchSeq(ctx, input, sd) {
+  const base = ctx.solverJob || (ctx.solverJob = unpackJob(input.job)), units = input.seq.units;
+  let startMs = num(sd.searchStartMs);
+  if (!startMs) { startMs = Date.now(); await fencedTx(ctx, async tx => { tx.set(ctx.sref, { searchStartMs: startMs }, { merge: true }); }); }
+  let best = parse(sd.bestJson); if (!best || !Array.isArray(best.placements)) best = null;
+  let cur = (best ? best.placements : base.lockedPlacements || []).map(p => Object.assign({}, p)), shown = best, run = best ? num(best.seqRun) : num(input.seq.run), tried = best ? 1 : 0, trials = num(sd.trials), runs = 0;
+  const missed = new Set((best && best.rejects) || []), early = new Set((best && best.missedEarly) || []), moved = new Set((best && best.unjam && best.unjam.moved) || []), empty = !cur.length;
+  const left = () => Math.min(BACKLOG.ms - (Date.now() - startMs), ctx.deadline - TAIL_MS - Date.now());
+  ctx.progress = () => ({ placed: cur.length, total: base.pieces.length, trials, v: 0, at: Date.now() });
+  const keepBest = async () => {
+    const on = new Set(cur.map(p => String(p.id)));
+    best = Object.assign({}, Solver.publicLayout(shown), { placements: cur, rejects: [...missed], capped: [], noRoom: [...missed], pocketFilled: [], missedEarly: [...early], seqWait: units.flat().filter(id => !on.has(id) && !missed.has(id)), seqRun: run,
+      endedBy: missed.size ? "no-room" : "complete", timedOut: false, unjam: { rounds: moved.size ? 1 : 0, moved: [...moved], filled: [], tries: [] } });
+    const text = layoutText(best);
+    await fencedTx(ctx, async tx => { tx.set(ctx.sref, { bestJson: text, placed: cur.length, trials, v: 0, bestAt: Date.now() }, { merge: true }); });
+  };
+  for (const unit of units) {
+    const on = new Set(cur.map(p => String(p.id)));
+    if (unit.every(id => on.has(id) || missed.has(id))) continue;
+    if (ctx.stop || ctx.lost || (tried && (left() < 20000 || run >= BACKLOG.misses))) break;
+    const want = new Set([...on, ...unit]), held = cur.length ? cur.map(p => Object.assign({}, p)) : null;
+    const job = NestPlan.slotJob(Object.assign({}, base, { pieces: base.pieces.filter(p => want.has(String(p.id))), lockedPlacements: held, initialLayout: held, timeBudgetMs: Math.max(20000, Math.min(num(base.timeBudgetMs) || 180000, left())) }), 0, { useGPU: false });
+    const res = await Solver.solve(job, { shouldStop: () => ctx.stop || ctx.lost || Date.now() > ctx.deadline - TAIL_MS, yield: () => tick(ctx) });
+    runs++; trials += num(res && res.trials) || 1;
+    if (ctx.stop || ctx.lost) break;   // (an order whose search was cut short is not judged: it waits)
+    const now = new Set(((res && res.placements) || []).map(p => String(p.id))), fits = [...on].every(id => now.has(id)), seated = fits ? unit.filter(id => !on.has(id) && now.has(id)) : [], no = unit.filter(id => !on.has(id) && !seated.includes(id));
+    if (no.length && tried && res && (res.timedOut || res.endedBy === "budget" || res.endedBy === "stopped") && left() < 20000) break;   // (out of time, not out of room: it waits)
+    tried++;
+    if (seated.length) { for (const id of missed) early.add(id); for (const id of (res.unjam && res.unjam.moved) || []) moved.add(String(id)); cur = res.placements.map(p => Object.assign({}, p)); shown = res; run = 0; }
+    else if (!shown) shown = Object.assign({}, res, { placements: cur });
+    if (no.length) { for (const id of no) missed.add(id); run++; }
+    await keepBest();
+    if (empty && !cur.length) break;   // (the oldest order has no room on an EMPTY sheet: the nest ends with that alone, as it always did)
+  }
+  return { best, final: { endedBy: ctx.stop ? "stopped" : (best && best.endedBy) || "budget", trials, elapsedMs: Date.now() - startMs, placed: best ? best.placements.length : 0, timedOut: false, runs, v: 0 } };
+}
 async function search(ctx, input, sd) {
+  if (input.seq) return searchSeq(ctx, input, sd);   // (BACKLOG)
   // (NQ: the slot that appends to the saved layout runs its own job, once, judged as before; every other slot searches the whole layout)
   const altSlot = !!input.alt && ctx.i === num(input.altSlot);
   const base = altSlot ? (ctx.altJob || (ctx.altJob = unpackJob(input.alt))) : ctx.solverJob || (ctx.solverJob = unpackJob(input.job)), metal = input.metal, sheet = base.sheet, keep = !altSlot && num(input.keepMax) > 0, opts = keep ? NestPlan.keepOpts(metal) : {};
@@ -353,12 +418,16 @@ async function finishCheck(ctx) {
     const best = finals.reduce((a, f) => (a && num(a.placed) >= num(f.placed) ? a : f), null) || {};
     const endedBy = stopped ? "stopped" : pick.endedBy || best.endedBy || "budget";
     // the orders kept whole (charm-nest-nest-plan.js keepOrdersWhole, as finishNest runs it): an order a piece of which did not fit goes to the next sheet whole
-    const byId = new Map(meta.charms.map(c => [c.id, c])), turn = new Map(base.pieces.filter(p => byId.has(p.id)).map(p => [p.id, byId.get(p.id)]));
-    const sh = { metal, sheetId: input.sheetId, placements: pick.placements.map(p => Object.assign({}, p)), rejects: (pick.rejects || []).map(String), charms: meta.charms, feedWait: meta.feedWait || [],
+    // (BACKLOG: the orders this nest did not come to wait on the sheet for the next one, as the rest of the line does)
+    const notYet = new Set(input.seq ? (pick.seqWait || []).map(String) : []), feedWait = (meta.feedWait || []).map(String).concat([...notYet]);
+    const byId = new Map(meta.charms.map(c => [c.id, c])), turn = new Map(base.pieces.filter(p => byId.has(p.id) && !notYet.has(String(p.id))).map(p => [p.id, byId.get(p.id)]));
+    const sh = { metal, sheetId: input.sheetId, placements: pick.placements.map(p => Object.assign({}, p)), rejects: (pick.rejects || []).map(String), charms: meta.charms, feedWait,
       topup: meta.topup || null, roseProtected: (meta.protectedIds || []).length ? { placements: meta.protectedIds.map(id => ({ id })) } : null, appendOnly: appended || !!meta.appendOnly, nestInitial: (appended ? meta.altNestInitial : meta.nestInitial) || null };
     const S = { settings: { clearancePt: meta.clearancePt, maxFill: meta.maxFill } };
     const wholeEnv = { groupOf: Nest.groupOf, Orders: O, usableArea: () => num(meta.usablePt2), inflatedArea: c => Nest.inflatedArea(S, c),
       settings: S.settings, nospread: () => (meta.nospread ? NoSpread : null), agent: (scope, kind, text) => notes.push(String(text).slice(0, 400)) };
+    // (BACKLOG: each order had its own turn, the oldest first, so one that found no place takes no younger one off with it: they were nested one at a time, as ever)
+    if (input.seq) wholeEnv.orderRank = () => 0;
     const whole = NestPlan.keepOrdersWhole(sh, turn, new Set(pick.pocketFilled || []), wholeEnv);
     /* NODROP (see prepare): on a released, set or approved sheet the layout that made room is kept only if every charm that was on the sheet is still on it. Otherwise the sheet keeps the
        layout it had, exactly (its record's own placements), and the pieces that came to it are turned away: the writer moves them on to the next draft of the metal (moveOn). */
@@ -386,7 +455,7 @@ async function finishCheck(ctx) {
     const vbase = appended ? unpackJob(input.alt) : base, vjob = Object.assign({}, vbase, { lockedPlacements: (vbase.lockedPlacements || []).filter(p => keptIds.has(p.id) && !moved.has(String(p.id))) });
     let verification; try { const v = Solver.verify(vjob, sh.placements, meta.verifyRes || 6); verification = Object.assign(flat(v), Array.isArray(v.cornerIds) ? { cornerIds: v.cornerIds.slice(0, 50).map(String) } : {}, Array.isArray(v.overlappingPairs) ? { overlapPairs: v.overlappingPairs.length } : {}); }
     catch (e) { verification = { ok: false, error: str(e && e.message, 200) }; }
-    const pieces = base.pieces.length, last = finals.find(f => f.timedOut) || best;
+    const pieces = base.pieces.length - notYet.size, last = finals.find(f => f.timedOut) || best;
     // (a search that ran out of time before it placed a single charm shows nothing about whether they fit: the nest is tried again, once: html finishNest's rule)
     if (!stopped && !sh.placements.length && pieces && endedBy === "budget" && (last.timedOut || !num(last.trials))) { status = "error"; error = "Ran out of time before placing a charm: the sheet is searched again"; }
     if (stopped) status = "stopped";
@@ -395,7 +464,7 @@ async function finishCheck(ctx) {
       density: num(pick.density), usablePt2: num(pick.usablePt2), freePt2: num(pick.freePt2), placedPt2: num(pick.placedPt2), pieces, slots: n,
       appendOnly: !!sh.appendOnly,   // (ONCEWHOLE: whether the nest held the sheet's saved layout where it lay, for the writer)
       ordersWhole: { done: true, lifted: whole.lifted.map(p => String(p.id)), mates: whole.mates.map(p => String(p.id)), wholeMates: whole.wholeMates.map(p => String(p.id)), behind: (whole.behind || []).map(String) },
-      verification, feedWait: (meta.feedWait || []).map(String), missing: (meta.missing || []).map(flat), notes: notes.slice(0, 20), layoutJson: text, retainedBest: !!pick.retainedBest, ...(meta.whole ? { whole: true, appended } : {}) };
+      verification, feedWait, ...(input.seq ? { backlog: true, missedEarly: (pick.missedEarly || []).map(String) } : {}), missing: (meta.missing || []).map(flat), notes: notes.slice(0, 20), layoutJson: text, retainedBest: !!pick.retainedBest, ...(meta.whole ? { whole: true, appended } : {}) };
   }
   const shref = db.collection(Nest.SHEETS).doc(ctx.job.sheetId);
   const marked = await fencedTx(ctx, async tx => {
@@ -509,4 +578,4 @@ async function handler(body, deps) {
   return { statusCode: 200, body: JSON.stringify(out).slice(0, 800) };
 }
 
-module.exports = { handler, run, prepare, search, finishCheck, protectedOf, wholeOf, lastOrders, wholePick, WHOLE_METALS, packBits, unpackBits, packJob, unpackJob, loadInput, BUDGET_MS };
+module.exports = { handler, run, prepare, search, finishCheck, protectedOf, wholeOf, lastOrders, backlogTurn, BACKLOG, wholePick, WHOLE_METALS, packBits, unpackBits, packJob, unpackJob, loadInput, BUDGET_MS };

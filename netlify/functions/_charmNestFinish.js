@@ -762,6 +762,7 @@ async function layoutOf(X) {
     result: { params: r.params || {}, endedBy: r.endedBy || "complete", trials: num0(r.trials), elapsedMs: num0(r.elapsedMs), density: num0(r.density), usablePt2: num0(r.usablePt2), freePt2: num0(r.freePt2), placedPt2: num0(r.placedPt2), pocket: r.pocket || null, metrics: r.metrics || null, pocketFilled: r.pocketFilled || [],
       lifted: [...new Set(lifted.map(String))],   // (ONCEWHOLE: pieces taken off to keep orders whole and oldest first: they fitted, so they are no "no room" (finish-core noRoomRunOf))
       // (build step 7b: what sheetFull and topupSettle read of a nest's result, and the later orders it left waiting their turn, feedWait)
+      ...(Array.isArray(r.missedEarly) && r.missedEarly.length ? { missedEarly: r.missedEarly.map(String) } : {}),   // (BACKLOG)
       rejects: (r.rejects || []).map(String), feedWait: (r.feedWait || []).map(String), ...(r.smallRoom === false || r.smallRoom === true ? { smallRoom: r.smallRoom } : {}), ...(r.timedOut ? { timedOut: true, noRoom: (r.noRoom || []).map(String), capped: (r.capped || []).map(String) } : {}) } };
 }
 /** The work state onto the sheet (placements, rejects, saved layout, the checks so far). */
