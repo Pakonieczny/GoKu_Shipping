@@ -31,11 +31,15 @@ async function cloud() {
     st.reads = 0; await ask({ recordSeals: false, wantRevs: true }); const fullReads = st.reads;
     assert.equal(probeReads, 5); assert(fullReads >= probeReads);
     // 3. a change in any watched document, by anyone, makes the next probe answer in full, with new revisions
-    for (const [what, edit] of [['a sheet', () => st.put(S, 'ready-sheet', { verification: { ok: false } })], ['its set', () => st.put(SET, 'set-fixture', { status: 'again' })], ['its run', () => st.put(RUN, 'run-fixture', { touched: 1 })]]) {
+    for (const [what, edit] of [['a sheet', () => st.put(S, 'ready-sheet', { verification: { ok: false } })], ['its set', () => st.put(SET, 'set-fixture', { status: 'again' })], ['its run', () => { const r = st.doc(RUN, 'run-fixture'), k = Object.keys(r.lines)[0]; st.put(RUN, 'run-fixture', { lines: Object.assign({}, r.lines, { [k]: Object.assign({}, r.lines[k], { state: 'waiting' }) }) }); }]]) {
       const was = await ask({ recordSeals: false, wantRevs: true }); edit();
       const now = await ask({ recordSeals: false, wantRevs: true, ifRevs: was.revs });
       assert(!now.unchanged && now.sheets.length === 3 && now.revs, `${what} changed: answered in full`); assert.notDeepEqual(now.revs, was.revs);
     }
+    // (RUNREV, 10 Dec 2026: a write to the run of what no answer is made of, as the cloud driver's save of its step and note at every pass, is no change: its lines,
+    //  live parts and line archive are what a run gives an answer, and the run's revision carries their signature)
+    { const was = await ask({ recordSeals: false, wantRevs: true }); st.put(RUN, 'run-fixture', { touched: 1, note: 'a later pass' });
+      const now = await ask({ recordSeals: false, wantRevs: true, ifRevs: was.revs }); assert.equal(now.unchanged, true, "a write to its run of fields no answer reads: unchanged"); }
     st.put(S, 'ready-sheet', { verification: { ok: true } });
     // 4. a card not read before, a bad key list, or recordSeals:true never take the cheap answer
     const base = await ask({ wantRevs: true });

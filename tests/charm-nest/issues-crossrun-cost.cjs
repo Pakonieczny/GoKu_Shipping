@@ -94,8 +94,17 @@ const issuesOf = ans => { const out = {}; for (const s of ans.sheets || []) for 
     assert.equal(same.queries, 0, 'the unchanged read asks no query');
     assert.equal(same.reads, Object.keys(first.revs).length, 'and reads the watched documents only');
     srv.st.put('Charm_Nest_Runs', 'lib-run-2', { note: 'a later save' });
+    // (RUNREV, 10 Dec 2026: a save of what no answer is made of, as the cloud driver's every pass saves the open run's note, step and status, is no change: the run is
+    //  read for its lines once more, the signature is the same, and nothing else is read)
+    const noted = await ask(srv, some, { ifRevs: first.revs });
+    assert.equal(noted.unchanged, true, "a save to the other run of fields no answer reads (its note) is not a change");
+    assert.equal(noted.queries, 0, 'that unchanged read asks no query either');
+    assert.equal(noted.reads, Object.keys(first.revs).length + 1, 'and reads the watched documents and the run saved, once more');
+    const runNow = srv.st.doc('Charm_Nest_Runs', 'lib-run-2'), k2 = Object.keys(runNow.lines || {})[0];
+    assert.ok(k2, 'the other run holds lines');
+    srv.st.put('Charm_Nest_Runs', 'lib-run-2', { lines: Object.assign({}, runNow.lines, { [k2]: Object.assign({}, runNow.lines[k2], { state: 'held', hold: 'test' }) }) });
     const again = await ask(srv, some, { ifRevs: first.revs });
-    assert.ok(!again.unchanged && again.sheets, 'a save to the other run is a change: the full answer is made again');
+    assert.ok(!again.unchanged && again.sheets, "a save to the other run's lines is a change: the full answer is made again");
 
     // 4. the run records list their orders as numbers too (the page writes receipt ids as it was given them)
     seed(srv.st, library(), { numbers: true });
