@@ -33,22 +33,34 @@ async function finishedNest(db, s, t) {
      unwritten  the writer only drew the sheet's picture in its place (WANTWHOLE, _charmNestFinishOps.js): a layout with more of the sheet's pieces was made and never written;
      jammed     a Gold Filled / Sterling Silver draft whose nest turned pieces away that are still on it, with other orders waiting behind them: nothing on it changed, so no nest of it is ever asked
                 again. Its writer moves them on, or puts them last in line, and asks the next nest (S8); asked again after five minutes at the soonest.
-   Only a nest of the sheet exactly as it is now, and one that keeps every piece the sheet has placed (keepsLayout). → the nest's id, or null */
+     sendOn     (SENDON, Paul 11 Dec 2026, GF_Dec.05.26_Set-1_Sheet-1: order 4261734745's custom Chihuahua, drawn a week after the order, came home to its full sheet of a set; its nest found no room,
+                kept the layout and turned the whole order away to the next draft (NODROP, WHOLEMOVE), and that nest was never written: the Chihuahua stood on the sheet unplaced, its order
+                split, and nothing asked again) a nest whose turned-away pieces are still on the sheet: taken again at once after a picture-only run, else after half an hour (no loop: once
+                written, the sheet is at new revisions and no longer the one the nest read).
+   Only a nest of the sheet exactly as it is now, and one that keeps every piece the sheet has placed, or says where it goes: turned away to go on with its order (keepsLayout). → the nest's id, or null */
+const idOf = r => String(r && typeof r === "object" ? r.id : r);
+/** The pieces a nest's result turns away to go on to the next sheet: the ones it had no room for, and the placed ones that go on with their order (keep the order whole). */
+const turnedAway = r => new Set([...(Array.isArray(r && r.rejects) ? r.rejects : []).map(idOf), ...["lifted", "mates", "wholeMates"].flatMap(k => (r && r.ordersWhole && Array.isArray(r.ordersWhole[k]) ? r.ordersWhole[k] : []).map(idOf))]);
 const keepsLayout = (s, j) => {
   const r = j && (j.result || j.best); if (!s || !r || !Array.isArray(r.placements) || num(j.layoutBase) !== num(s.layoutRev) || num(j.contentBase) !== num(s.contentRev)) return false;
-  const on = new Set(r.placements.map(p => p && String(p.id))); return (s.placements || []).every(p => !p || on.has(String(p.id)));
+  const on = new Set(r.placements.map(p => p && String(p.id))), away = turnedAway(r); return (s.placements || []).every(p => !p || on.has(String(p.id)) || away.has(String(p.id)));
 };
 async function retakeNest(db, s, t, now) {
   const ld = t && t.lastDone, nj = s && s.nestJob && typeof s.nestJob === "object" ? s.nestJob : null, id = nj ? String(nj.jobId || nj.id || "") : "";
   if (!ld || !id || ld.nestJobId !== id || midway(t) || num(s.roseCutAt) > 0 || num(s.laserDoneAt) > 0) return null;
   const placed = new Set((s.placements || []).map(p => p && String(p.id))), open = new Set((s.charms || []).filter(c => c && !c.excluded && !placed.has(String(c.id))).map(c => String(c.id)));
   if (!open.size || !placed.size) return null;
-  const idOf = r => String(r && typeof r === "object" ? r.id : r), unwritten = ld.outcome === "skipped" && /^its picture was drawn again/.test(String(ld.why || ""));
+  const unwritten = ld.outcome === "skipped" && /^its picture was drawn again/.test(String(ld.why || ""));
   const jammed = !!s.draft && !s.releaseFull && !s.problem && s.endedBy !== "stopped" && ["gold", "silver"].includes(s.metal) && now - num(ld.at) > JAM_MS && (s.rejects || []).some(r => open.has(idOf(r))) && (s.feedWait || []).some(x => open.has(String(x)));
-  if (!unwritten && !jammed) return null;
+  const stale = ld.outcome !== "done" && now - num(ld.at) > REASK_MS;   // (SENDON: a run that did not write it, half an hour ago or more)
+  if (!unwritten && !jammed && !stale) return null;
   const js = await db.collection(JOBS).doc(id).get(), j = js.exists ? js.data() || {} : null;
   if (!j || String(j.status || j.state || "") !== "done" || !keepsLayout(s, j)) return null;
-  return jammed || (j.result || j.best).placements.length > placed.size ? id : null;
+  const r = j.result || j.best, away = turnedAway(r), here = new Set((s.charms || []).filter(c => c && !c.excluded).map(c => String(c.id))), noted = new Set((s.rejects || []).map(idOf));
+  // (SENDON: never written: a piece it turned away is still placed here, or still here and not in the record's turned-away list, which its write would have put there)
+  const sendOn = [...away].some(x => placed.has(x) || (here.has(x) && !noted.has(x)));
+  if (!unwritten && !jammed && !sendOn) return null;   // (a run that only ended long ago asks again for SENDON alone)
+  return jammed || sendOn || r.placements.length > placed.size ? id : null;
 }
 
 async function driveUnit(ctx) {
