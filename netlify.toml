@@ -248,6 +248,8 @@
 # files read with the vendored pdf-lib (_charmNestPdf.js). The page's {id, job} mode is unchanged.
 [functions."charmNestSolve-background"]
   external_node_modules = ["@google-cloud/firestore", "@resvg/resvg-js"]
+  # (11 Dec 2026: a nest of 264 pieces ran out of its 1 GB, and a nest is all computing: twice the memory is twice the processor, so each takes about half the time)
+  memory = "2gb"
   included_files = ["vendor/**"]
 
 # The driver's pass makes pieces (cloud plan v2, build steps 3 and 4: _charmNestIntake.js, _charmNestPieceHost.js,
