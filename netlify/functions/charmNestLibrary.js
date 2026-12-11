@@ -385,12 +385,41 @@ const CUSTOM_POOL_ID=/^(?:\d{5,20}|CUSTOM-\d{8}-\d{1,6})_20\d{6}\d{4}_\d{1,3}$/,
    for an older run, or the names of its live parts) and whether it has a line archive, so outside a transaction it is read for those three fields alone. The documents and their
    update times (revs) are the same; only the bytes sent change. A transaction (a seal written on the answer) still reads the whole record, exactly as before. */
 const RUN_READY_FIELDS=["lines","liveLines","lineArchive"];
+/* RUNREV (Paul, 10 Dec 2026: cut the Firestore bill further; READMETER 10 Dec: laserStatus is the Library's biggest reader, 1.9 GB in the 4 PM hour, its run records the
+   largest share; 9 Dec: "the open run is rewritten by every pass, so it is always new"). The cloud driver saves the open run's own fields (status, step, note, errors,
+   driveAt, control: _charmNestDrive.js recordOf, "never its lines") at every pass, and each save moved the run's update time, the revision a Library's live read holds
+   for it ('r:' in revs). Every open Library then took a full answer (its sheets, sets, runs, archive and holders lookups) made of exactly what it already had: a run's part
+   of an answer is RUN_READY_FIELDS (above) and the parts they name, nothing else of the record. A run's revision in an answer is now its update time and a short signature
+   of those three fields ('<update time>~<sig>'). When the probe (laserUnchanged) finds a run's update time moved, it takes the signature at the new time from what this
+   instance knows (its last answer or probe at that time), or from its copy kept at that time (DOCSKEPT), or else reads those three fields once (and keeps them, for
+   the full answer that may follow), and the run counts as unchanged when the signature is the same: a write that changed what the answer is made of always changes them (its
+   lines, the names of its live parts, which are their content, or its archive's count), so nothing that would change an answer is missed. A revision without a signature
+   (a page that read before this) is probed exactly as before. Only laserStatus' own revisions carry it: the page sends them back to laserStatus alone. */
+function canonJson(v) {
+  if (v === undefined) return "null";
+  if (v === null || typeof v !== "object") return JSON.stringify(v);
+  if (Array.isArray(v)) return "[" + v.map(canonJson).join(",") + "]";
+  return "{" + Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => JSON.stringify(k) + ":" + canonJson(v[k])).join(",") + "}";
+}
+const runSigKept = new Map(), RUN_SIG_MAX = 4000;   // (path|update time -> signature: a run read again at the same update time is not hashed again)
+function runSigOf(snap, at = null) {
+  const path = at || (snap && snap.ref && typeof snap.ref.path === "string" ? snap.ref.path : ""), ut = revOf(snap), key = path && ut !== "0" ? path + "|" + ut : "";
+  if (key && runSigKept.has(key)) return runSigKept.get(key);
+  const d = (snap && snap.exists && snap.data()) || {};
+  const sig = require("crypto").createHash("sha1").update(canonJson({ lines: d.lines, liveLines: d.liveLines, lineArchive: d.lineArchive })).digest("hex").slice(0, 16);
+  if (key) { if (runSigKept.size >= RUN_SIG_MAX) runSigKept.clear(); runSigKept.set(key, sig); }
+  return sig;
+}
+/** A run's revision in a laserStatus answer: '<update time>~<signature of RUN_READY_FIELDS>', "0" for a run that is not there. */
+const runRevOf = snap => (snap && snap.exists ? revOf(snap) + "~" + runSigOf(snap) : revOf(snap));
+const revSig = r => { const s = String(r == null ? "" : r), c = s.indexOf("~"); return c >= 0 ? s.slice(c + 1) : null; };
+const revTime = r => { const s = String(r == null ? "" : r), c = s.indexOf("~"); return c >= 0 ? s.slice(0, c) : s; };
 async function productionReadiness(records,{tx=null,revs=null}={}) {
   const get=ref=>tx?tx.get(ref):ref.get(),runs=new Map(),lines=new Map(),wanted=new Set(records.flatMap(Readiness.orderIds)),unverified=new Set();
   const getRun=id=>tx?tx.get(col(RUNS).doc(id)):getAllKept([col(RUNS).doc(id)],RUN_READY_FIELDS).then(([s])=>s);   // (RUNMASK; DOCSKEPT: sent again only when the run was written)
   for(const id of [...new Set(records.map(s=>s.runId).filter(isId))]){
     const snap=await getRun(id),run=snap.exists?await withLiveLines(id,snap.data()):null;
-    if(revs)revs['r:'+id]=revOf(snap);
+    if(revs)revs['r:'+id]=runRevOf(snap);
     runs.set(id,run || {});
     const archived=run?.lineArchive?await archivedLines(id,{orders:wanted}):{lines:{}};
     for(const [key,l] of Object.entries({...archived.lines,...run?.lines}))if(wanted.has(String(l.orderId || key.split('_')[0])))lines.set(key,{...l,key,orderId:String(l.orderId || key.split('_')[0])});
@@ -408,7 +437,7 @@ async function productionReadiness(records,{tx=null,revs=null}={}) {
       const had=seen.get(id) || new Set(),orders=new Set([...asked].filter(o=>!had.has(o)));
       if(!orders.size)continue;
       let run=runs.get(id);
-      if(!run){const snap=await getRun(id);run=snap.exists?await withLiveLines(id,snap.data()):null;if(revs)revs['r:'+id]=revOf(snap);runs.set(id,run || {});}
+      if(!run){const snap=await getRun(id);run=snap.exists?await withLiveLines(id,snap.data()):null;if(revs)revs['r:'+id]=runRevOf(snap);runs.set(id,run || {});}
       const archived=run?.lineArchive?await archivedLines(id,{orders}):{lines:{}};
       for(const [key,l] of Object.entries({...archived.lines,...run?.lines})){const order=String(l.orderId || key.split('_')[0]);if(orders.has(order) && !lines.has(key))lines.set(key,{...l,key,orderId:order});}
       seen.set(id,new Set([...had,...orders]));
@@ -431,7 +460,7 @@ async function productionReadiness(records,{tx=null,revs=null}={}) {
   // otherwise its plain pieces would incorrectly become "unknown" just because this view shows another set.
   const dependencies=[...evidence.values()].filter(s=>!records.includes(s));
   for(const id of [...new Set(dependencies.map(s=>s.runId).filter(isId))]){
-    if(!runs.has(id)){const snap=await getRun(id);if(revs)revs['r:'+id]=revOf(snap);runs.set(id,snap.exists?await withLiveLines(id,snap.data()):{});}
+    if(!runs.has(id)){const snap=await getRun(id);if(revs)revs['r:'+id]=runRevOf(snap);runs.set(id,snap.exists?await withLiveLines(id,snap.data()):{});}
     const run=runs.get(id),orders=new Set(dependencies.filter(s=>s.runId===id).flatMap(Readiness.orderIds));
     const archived=run?.lineArchive?await archivedLines(id,{orders}):{lines:{}};
     for(const [key,l] of Object.entries({...archived.lines,...run?.lines}))if(orders.has(String(l.orderId || key.split('_')[0])))lines.set(key,{...l,key,orderId:String(l.orderId || key.split('_')[0])});
@@ -738,13 +767,29 @@ async function laserUnchanged(sheetIds, setIds, revs) {
   if (!keys.length || keys.length > MAX_REVS || !keys.every(k => REV_KEY.test(k))) return 0;
   const asked = [...new Set((sheetIds || []).filter(isId))].map(id => "s:" + id).concat([...new Set([].concat(setIds || []).filter(isId))].map(id => "t:" + id));
   if (!asked.length || !asked.every(k => Object.prototype.hasOwnProperty.call(revs, k))) return 0;   // (a card not read before: read in full)
-  const coll = { s: SHEETS, t: SETS, r: RUNS, c: CUSTOM }, parts = [];
-  const fed = await getAllFeed(keys.map(k => col(coll[k[0]]).doc(k.slice(2))), ["updatedAt"]);   // (CHANGEFEED: the documents' update times without a read each)
-  if (fed) { for (let i = 0; i < keys.length; i++) if (revOf(fed[i]) !== String(revs[keys[i]])) return 0; return keys.length; }
-  for (let i = 0; i < keys.length; i += 100) parts.push(keys.slice(i, i + 100));
-  const answers = await Promise.all(parts.map(part => db.getAll(...part.map(k => col(coll[k[0]]).doc(k.slice(2))), { fieldMask: ["updatedAt"] })));
-  for (let i = 0; i < parts.length; i++) for (let j = 0; j < parts[i].length; j++) if (revOf(answers[i][j]) !== String(revs[parts[i][j]])) return 0;
-  return keys.length;
+  const coll = { s: SHEETS, t: SETS, r: RUNS, c: CUSTOM }, refs = keys.map(k => col(coll[k[0]]).doc(k.slice(2)));
+  let heads = await getAllFeed(refs, ["updatedAt"]);   // (CHANGEFEED: the documents' update times without a read each)
+  if (!heads) {
+    const parts = []; for (let i = 0; i < refs.length; i += 100) parts.push(refs.slice(i, i + 100));
+    heads = [].concat(...(await Promise.all(parts.map(part => db.getAll(...part, { fieldMask: ["updatedAt"] })))));
+  }
+  // (RUNREV: a run whose update time moved counts as unchanged when what the answer takes of it has the same signature: known on this instance for that update time
+  //  (its last full answer or probe), or held here (DOCSKEPT) at that time, or else read: RUN_READY_FIELDS, one read each, kept for the full answer that may follow)
+  const again = [], mk = RUN_READY_FIELDS.join(",");
+  for (let i = 0; i < keys.length; i++) {
+    const was = String(revs[keys[i]]), sig = keys[i][0] === "r" ? revSig(was) : null, now = revOf(heads[i]);
+    if (now === (sig !== null ? revTime(was) : was)) continue;
+    if (sig === null || now === "0") return 0;
+    const known = runSigKept.get(refs[i].path + "|" + now);
+    if (known !== undefined) { if (known !== sig) return 0; continue; }
+    again.push(i);
+  }
+  if (!again.length) return keys.length;
+  const got = new Map(), want = [];
+  for (const i of again) { const c = DOC_KEEP_BYTES ? docKeep.get(docKeyOf(refs[i], mk)) : null; if (c && c.t === revOf(heads[i])) got.set(i, c.snap); else want.push(i); }
+  if (want.length) (await readDocs(want.map(i => refs[i]), RUN_READY_FIELDS)).forEach((s, n) => { got.set(want[n], s); keepDoc(docKeyOf(refs[want[n]], mk), s); });
+  for (const i of again) { const s = got.get(i); if (!s || !s.exists || runSigOf(s, refs[i].path) !== revSig(String(revs[keys[i]]))) return 0; }
+  return keys.length + want.length;
 }
 /* ── The Library's revision (Paul, 7 Oct: the Google Cloud bill, and "real time" for a Complete Order or a Print QR Label). What a
    reader costs must follow what CHANGES, not the clock. One tiny document, Charm_Nest_Rev/library, is written (n + 1) after every
