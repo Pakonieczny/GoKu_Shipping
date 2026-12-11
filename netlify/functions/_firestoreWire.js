@@ -21,6 +21,9 @@
  *      every answer was called cut short once more reads were asked at once than there are connections (32; a run has 139 sheets). Firestore's requests are no longer sent by node-fetch:
  *      ask() sends them on the same agent, takes the answer whole, and lets Node itself say whether it is complete (res.complete). So a whole answer is never refused, and one really
  *      cut short is found before the library sees any of it: a read is then asked again (2, above, which covered only a connection lost before the answer began).
+ *   5. WIREQUIET (11 Dec 2026: the driver's passes stood still until Netlify ended them at 15 minutes, and a sheet's writer with them, their leases alive all the while). A request whose
+ *      answer never came was waited for without end: nothing here, nor in the library's REST transport, had a time limit. A request that hears nothing at all for QUIET_MS is closed
+ *      now: a read is asked again (2, above); a write fails in words, as it does when its connection is lost. Said in the function's log, with the request's kind.
  *  On only in a function whose entry asks for it (global.__firestoreRest = true: the Charm Sorter functions), never elsewhere. FIRESTORE_REST=off in the environment turns it off
  *  everywhere at the next cold start. Anything unexpected while installing (another library layout, Firestore already in use) leaves gRPC exactly as it was.               */
 "use strict";
@@ -28,6 +31,7 @@ const https = require("https");
 const zlib = require("zlib");
 const IDLE_MS = 4000;      // (a free connection older than this is closed, not reused: a frozen instance's connections may be dead)
 const MAX_RETRY = 2;       // (a read that failed on its connection is asked again at most this many times)
+const QUIET_MS = 60000;    // (WIREQUIET: a request that hears nothing this long is closed)
 const READ_RPC = /:(batchGet|runQuery|runAggregationQuery|beginTransaction|rollback|listCollectionIds|partitionQuery)(\?|$)/;
 const HOST = /^https:\/\/firestore\.googleapis\.com[:/]/i;
 const G = global.__firestoreWire || (global.__firestoreWire = { on: false, why: "", tried: false, rpc: 0, retries: 0, fresh: 0, bytes: 0 });
@@ -77,6 +81,17 @@ class WireAgent extends https.Agent {
   }
 }
 
+/* ALREADYTHERE (11 Dec 2026: no round of the driver reached the sheets or the sets any more). Over REST, "that document is there already" (a create of one that exists) and "try again" are both
+   HTTP 409, and the library reads every 409 as "try again": it sent the create again and again for TEN MINUTES, then gave up. A write sent twice (a press sent again, a step of the driver done again:
+   _charmNestMutations.js begin) is found out by just that create, so each one held its round, or a person's press, until it was killed. Such an answer is told at once, as over gRPC: code 6. */
+function alreadyThere(buf, gz) {
+  try {
+    const j = JSON.parse(String(gz ? zlib.gunzipSync(buf) : buf)), er = ((Array.isArray(j) ? j.find(x => x && x.error) : j) || {}).error;
+    if (!er || er.status !== "ALREADY_EXISTS") return null;
+    return Object.assign(new Error("6 ALREADY_EXISTS: " + (er.message || "the document is there already")), { code: 6, details: String(er.message || "") });
+  } catch (_) { return null; }
+}
+
 /** One request to Firestore and its whole answer (WIREWHOLE, above), as a node-fetch Response. nf = node-fetch, for its Response, Headers and errors: the library sees what it always saw. */
 function ask(nf, u, opts) {
   return new Promise((resolve, reject) => {
@@ -84,24 +99,32 @@ function ask(nf, u, opts) {
     new nf.Headers(opts.headers || {}).forEach((v, k) => { headers[k] = v; });
     headers.accept = headers.accept || "*/*"; headers["user-agent"] = headers["user-agent"] || "node-fetch/1.0 (+https://github.com/bitinn/node-fetch)";   // (what node-fetch sent)
     headers["accept-encoding"] = "gzip";
-    let req = null, answered = false, done = false;
-    const end = (err, answer) => { if (done) return; done = true; if (sig) sig.removeEventListener("abort", stop); if (err) reject(err); else resolve(answer); };
+    let req = null, answered = false, done = false, quiet = null;
+    const end = (err, answer) => { if (done) return; done = true; clearTimeout(quiet); if (sig) sig.removeEventListener("abort", stop); if (err) reject(err); else resolve(answer); };
     const stop = () => { end(new nf.AbortError("The user aborted a request.")); if (req) req.destroy(); };
     const fail = e => end(new nf.FetchError(`request to ${u} failed, reason: ${e.message}`, "system", e));
+    const heard = () => { clearTimeout(quiet); if (done) return; quiet = setTimeout(() => {   // (WIREQUIET)
+      const ms = opts.quietMs || QUIET_MS; G.quiet = (G.quiet || 0) + 1;
+      try { console.warn(`[wire] Firestore said nothing for ${Math.round(ms / 1000)} s: ${(/:(\w+)(\?|$)/.exec(u) || [])[1] || "request"} closed${answered ? " part-way" : ""}`); } catch (_) { /* a note only */ }
+      fail(Object.assign(new Error("Firestore did not answer in time"), { code: "ETIMEDOUT" })); if (req) req.destroy();
+    }, opts.quietMs || QUIET_MS); };
     const cut = () => fail(Object.assign(new Error("the connection closed before the whole answer came"), { code: "ECONNRESET" }));
     if (sig) { if (sig.aborted) { stop(); return; } sig.addEventListener("abort", stop); }
+    heard();
     req = https.request(u, { method: opts.method || "GET", headers, agent: opts.agent });
     req.on("error", fail);
+    req.on("finish", heard);   // (the request went out: its answer's time starts)
     req.on("close", () => { if (!answered) cut(); });
     req.on("response", res => {
-      answered = true;
+      answered = true; heard();
       const parts = [];
-      res.on("data", d => parts.push(d));
+      res.on("data", d => { parts.push(d); heard(); });
       res.on("error", fail);
       res.on("close", cut);   // (after "end", when the answer was whole: nothing left to do then)
       res.on("end", () => {
         if (!res.complete) { cut(); return; }
         const buf = Buffer.concat(parts), gz = buf.length > 0 && /gzip/i.test(res.headers["content-encoding"] || "");
+        const there = res.statusCode === 409 ? alreadyThere(buf, gz) : null; if (there) { end(there); return; }   // (ALREADYTHERE)
         const body = gz ? zlib.createGunzip() : new (require("stream").PassThrough)();   // (unzipped as the library reads it: what is held is the small copy)
         body.end(buf);
         end(null, new nf.Response(body, { url: u, status: res.statusCode, statusText: res.statusMessage, headers: { "content-type": res.headers["content-type"] || "application/json" } }));
@@ -118,7 +141,7 @@ function wrapFetch(orig, agent, o = {}) {
   const fetchFs = function (url, init) {
     const u = typeof url === "string" ? url : (url && url.href) || String(url);
     if (!host.test(u)) return orig.apply(this, arguments);
-    const opts = Object.assign({}, init || {}, { agent });
+    const opts = Object.assign({}, init || {}, { agent }, o.quietMs ? { quietMs: o.quietMs } : {});
     const again = READ_RPC.test(u) || String(opts.method || "GET").toUpperCase() === "GET";
     G.rpc++; rpc(1);
     const go = n => ask(orig, u, opts).catch(err => {
@@ -147,7 +170,7 @@ function install(admin, o = {}) {
     const meter = () => global.__readMeter && typeof global.__readMeter.wire === "function" ? global.__readMeter : null;
     let carry = 0;   // (bytes not yet counted as a whole KB)
     const agent = new WireAgent({ agentOptions: o.agentOptions, idleMs: o.idleMs, now: o.now, count: d => { carry += d; const kb = Math.floor(carry / 1024); if (kb > 0) { carry -= kb * 1024; const M = meter(); if (M) M.wire(kb, 0); } } });
-    nf.default = wrapFetch(orig, agent, { host: o.host, rpc: n => { const M = meter(); if (M) M.wire(0, n); } });
+    nf.default = wrapFetch(orig, agent, { host: o.host, quietMs: o.quietMs, rpc: n => { const M = meter(); if (M) M.wire(0, n); } });
     (o.firestore || admin.firestore()).settings({ preferRest: true });
     G.on = true; G.why = "REST + gzip"; G.agent = agent;
   } catch (e) {
@@ -157,4 +180,4 @@ function install(admin, o = {}) {
   return G;
 }
 
-module.exports = { install, wrapFetch, ask, WireAgent, transient, gaxFetchModule, state: G, IDLE_MS, MAX_RETRY, READ_RPC, _reset: () => { G.on = false; G.why = ""; G.tried = false; G.rpc = 0; G.retries = 0; G.fresh = 0; G.bytes = 0; } };
+module.exports = { install, wrapFetch, ask, WireAgent, transient, gaxFetchModule, state: G, IDLE_MS, QUIET_MS, MAX_RETRY, READ_RPC, _reset: () => { G.on = false; G.why = ""; G.tried = false; G.rpc = 0; G.retries = 0; G.fresh = 0; G.bytes = 0; } };

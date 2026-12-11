@@ -75,7 +75,13 @@ async function carries(db, tx, d) {
 
 /* ── the work folder ── */
 const workDir = (sheetId, jobId) => `${WORK}/${sheetId}/${jobId}`;
-async function putWork(bucket, path, data, type) { await bucket.file(path).save(Buffer.isBuffer(data) ? data : Buffer.from(data), { resumable: false, contentType: type || "application/octet-stream", metadata: { cacheControl: "no-store", metadata: { uploadedBy: "charmNestSheet-background" } } }); }
+async function putWork(bucket, path, data, type) {
+  const buf = Buffer.isBuffer(data) ? data : Buffer.from(data), meta = { resumable: false, contentType: type || "application/octet-stream", metadata: { cacheControl: "no-store", metadata: { uploadedBy: "charmNestSheet-background" } } };
+  for (let n = 0; ; n++) {   // (SAVEPACE: a save refused for its rate is sent again)
+    try { return await bucket.file(path).save(buf, meta); }
+    catch (e) { if (n >= 4 || !(["429", "503"].includes(String(e && e.code)) || /rate limit/i.test(String(e && e.message)))) throw e; await new Promise(r => setTimeout(r, 1200 * (n + 1))); }
+  }
+}
 async function getWork(bucket, path) { try { const [b] = await bucket.file(path).download(); return b; } catch (e) { if (e && (e.code === 404 || e.code === "404")) return null; throw e; } }
 async function dropWork(bucket, dir) { try { await bucket.deleteFiles({ prefix: dir + "/" }); } catch (_) { /* a lifecycle rule takes what is left */ } }
 /** The token already on an object (never rotated: every link to the path stays valid; charmNestOutput.js existingToken). */
@@ -777,7 +783,12 @@ function applyW(X) {
 }
 /** The sheet's placements back into the work state (after a fix moved or shrank some). */
 function syncW(X) { X.W.placements = X.sh.placements.map(p => Object.assign({}, p)); if (X.sh.nestInitial) X.W.nestInitial = X.sh.nestInitial.map(p => Object.assign({}, p)); }
-async function saveW(X) { syncW(X); await X.nonceHeld(); await putWork(X.bucket, X.dir + "/state.json", JSON.stringify(X.W), "application/json"); }
+/* SAVEPACE (11 Dec 2026: "exceeded the rate limit for object mutation operations": a fast step saved state.json twice in a second, Google takes one save a second of one object, and the sheet's
+   write began again): the saves of this file are a little over a second apart, and one Google refuses for its rate, or could not take just then, is sent again (putWork). */
+async function saveW(X) {
+  syncW(X); const wait = num(X.savedWAt) + 1100 - Date.now(); if (num(X.savedWAt) > 0 && wait > 0) await new Promise(r => setTimeout(r, Math.min(1100, X.env && X.env.fastSave ? 0 : wait)));
+  await X.nonceHeld(); await putWork(X.bucket, X.dir + "/state.json", JSON.stringify(X.W), "application/json"); X.savedWAt = Date.now();
+}
 async function saveAreas(X) {
   if (!X.areas) return;
   const out = {}; for (const [k, a] of X.areas) out[k] = X.Render.packArea(a);
