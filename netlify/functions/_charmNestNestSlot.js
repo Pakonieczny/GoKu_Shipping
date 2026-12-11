@@ -83,7 +83,7 @@ const WHOLE_METALS = [];
    written once for many: the orders are tried one at a time, the oldest first, each whole, beside the pieces on the sheet, which stay where they lie (searchSeq: a search of its own for each order).
    It stops when the sheet has no room for five orders in a row (it is full then: FULLAFTER5), when BACKLOG.ms is up, or at BACKLOG.pieces; the orders not tried yet wait for the next nest. */
 const WHOLE_LINE = ["gold", "silver"];
-const BACKLOG = { orders: 3, pieces: 60, ms: 4 * 60000, misses: 5 };
+const BACKLOG = { orders: 3, pieces: 60, ms: 8 * 60000, misses: 5 };
 /** The orders a nest of a long line tries, in turn. o: { all, placedIds, keyOf (the order's number), onSheet (Set of keys), isLast, turn }. → { units: [[id]], wait: [id] } | null (no long line). */
 function backlogTurn(o) {
   const by = new Map();
@@ -173,7 +173,15 @@ async function prepare(ctx) {
   const released = !!rec.releaseFull;
   const last = lastOrders(rec), isLast = c => (last.has(orderNo(c)) ? 1 : 0);   // (NOBLOCK)
   if (last.size) env.turnOrder = (sh, it) => { const by = NestPlan.turnOrder(sh, it, env); return (a, b) => isLast(a) - isLast(b) || by(a, b); };
-  let items = whole || released ? all : NestPlan.feedTurn(view, all, env);
+  /* OWNONLY (11 Dec 2026: a Gold Filled draft full at 68 pieces held 196 more of other orders, the rest of a line too long to move on at once): "its own orders' pieces" are those of an order that
+     has a piece on it. On a full DRAFT the others of a line (BACKLOG.orders or more of them) are not nested: they wait (feedWait), and the writer sends them on (feedNext) */
+  let ownOnly = null;
+  if (released && rec.draft === true && !rec.setId && WHOLE_LINE.includes(rec.metal)) {
+    const at = new Set((view.placements || []).map(p => String(p.id))), key = c => String((c && c.order) || "").split("/")[0], mine = new Set(all.filter(c => at.has(String(c.id))).map(key)), others = all.filter(c => !at.has(String(c.id)) && !mine.has(key(c)));
+    if (mine.size && new Set(others.map(key)).size >= BACKLOG.orders) ownOnly = new Set(others.map(c => String(c.id)));
+  }
+  let items = ownOnly ? all.filter(c => !ownOnly.has(String(c.id))) : whole || released ? all : NestPlan.feedTurn(view, all, env);
+  if (ownOnly) view.feedWait = [...new Set((view.feedWait || []).map(String).concat([...ownOnly]))];
   let seq = null;   // (BACKLOG)
   /* ONEPIECE (Paul, 21 Nov 2026: "they go on one piece at a time"): every nest places exactly ONE waiting piece next to the pieces already on the sheet (they stay where they lie); the others
      wait for the next nests, one at a time (feedWait). One piece is a search of seconds: no nest ever runs out of time or loses its work. A piece of an order already on the sheet goes first. */

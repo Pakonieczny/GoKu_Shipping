@@ -343,17 +343,20 @@ async function keepSlots(db, job, o, out) {
   for (let i = 0; i < n; i++) { const d = snaps[i].exists ? snaps[i].data() || {} : null; if (!(d && d.final)) await ensureSlot(db, job, i, o, out, snaps[i]); }
   return true;
 }
+/* THREEATONCE (11 Dec 2026, Paul: "start nesting all the backlog immediately and quickly"): up to LANE_WIDTH Gold Filled (or Sterling Silver) sheets of a run nest side by side, each sheet one nest at a
+   time, the oldest queued first; every other metal's sheets nest one after another, as before. A sheet that is nesting takes pieces all the same (NOBUSY): they go on with its next nest. */
+const LANE_WIDTH = 3, widthOf = lane => (/~(gold|silver)$/.test(String(lane)) ? LANE_WIDTH : 1);
 /** One lane per run and metal: the oldest queued job of a free lane starts; a running job's slots are kept alive. A queued job asked to stop is let start, so it closes itself. */
 async function pumpLanes(db, jobs, o = {}) {
   const out = { dispatched: [] }, lanes = new Map();
   for (const j of jobs || []) if (j && (j.status === "queued" || j.status === "running")) { const k = j.lane || j.id; if (!lanes.has(k)) lanes.set(k, []); lanes.get(k).push(j); }
-  for (const list of lanes.values()) {
+  for (const [lane, list] of lanes) {
     list.sort((a, b) => num(a.createdMs) - num(b.createdMs) || String(a.id).localeCompare(String(b.id)));
     for (const j of list) if (j.status === "queued" && j.stopRequested) await ensureSlot(db, j, 0, o, out);
     const running = list.filter(j => j.status === "running");
-    if (running.length) { for (const j of running) await keepSlots(db, j, o, out); continue; }
-    const next = list.find(j => j.status === "queued" && !j.stopRequested);
-    if (next) await ensureSlot(db, next, 0, o, out);
+    for (const j of running) await keepSlots(db, j, o, out);
+    const busy = new Set(running.map(j => String(j.sheetId))); let room = widthOf(lane) - running.length;
+    for (const j of list) if (room > 0 && j.status === "queued" && !j.stopRequested && !busy.has(String(j.sheetId))) { busy.add(String(j.sheetId)); room--; await ensureSlot(db, j, 0, o, out); }
   }
   return out;
 }
@@ -362,7 +365,7 @@ async function startLane(db, runId, lane, o = {}) {
   const ls = await db.collection("Charm_Nest_Drive").doc("lease").get();
   if (require("./_charmNestDrive").sleeping(ls.exists ? ls.data() || {} : {}, Date.now())) return { night: true };
   const live = (await liveJobsOfRun(db, runId)).filter(j => j.lane === lane);
-  if (live.some(j => j.status === "running")) return { busy: true };
+  if (live.filter(j => j.status === "running").length >= widthOf(lane)) return { busy: true };
   return pumpLanes(db, live, Object.assign({ by: "feed" }, o));
 }
 /** The driver is told a task ended (charmNestLibrary driveSoon, for a worker): never while the drive is off; best-effort. */

@@ -331,13 +331,40 @@ async function seatChanged(X, rec) {
   return rec;
 }
 /** Pieces a sheet turned away go on to the next sheet in line (charm-nest-place.js nextSheet: NOSPREAD, PAIR / PAIR2, ONEFILL / PAIRFIX), or a new draft, in one transaction; that sheet nests them at once. */
+const FILL_NEXT = 60, MOVE_MAX = 240;   // (FILLNEXT: about a sheet's worth; WHOLEORDERS: finishOverflow takes 300 pieces at most)
 async function moveOn(X, rec, moving, why, unit) {
   const Nest = require("./_charmNestNest"), NP = require("../../charm-nest-nest-plan.js"), Place = require("../../charm-nest-place.js"), S = await Nest.readSettings(X.db);
   const world = await require("./_charmNestPlaceUnit").readWorld({ db: X.db, runId: rec.runId, read: X.read });
   const rs = await X.db.collection("Charm_Nest_Runs").doc(String(rec.runId)).get(), run = Object.assign({ runId: rec.runId }, rs.exists ? rs.data() || {} : {});
-  const H = Place.recordHost({ run, records: world.records, sets: world.sets, settings: world.settings, preset: world.preset, partial: world.partial });
-  const me = H.views().find(v => v.sheetId === rec.id) || H.refresh(rec), ids = new Set(moving.map(c => String(c.id))), movingV = (me.charms || []).filter(c => ids.has(String(c.id)));
-  const next = H.rules.nextSheet(me, movingV.length ? movingV : moving, { orderKey: NP.orderKey, admitted: (p, units) => Nest.planEnv(S).nospreadAdmitted(p, units) });
+  const mk = () => Place.recordHost({ run, records: world.records, sets: world.sets, settings: world.settings, preset: world.preset, partial: world.partial });
+  const choose = (H, list) => { const me = H.views().find(v => v.sheetId === rec.id) || H.refresh(rec), of = new Set(list.map(c => String(c.id))), mv = (me.charms || []).filter(c => of.has(String(c.id)));
+    return H.rules.nextSheet(me, mv.length ? mv : list, { orderKey: NP.orderKey, admitted: (p, units) => Nest.planEnv(S).nospreadAdmitted(p, units) }); };
+  let H = mk(), next = null;
+  /* (WHOLEORDERS, 11 Dec 2026: the cut at 300 pieces left one order on two sheets, and 300 pieces passed a draft with 31 on it. A long Gold Filled / Sterling Silver line moves on by whole orders, oldest
+     first: an order that already has pieces on a later open draft joins them there; then FILLNEXT, FILL_NEXT pieces at most to the next sheet in line that takes them; only the rest, MOVE_MAX pieces
+     at most in one write, opens a new draft. What one move leaves, S8's next one takes) */
+  const fast = ["gold", "silver"].includes(rec.metal), ord = c => String((c && c.order) || "").split("/")[0], O = require("../../charm-nest-orders.js");
+  const upTo = (list, max) => { const by = new Map(), out = []; for (const c of list.slice().sort((a, b) => NP.orderRank(a, O) - NP.orderRank(b, O))) { const k = ord(c) || String(c.id); if (!by.has(k)) by.set(k, []); by.get(k).push(c); }
+    for (const u of by.values()) { if (out.length && out.length + u.length > max) break; out.push(...u); } return out; };
+  const home = fast && moving.length > 1 ? (() => { const mine = new Map(); for (const c of moving) { const k = ord(c); if (k) { if (!mine.has(k)) mine.set(k, []); mine.get(k).push(c); } }
+    const onMe = new Set((rec.placements || []).map(p => p && String(p.id))); for (const c of rec.charms || []) if (c && onMe.has(String(c.id))) mine.delete(ord(c));   // (an order with a piece placed on this sheet is this sheet's own)
+    for (const v of H.views()) { if (v.metal !== rec.metal || v._new || v.sheetId === rec.id || num(v.page) <= num(rec.page) || !v.draft || v.setId || H.closed(v)) continue;
+      const here = new Set((v.charms || []).map(ord)), part = [...mine].filter(([k]) => here.has(k)).flatMap(x => x[1]); if (part.length) return { v, part }; }
+    return null; })() : null;
+  if (home && home.part.length < moving.length) { next = home.v; moving = home.part; }
+  else {
+    if (fast && moving.length > MOVE_MAX) moving = upTo(moving, MOVE_MAX);
+    next = choose(H, moving);
+    if (fast && moving.length > FILL_NEXT) {
+      // (what already waits on a sheet counts: no sheet is sent more than about a sheet's worth, so the drafts fill side by side)
+      const part = upTo(moving, FILL_NEXT), H2 = mk(), n2 = part.length < moving.length ? choose(H2, part) : null, real = v => !!v && !v._new && !!v.sheetId;
+      const waits = v => { const on = new Set((v.placements || []).map(p => p && String(p.id))); return (v.charms || []).filter(c => c && !c.excluded && !on.has(String(c.id))).length; };
+      const room = real(n2) ? FILL_NEXT - waits(n2) : 0, fit = room > 0 ? upTo(part, room) : [];
+      if (fit.length && fit.length <= room) { H = H2; next = n2; moving = fit; }
+      else if (real(next)) next = null;   // (a new draft)
+    }
+  }
+  const ids = new Set(moving.map(c => String(c.id)));
   const fresh = () => ({ create: { metal: rec.metal, page: next && next._new ? next.page : Math.max(0, ...H.views().filter(v => v.metal === rec.metal).map(v => num(v.page))) + 1, day: run.day || null, greenLeftover: next && next._new ? next.greenLeftover || null : null } });
   const body = { op: "finishOverflow", id: rec.id, runId: rec.runId, layoutBase: num(rec.layoutRev), contentBase: num(rec.contentRev), pieceIds: [...ids], why,
     to: !next || next._new || !next.sheetId ? fresh() : { sheetId: next.sheetId, layoutBase: num(next.layoutRev), contentBase: num(next.contentRev) } };
@@ -606,9 +633,17 @@ STEP.S8 = async X => {
     return end(said.join(" · "));
   }
   if (plan.kind === "move") {
-    const r = await moveOn(X, rec, plan.moving, `turned away by ${name}'s nest`);   // (b)
+    let r = await moveOn(X, rec, plan.moving, `turned away by ${name}'s nest`);   // (b)
     if (r && r.ok && r.moved) said.push(`${r.moved} piece(s) moved on to ${r.to.name || "a new draft"}`);
     else if (r && !r.conflict && feed.act === "nest") { const n = await lastInLine(X, rec, plan.moving); if (n) said.push(`${n} piece(s) that could not move on wait last in line`); }
+    /* ALLMOVE (11 Dec 2026: 196 of 496 pieces stayed on a full Gold Filled draft): one move takes 300 pieces at most (finishOverflow); what is left of the line follows in the next ones, each a write of its own */
+    const wanted = new Set(plan.moving.map(c => String(c.id)));
+    for (let k = 2; k <= 10 && r && r.ok && r.moved; k++) {
+      const now = await readSheet(db, X.sheetId), on = new Set(((now && now.placements) || []).map(p => p && String(p.id))), rest = ((now && now.charms) || []).filter(c => c && !c.excluded && wanted.has(String(c.id)) && !on.has(String(c.id)));
+      if (!rest.length || rest.length >= wanted.size) break;
+      const r2 = await moveOn(X, now, rest, `turned away by ${name}'s nest`, `overflow-${k}`);
+      if (r2 && r2.ok && r2.moved) said.push(`${r2.moved} more to ${r2.to.name || "a new draft"}`); r = r2 && r2.ok && r2.moved ? r2 : null;
+    }
   }
   // (c) feedOn: the later orders waiting their turn on this sheet get it, once
   if (feed.act === "nest" || feed.act === "pass+nest") {
