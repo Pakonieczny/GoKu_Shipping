@@ -27,12 +27,12 @@ const fresh = () => { F.reset(); F.net.kicks.length = 0; F.clock.set(T0); };
 const at = (y, mo, d, h, mi) => Date.UTC(y, mo, d, h, mi);   // (UTC: Toronto is UTC-5 in December, UTC-4 in July)
 
 (async () => {
-  /* ═══ A · the window: 9 PM to 6:15 AM in Toronto, standard and daylight time alike ═══ */
+  /* ═══ A · the window: 7 PM (NIGHT7PM, 11 Dec 2026; it was 9 PM) to 6:15 AM in Toronto, standard and daylight time alike ═══ */
   {
-    const cases = [[at(2026, 11, 11, 1, 59), false, '8:59 PM'], [at(2026, 11, 11, 2, 0), true, '9:00 PM'], [at(2026, 11, 11, 7, 0), true, '2:00 AM'], [at(2026, 11, 11, 11, 14), true, '6:14 AM'],
+    const cases = [[at(2026, 11, 11, 23, 59), false, '6:59 PM'], [at(2026, 11, 12, 0, 0), true, '7:00 PM'], [at(2026, 11, 11, 1, 59), true, '8:59 PM'], [at(2026, 11, 11, 2, 0), true, '9:00 PM'], [at(2026, 6, 11, 22, 59), false, '6:59 PM in July'], [at(2026, 6, 11, 23, 0), true, '7:00 PM in July'], [at(2026, 11, 11, 7, 0), true, '2:00 AM'], [at(2026, 11, 11, 11, 14), true, '6:14 AM'],
       [at(2026, 11, 11, 11, 15), false, '6:15 AM'], [at(2026, 11, 11, 11, 30), false, '6:30 AM'], [at(2026, 11, 11, 17, 0), false, 'noon'], [at(2026, 6, 11, 10, 14), true, '6:14 AM in July'], [at(2026, 6, 11, 10, 15), false, '6:15 AM in July']];
     const bad = cases.filter(([t, want]) => Drive.nightAt(t) !== want).map(c => c[2]);
-    ok('A · night is 9:00 PM to 6:14 AM, day from 6:15 AM (EST and EDT)', !bad.length, bad);
+    ok('A · night is 7:00 PM to 6:14 AM, day from 6:15 AM (EST and EDT)', !bad.length, bad);
     const was = process.env.CN_NIGHT;
     delete process.env.CN_NIGHT; ok('A · offline with no CN_NIGHT: never night (a test runs the same at any hour)', Drive.nightNow(at(2026, 11, 11, 7, 0)) === false);
     process.env.CN_NIGHT = 'off'; ok('A · CN_NIGHT=off: never night', Drive.nightNow(at(2026, 11, 11, 7, 0)) === false);

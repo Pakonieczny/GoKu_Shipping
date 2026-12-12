@@ -64,7 +64,7 @@ module.exports = function install(opts = {}) {
      when it was made (readTime, that clock). The readers (_charmNestFeed.js) then trust it: this process "stamps". Off by default: every other test reads as before. */
   const FEED = opts.feed === false ? false : !!(opts.feed || process.env.FAKE_FEED === '1');   // (a test of the reads without it says feed: false)
   const WS = FEED ? require(path.join(fnDir, '_writeStamp.js')) : null;
-  if (FEED) global.__writeStamp = Object.assign(global.__writeStamp || {}, { ok: true, epochOk: true, fake: true });
+  if (FEED) global.__writeStamp = Object.assign(global.__writeStamp || {}, { ok: true, epochOk: true, fake: true, wrote: (global.__writeStamp && global.__writeStamp.wrote) || {} });
   const tsOf = n => ({ seconds: n, nanoseconds: 0 });
   const ustamp = new Map();   // (the `_u` each record carries: its update time, unless hooks.noStamp matched the write: a write that went around the stamp)
   const stats = { reads: 0, writes: 0, readPaths: [], writePaths: [], txRuns: 0, txRetries: 0 };
@@ -73,7 +73,8 @@ module.exports = function install(opts = {}) {
   function put(p, d) {
     if (d === null) store.delete(p); else { if (bytesOf(d) > 1048576) throw new Error(`INVALID_ARGUMENT: ${p} is past the 1 MiB a document holds`); store.set(p, d); }
     ver.set(p, (ver.get(p) || 0) + 1); colVer.set(collOf(p), (colVer.get(collOf(p)) || 0) + 1); utime.set(p, ++uclock);
-    if (FEED && !(hooks.noStamp && hooks.noStamp.test(p))) ustamp.set(p, uclock - (hooks.stampLag || 0));   // (stampLag: a stamp that reads earlier than the write became visible: the millisecond the stamp is kept to)
+    if (FEED && !(hooks.noStamp && hooks.noStamp.test(p))) ustamp.set(p, uclock - (hooks.stampLag || 0));
+    if (FEED && WS.stampedColl(p) && global.__writeStamp) { const W = global.__writeStamp, c = WS.stampedColl(p); W.wrote = W.wrote || {}; W.wrote[c] = (W.wrote[c] || 0) + 1; }   // (SHAREDLOOK: this process's own writes, counted as _writeStamp.js counts them)   // (stampLag: a stamp that reads earlier than the write became visible: the millisecond the stamp is kept to)
     stats.writes++; stats.writePaths.push(p);
     if (FEED && d === null && WS.stampedColl(p) && !p.startsWith(WS.GONE)) { const g = WS.GONE + collOf(p) + '/' + p.slice(p.lastIndexOf('/') + 1); store.set(g, { c: collOf(p), id: p.slice(p.lastIndexOf('/') + 1) }); utime.set(g, ++uclock); ustamp.set(g, uclock); colVer.set(collOf(g), (colVer.get(collOf(g)) || 0) + 1); }
   }

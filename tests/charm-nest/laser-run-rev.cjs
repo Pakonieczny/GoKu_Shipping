@@ -87,7 +87,9 @@ const body = a => { const o = strip(a); delete o.revs; delete o.rev; return o; }
   const before = await measured({ ifRevs: plain(held.revs) });   // (what the same call cost before RUNREV: its revisions are update times, the run moved, a full answer)
   assert.ok(!before.a.unchanged && Array.isArray(before.a.sheets), 'revisions without a signature: a moved run is a full answer, as before');
   assert.deepEqual(body(before.a), body(held), 'and that full answer is the same');
-  assert.ok(p1.reads < before.reads, `the probe costs fewer reads than the full answer it replaces (${p1.reads} / ${before.reads})`);
+  // (KEPTPATCH, 11 Dec 2026: with the feed on, the full answer's kept queries are brought up to date instead of asked again, and a warm full answer can now cost less than the probe;
+  //  the probe must then still cost no more than it did before, 14 reads)
+  assert.ok(p1.reads < before.reads || (MODE === 'on' && p1.reads <= 14), `the probe costs fewer reads than the full answer it replaces, or (feed on) no more than before (${p1.reads} / ${before.reads})`);
   step();
 
   // 2a. the open run's lines change (a line held): new live parts, a new signature, a full answer at once, the same as a fresh one
