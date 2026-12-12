@@ -38,7 +38,7 @@ const isGone = c => String(c || "").startsWith(GONE);
 /** Install on the Firestore namespace (admin.firestore). Returns the process-wide state { ok, stamped, gone, errors, why }. Installing twice is a no-op. */
 function install(F, opts = {}) {
   if (global.__writeStamp) return global.__writeStamp;
-  const S = global.__writeStamp = { ok: false, stamped: 0, gone: 0, errors: 0, why: "", epochTried: false };
+  const S = global.__writeStamp = { ok: false, stamped: 0, gone: 0, errors: 0, why: "", epochTried: false, wrote: {} };   // (wrote: SHAREDLOOK, the commits this process began per stamped collection: a reader never shares a look begun before its own write)
   try {
     if (String(process.env.WRITE_STAMP || "").toLowerCase() === "off") { S.why = "WRITE_STAMP=off"; return S; }
     const WB = F && F.WriteBatch, DS = F && F.DocumentSnapshot;
@@ -66,7 +66,7 @@ function install(F, opts = {}) {
       return Promise.all(out).then(() => { S.gone += list.length; }, () => { S.errors++; });
     };
     const _commit = function (commitOptions) {
-      let n0 = -1, stamped = 0, later = null;
+      let n0 = -1, stamped = 0, later = null, touched = null;
       try {
         const ops = this._ops;
         if (Array.isArray(ops)) {
@@ -74,6 +74,7 @@ function install(F, opts = {}) {
           for (let i = 0; i < n0; i++) {
             const o = ops[i]; if (!o || o.__u || typeof o.op !== "function") continue;
             const coll = stampedColl(o.docPath); if (!coll) continue;
+            S.wrote[coll] = (S.wrote[coll] || 0) + 1; (touched || (touched = new Set())).add(coll);
             let probe = null; try { probe = o.op(); } catch (_) { continue; }   // (the write as _commit will build it: a delete or an update)
             if (probe && probe.delete && !isGone(coll)) { o.__u = true; gone.push([coll, String(o.docPath).split("/")[1]]); continue; }
             if (probe && probe.update) { stampOp(o); stamped++; }
@@ -89,6 +90,8 @@ function install(F, opts = {}) {
       } catch (e) { S.errors++; }
       const p = orig.call(this, commitOptions);
       if (n0 < 0 || !p || typeof p.then !== "function") return p;
+      const landed = () => { if (touched) for (const c of touched) S.wrote[c] = (S.wrote[c] || 0) + 1; };   // (SHAREDLOOK: counted when it begins and again when it has landed or failed)
+      if (touched && p && typeof p.then === "function") p.then(landed, landed);
       return p.then(resp => {
         try {
           if (resp && Array.isArray(resp.writeResults) && resp.writeResults.length > n0) resp.writeResults = resp.writeResults.slice(0, n0);   // (the caller's writes only)

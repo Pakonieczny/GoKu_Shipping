@@ -27,7 +27,14 @@ const EPOCH_RETRY_MS = 2 * 60000;
 const MAX_CHANGES = 300;               // (a look that finds this many changes in one collection starts that collection again: cheaper than catching up)
 const MAX_BYTES = 64 * 1024 * 1024;    // (the copies one instance keeps, by their JSON size; the least recently used go first)
 const ROOT = global.__charmNestFeed || (global.__charmNestFeed = { dbs: new WeakMap() });
-const stats = ROOT.stats || (ROOT.stats = { calls: 0, looks: 0, changes: 0, gone: 0, served: 0, read: 0, verified: 0, counts: 0, refreshes: 0, drops: 0, plain: 0, errors: 0, keptAsked: 0, keptServed: 0 });
+const stats = ROOT.stats || (ROOT.stats = { calls: 0, looks: 0, changes: 0, gone: 0, served: 0, read: 0, verified: 0, counts: 0, refreshes: 0, drops: 0, plain: 0, errors: 0, keptAsked: 0, keptServed: 0, lookShared: 0, keptPatched: 0 });
+/* SHAREDLOOK (Paul, 11 Dec 2026: "we already cut everything down"): the Library's sheet list asks 50 kept queries side by side, and each one began with its own look (2 reads):
+   inside one request (scope(): the Library's handler), a look of the same collection begun under LOOK_SHARE_MS ago by another read of that request is shared, unless this process
+   wrote to that collection since it began (its own write is always seen). Another request never shares a look it did not begin: what landed before it asked is always seen. */
+const LOOK_SHARE_MS = 1000;
+const ALS = ROOT.als || (ROOT.als = new (require("async_hooks").AsyncLocalStorage)());
+/** fn() inside a request's own scope (SHAREDLOOK): the reads it makes may share their looks. */
+const scope = fn => ALS.run({ looks: new Map() }, fn);
 const KEPT_DOCS = 20000, HEARD_MAX = 20000;   // (queryKept: the documents of the answers one collection keeps; the changes it remembers having heard, to count each once)
 
 /* Firestore time → a number that orders (microseconds); none → -1 */
@@ -96,7 +103,7 @@ function staleBefore(s, c, id, t) {
   const views = c.byId.get(id); if (!views) return;
   for (const [m, e] of [...views]) if ((e.snap.exists ? e.ut : e.rt) < t) forget(s, c, id, m);
 }
-function drop(s, c) { for (const id of [...c.byId.keys()]) forget(s, c, id); c.queries.clear(); c.kept.clear(); c.keptDocs = 0; c.heard.clear(); c.gen++; c.since = null; stats.drops++; }
+function drop(s, c) { for (const id of [...c.byId.keys()]) forget(s, c, id); c.queries.clear(); c.kept.clear(); c.keptDocs = 0; c.heard.clear(); c.gen++; c.since = null; c.drops = (c.drops || 0) + 1; stats.drops++; }
 /* a change heard for the first time moves the collection's generation (queryKept: every answer kept from before it is asked again) */
 function heard(c, key, t) { if ((c.heard.get(key) || -1) >= t) return; if (c.heard.size >= HEARD_MAX) c.heard.clear(); c.heard.set(key, t); c.gen++; }
 /** A document read at readTime may be kept when every change after it will be heard by this collection's next look. */
@@ -107,12 +114,36 @@ function keepable(c, readTime) {
 }
 const valueAt = (snap, f) => { try { return snap.get(f); } catch (_) { return undefined; } };
 const matches = (snap, filters) => !!(snap && snap.exists) && filters.every(([f, v]) => valueAt(snap, f) === v);
+/* KEPTPATCH: whether an array field holds any of the values asked (array-contains-any: the same type and value, "12" is not 12) */
+const anyOf = (arr, set) => Array.isArray(arr) && arr.some(v => set.has(v));
+/** KEPTPATCH: a kept array-contains-any answer brought up to date by one changed document: snap (it matches, seen through the query's select) or null (it does not, or it is gone). */
+function patchKept(c, k, id, snap) {
+  const docs = k.docs; let lo = 0, hi = docs.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (docs[m].id < id) lo = m + 1; else hi = m; }
+  const at = lo < docs.length && docs[lo].id === id;
+  if (snap) { if (at) docs[lo] = snap; else { docs.splice(lo, 0, snap); c.keptDocs++; } }
+  else if (at) { docs.splice(lo, 1); c.keptDocs--; }
+  else return;
+  stats.keptPatched++;
+}
+/** SHAREDLOOK: look(), or the look another caller of this instance began under LOOK_SHARE_MS ago when this instance has written nothing to the collection since. */
+function lookShared(db, s, c) {
+  const sc = ALS.getStore(), W = global.__writeStamp, wrote = W && W.wrote ? W.wrote[c.name] || 0 : null;
+  if (!sc || wrote === null) return look(db, s, c);
+  const now = Date.now(), L = sc.looks.get(c);
+  if (L && !L.failed && L.gen === c.drops && now - L.at <= LOOK_SHARE_MS && now >= L.at && wrote === L.wrote) { stats.lookShared++; return L.p; }
+  const rec = { at: now, wrote, gen: c.drops, failed: false, p: null };
+  sc.looks.set(c, rec);
+  rec.p = look(db, s, c).catch(e => { rec.failed = true; if (sc.looks.get(c) === rec) sc.looks.delete(c); throw e; });
+  return rec.p;
+}
 
 /** The look: what this collection had written, and deleted, since the last one (and OVERLAP_MS before it). Drops the copies older than those changes, and keeps the members of
     every query held for this collection right (the look reads each changed document's filter fields). */
 async function look(db, s, c) {
   if (!c.since) return;
-  const from = before(c.since, OVERLAP_MS), fields = [...new Set([FIELD, ...[...c.queries.values()].flatMap(q => q.filters.map(f => f[0]))])];
+  const specs = [...c.kept.values()].filter(k => k.spec);
+  const from = before(c.since, OVERLAP_MS), fields = [...new Set([FIELD, ...[...c.queries.values()].flatMap(q => q.filters.map(f => f[0])), ...specs.flatMap(k => [k.spec.field, ...k.spec.select])])];
   const [ch, gn] = await Promise.all([
     db.collection(c.name).where(FIELD, ">", from).orderBy(FIELD).select(...fields).limit(MAX_CHANGES).get(),
     db.collection(GONE + c.name).where(FIELD, ">", from).orderBy(FIELD).limit(MAX_CHANGES).get()
@@ -124,6 +155,7 @@ async function look(db, s, c) {
     const ut = tk(d.updateTime); written.set(d.id, ut);
     staleBefore(s, c, d.id, ut); heard(c, d.id, ut);
     for (const q of c.queries.values()) { if (matches(d, q.filters)) q.members.add(d.id); else q.members.delete(d.id); }
+    for (const k of specs) patchKept(c, k, d.id, anyOf(valueAt(d, k.spec.field), k.spec.any) ? masked(d, k.spec.select) : null);
     stats.changes++;
   }
   for (const g of gn.docs) {
@@ -131,6 +163,7 @@ async function look(db, s, c) {
     staleBefore(s, c, id, gt); heard(c, "\u0000gone\u0000" + id, gt);
     if ((written.get(id) || -1) > gt) continue;   // (written again after the delete: the change above has its members right)
     for (const q of c.queries.values()) q.members.delete(id);
+    for (const k of specs) patchKept(c, k, id, null);
     stats.gone++;
   }
   c.since = earlier(ch.readTime, gn.readTime) || c.since;
@@ -182,7 +215,7 @@ async function docsByIds(db, coll, ids, opts = {}) {
   const s = dbState(db), c = collState(s, coll);
   stats.calls++;
   try {
-    await look(db, s, c);
+    await lookShared(db, s, c);
     const now = Date.now(), held = new Map(), need = [];
     for (const id of uniq) { const v = viewOf(c, id, mk, mask); if (v) held.set(id, v); else need.push(id); }
     for (const id of await verify(db, s, c, [...held.values()], now)) { held.delete(id); need.push(id); }
@@ -206,7 +239,7 @@ async function docsWhere(db, coll, filters, opts = {}) {
   const s = dbState(db), c = collState(s, coll), sig = JSON.stringify(F);
   stats.calls++;
   try {
-    await look(db, s, c);
+    await lookShared(db, s, c);
     const now = Date.now(); let q = c.queries.get(sig), ids = null;
     if (q && now - q.fullAt <= VERIFY_MS) {
       stats.counts++;
@@ -245,21 +278,25 @@ async function docsWhere(db, coll, filters, opts = {}) {
 /** run() (a query of coll, by its caller's own key: the same key, the same query) answered from what this instance got for it while nothing in coll has been written or deleted since
     (the look says so), at most VERIFY_MS old; any change to coll asks again. For the queries the two above do not answer (array-contains-any, order, limit). Each caller gets
     its own list of the same snapshots (their data() is a fresh object each time). An error of run() is the caller's, as it would be. */
-async function queryKept(db, coll, key, run) {
-  const view = q => ({ docs: q.docs.slice(), size: q.docs.length, empty: !q.docs.length, readTime: q.readTime, forEach(f) { this.docs.forEach(f); } });
+async function queryKept(db, coll, key, run, spec = null) {
+  const view = (docs, readTime) => ({ docs: docs.slice(), size: docs.length, empty: !docs.length, readTime, forEach(f) { this.docs.forEach(f); } });
   if (!stamped(coll) || !(await on(db))) { stats.plain++; return run(); }
   const s = dbState(db), c = collState(s, coll);
+  // KEPTPATCH: an array-contains-any query whose field and select are named ({ field, any: [values], select: [fields] }) is kept up to date by each look (the changed documents
+  // it reads, with that field), not asked again at every change to its collection; still asked again whole every VERIFY_MS
+  const sp = spec && typeof spec.field === "string" && Array.isArray(spec.any) && spec.any.length && Array.isArray(spec.select) && spec.select.length ? { field: spec.field, any: new Set(spec.any), select: spec.select.map(String) } : null;
   stats.calls++; stats.keptAsked++;
-  try { await look(db, s, c); } catch (err) { stats.errors++; drop(s, c); return run(); }
+  try { await lookShared(db, s, c); } catch (err) { stats.errors++; drop(s, c); return run(); }
   const now = Date.now(), k = c.kept.get(key);
-  if (k && k.gen === c.gen && now - k.at <= VERIFY_MS) { stats.keptServed++; c.kept.delete(key); c.kept.set(key, k); return view(k.q); }
-  if (k) { c.kept.delete(key); c.keptDocs -= k.q.docs.length; }
+  if (k && (k.spec ? !!sp : k.gen === c.gen) && now - k.at <= VERIFY_MS) { stats.keptServed++; c.kept.delete(key); c.kept.set(key, k); return view(k.docs, k.readTime); }
+  if (k) { c.kept.delete(key); c.keptDocs -= k.docs.length; }
   const gen = c.gen, q = await run();
   if (q && Array.isArray(q.docs) && q.docs.length <= KEPT_DOCS / 4 && keepable(c, q.readTime)) {
-    c.kept.set(key, { q, gen, at: now }); c.keptDocs += q.docs.length;
-    while (c.keptDocs > KEPT_DOCS && c.kept.size) { const [k0, v0] = c.kept.entries().next().value; c.kept.delete(k0); c.keptDocs -= v0.q.docs.length; }
+    const docs = sp ? q.docs.slice().sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)) : q.docs.slice();
+    c.kept.set(key, { docs, readTime: q.readTime, gen, at: now, spec: sp }); c.keptDocs += docs.length;
+    while (c.keptDocs > KEPT_DOCS && c.kept.size) { const [k0, v0] = c.kept.entries().next().value; c.kept.delete(k0); c.keptDocs -= v0.docs.length; }
   }
-  return q && Array.isArray(q.docs) ? view(q) : q;
+  return q && Array.isArray(q.docs) ? view(q.docs, q.readTime) : q;
 }
 
-module.exports = { on, docsByIds, docsWhere, queryKept, before, stats, VERIFY_MS, MAX_CHANGES, OVERLAP_MS, _state: dbState, _reset: db => { const s = ROOT.dbs.get(db); if (s) { for (const c of s.colls.values()) drop(s, c); s.epoch = { ok: false, at: 0, cleared: false }; } } };
+module.exports = { on, scope, docsByIds, docsWhere, queryKept, before, stats, VERIFY_MS, MAX_CHANGES, OVERLAP_MS, _state: dbState, _reset: db => { const s = ROOT.dbs.get(db); if (s) { for (const c of s.colls.values()) drop(s, c); s.epoch = { ok: false, at: 0, cleared: false }; } } };

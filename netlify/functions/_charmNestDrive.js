@@ -693,14 +693,14 @@ const FINISH_LOOK = { at: 0 }, FINISH_LOOK_MS = 3 * 60000;
 /* (CLOUDRUN: the live cloud is Netlify's Lambda or the Cloud Run service, K_SERVICE being set by Cloud Run itself; a test sets none of them) */
 const liveCloud = () => !!(process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NETLIFY || process.env.K_SERVICE);
 function finishLookDue(now, L) { if (!liveCloud()) return true; return now - FINISH_LOOK.at >= (sleeping(L, now) ? NIGHT_GAP_MS : FINISH_LOOK_MS); }
-/** NIGHTQUIET / NIGHTSLEEP: 9 PM to 6:15 AM in Toronto, when nobody works (the day's first passes and world builds, from 6:15, have it ready by 6:30); what a person waits on is never
+/** NIGHTQUIET / NIGHTSLEEP: 7 PM (NIGHT7PM; it was 9 PM) to 6:15 AM in Toronto, when nobody works (the day's first passes and world builds, from 6:15, have it ready by 6:30); what a person waits on is never
     held back. ("asked again" is no longer a reason at night by itself: a person's press keeps the driver awake, personAt; the cron's own "again" waits like the rest.) */
 const WAIT_GAP_MS = 5 * 60000, NIGHT_GAP_MS = 60 * 60000, AWAKE_MS = 30 * 60000, NIGHT_URGENT = /press waits|request waits|request is under way|label ask|change of mode|lift|release|a take-off waits|cancel was recorded|engraving file/i;
-const NIGHT_END_MIN = 6 * 60 + 15, NIGHT_START_MIN = 21 * 60;
+const NIGHT_END_MIN = 6 * 60 + 15, NIGHT_START_MIN = 19 * 60;   // (NIGHT7PM, Paul 11 Dec 2026, the bill: the night begins at 7 PM, not 9 PM; a person's press still wakes the driver at once)
 function nightNow(t) { const f = String(process.env.CN_NIGHT || "").toLowerCase(); if (f === "on" || f === "off") return f === "on";   // (CN_NIGHT=on|off: a test, or the owner, decides)
   if (!liveCloud()) return false;   // (only the live cloud keeps quiet at night: a test runs the same at any hour)
   return nightAt(t); }
-/** Whether Toronto's clock at t is in the night (9 PM to 6:15 AM), whatever the cloud: the window alone. */
+/** Whether Toronto's clock at t is in the night (7 PM to 6:15 AM), whatever the cloud: the window alone. */
 function nightAt(t) {
   try { const p = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Toronto", hour: "numeric", minute: "numeric", hourCycle: "h23" }).formatToParts(new Date(t || Date.now())), v = k => +((p.find(x => x.type === k) || {}).value || 0), m = v("hour") * 60 + v("minute");
     return m >= NIGHT_START_MIN || m < NIGHT_END_MIN; } catch (_) { return false; } }

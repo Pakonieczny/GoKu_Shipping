@@ -340,17 +340,18 @@ async function runsOfOrders(get, orders, fresh) {
     const kept = fresh ? null : holders.get(PREFIX + o);
     if (kept && now - kept.at < ttl) out.set(o, new Set(kept.runs)); else { out.set(o, new Set()); ask.push(o); }
   }
-  const forms = v => [String(v)].concat(Number.isSafeInteger(+v) ? [+v] : []);
-  const batches = []; for (let i = 0; i < ask.length; i += 15) batches.push(ask.slice(i, i + 15));
+  const forms = v => [String(v)].concat(Number.isSafeInteger(+v) ? [+v] : []), asked = new Set(ask);
+  const kept = !fresh && Feed && ask.length && await Feed.on(db);   // (KEPTCHUNKS: each order in the group it joined first; else as before, the orders asked, 15 to a query)
+  const batches = kept ? keptChunks("holders|" + PREFIX, ask, 15) : []; if (!kept) for (let i = 0; i < ask.length; i += 15) batches.push(ask.slice(i, i + 15));
   await Promise.all(batches.map(async batch => {   // (FASTOPEN: side by side: 600 orders were 40 rounds one after the other)
-    const values = batch.flatMap(forms), asked = new Set(batch);
-    const ask = (name, q) => (fresh ? get(q) : keptQuery(name, "holders|" + JSON.stringify(values), q));   // (CHANGEFEED: a transaction reads as before)
-    const [a, b] = await Promise.all([ask(RUNS, col(RUNS).where("orders", "array-contains-any", values).select("orders")), ask(RUN_LINES, col(RUN_LINES).where("orders", "array-contains-any", values).select("runId", "orders"))]);
+    const values = batch.flatMap(forms);
+    const ask = (name, q, select) => (fresh ? get(q) : keptQuery(name, "holders|" + JSON.stringify(values), q, { field: "orders", any: values, select }));   // (CHANGEFEED: a transaction reads as before; KEPTPATCH)
+    const [a, b] = await Promise.all([ask(RUNS, col(RUNS).where("orders", "array-contains-any", values).select("orders"), ["orders"]), ask(RUN_LINES, col(RUN_LINES).where("orders", "array-contains-any", values).select("runId", "orders"), ["runId", "orders"])]);
     for (const [docs, runOf] of [[a.docs, d => d.id], [b.docs, d => d.data().runId]]) for (const d of docs) {
       const id = runOf(d);
       if (isId(id)) for (const o of new Set((d.data().orders || []).map(String))) if (asked.has(o)) out.get(o).add(id);
     }
-    if (!fresh && ttl) for (const o of batch) holders.set(PREFIX + o, { at: now, runs: [...out.get(o)] });
+    if (!fresh && ttl) for (const o of batch) if (asked.has(o)) holders.set(PREFIX + o, { at: now, runs: [...out.get(o)] });
   }));
   if (holders.size > HOLDERS_MAX) { for (const [k, v] of holders) if (now - v.at >= ttl) holders.delete(k); if (holders.size > HOLDERS_MAX) holders.clear(); }
   return out;
@@ -628,7 +629,24 @@ async function readDocs(refs, mask = null) {
 }
 /** q.get() outside a transaction, answered again from what this instance got for the same query (key) while nothing in its collection was written or deleted since (Feed.queryKept). */
 const collName = name => (SANDBOXED.has(name) ? PREFIX + name : name);   // (the name col() opens, without opening it)
-const keptQuery = (name, key, q) => (Feed ? Feed.queryKept(db, collName(name), key, () => q.get()) : q.get());
+const keptQuery = (name, key, q, spec) => (Feed ? Feed.queryKept(db, collName(name), key, () => q.get(), spec) : q.get());
+/* KEPTCHUNKS (Paul, 11 Dec 2026: "we already cut everything down"): an array-contains-any read asks 15 or 30 values a query, and a kept answer (CHANGEFEED, KEPTPATCH) is found
+   again only by the very same values. Grouped by what each call asked, the groups were new at nearly every call (the Library's sheet list asks the orders of the rows that changed,
+   a different handful each time), and 400,000 archive parts an hour were read again (11 Dec, 11 AM: 27% of every read). Each value now joins a group of this instance once, and
+   keeps it: the groups only grow at their end, so a call asks the same queries as the last one that wanted those values, and the kept answers (each look brings them up to date)
+   serve it. A value of another group asked with them costs nothing: its answer is in the same kept documents. */
+const CHUNK_VALUES_MAX = 20000, chunkSets = new Map();
+function keptChunks(name, values, size) {
+  let r = chunkSets.get(name);
+  if (!r || r.of.size > CHUNK_VALUES_MAX) chunkSets.set(name, r = { of: new Map(), list: [] });
+  const want = new Set();
+  for (const v of values) {
+    const k = typeof v + ":" + v; let i = r.of.get(k);
+    if (i === undefined) { if (!r.list.length || r.list[r.list.length - 1].length >= size) r.list.push([]); i = r.list.length - 1; r.list[i].push(v); r.of.set(k, i); }
+    want.add(i);
+  }
+  return [...want].sort((a, b) => a - b).map(i => r.list[i].slice());
+}
 /** db.getAll(...refs, { fieldMask: mask }) (mask null: whole documents), the same snapshots in the same order, a hundred at a time; a document whose update time is the one
     this instance holds for it is not sent again. Outside a transaction only. */
 async function getAllKept(refs, mask = null) {
@@ -667,10 +685,11 @@ async function readRunParts(refs, mask) {
 async function partsOfRun(runId, fields, want = null) {
   const mask = [...new Set(["at", "seq", ...fields])];
   if (!want) return (Feed ? await Feed.docsWhere(db, collName(RUN_LINES), [["runId", runId]], { select: mask }) : (await col(RUN_LINES).where("runId", "==", runId).select(...mask).get()).docs).map(d => ({ id: d.id, ...d.data() })).sort(partOrder);   // (CHANGEFEED)
-  const [field, values] = want, groups = [], refs = new Map(), parts = [];
-  for (let i = 0; i < values.length; i += 30) groups.push(values.slice(i, i + 30));
+  const [field, values] = want, refs = new Map(), parts = [];
+  const groups = Feed && values.length && await Feed.on(db) ? keptChunks("parts|" + field + "|" + PREFIX, values, 30) : [];   // (KEPTCHUNKS: the groups each value joined first)
+  if (!groups.length) for (let i = 0; i < values.length; i += 30) groups.push(values.slice(i, i + 30));
   for (let i = 0; i < groups.length; i += 50) {
-    const snaps = await Promise.all(groups.slice(i, i + 50).map(g => keptQuery(RUN_LINES, "parts|" + field + "|" + JSON.stringify(g), col(RUN_LINES).where(field, "array-contains-any", g).select("runId"))));   // (CHANGEFEED)
+    const snaps = await Promise.all(groups.slice(i, i + 50).map(g => keptQuery(RUN_LINES, "parts|" + field + "|" + JSON.stringify(g), col(RUN_LINES).where(field, "array-contains-any", g).select("runId"), { field, any: g, select: ["runId"] })));   // (CHANGEFEED; KEPTPATCH)
     for (const s of snaps) for (const d of s.docs) if (d.data().runId === runId) refs.set(d.id, d.ref);
   }
   parts.push(...await readRunParts([...refs.values()], mask));
@@ -7591,7 +7610,7 @@ exports.feedNames = keys => {
    lines, the run's sheets) are ONE answer (`whole`) and not parts read one after the other: the platform carries 6 MB, and 10 MB of SKU list is 1.6 MB compressed. A caller that takes no gzip has its parts, as before. */
 const pack = res => (!PACK || !res || typeof res.body !== "string" || res.body.length < 1000000 ? res : Object.assign({}, res, { headers: Object.assign({}, res.headers, { "Content-Encoding": "gzip", Vary: "Accept-Encoding" }), body: require("zlib").gzipSync(res.body, { level: 4 }).toString("base64"), isBase64Encoded: true }));
 const PAGE_READS = new Set("optionMapGet aliasGet noDesignGet customGet reviewSettledGet cancelList customSheetGet getOrderDays customPieceList driveGet runList runGet shareGet trayList activityGet sandboxStatus".split(" "));
-exports.handler = async event => { const was = admin.meterTag ? admin.meterTag() : ""; try { const res = await answer(event); return pack(res); } finally { if (admin.meterTag) admin.meterTag(was); } };   // (READMETER: the op's reads are counted under its name; an in-process call gives the tag back)
+exports.handler = async event => { const was = admin.meterTag ? admin.meterTag() : ""; try { const res = await (Feed && Feed.scope ? Feed.scope(() => answer(event)) : answer(event)); return pack(res); } finally { if (admin.meterTag) admin.meterTag(was); } };   // (READMETER: the op's reads are counted under its name; an in-process call gives the tag back; SHAREDLOOK: one request, one scope)
 async function answer(event) {
   PACK = event[MARK] !== true && /\bgzip\b/.test(String((event.headers && (event.headers["accept-encoding"] || event.headers["Accept-Encoding"])) || ""));
   if (event.httpMethod === "OPTIONS") return { statusCode: 204, headers: require("./_charmNestAuth").CORS, body: "" };
