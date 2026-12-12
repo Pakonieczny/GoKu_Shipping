@@ -4409,7 +4409,26 @@ const SETTINGS_LOCKED_OPS = { purgeHistory: "Purging the real run history.", san
    something, a reset, a verify: CNSync.newsAt) or had a write of its own answered (apiWroteAt): a read asked after that is never handed the answer of the same read that left before it */
 let apiWroteAt = 0;
 const apiNewsAt = () => { let t = apiWroteAt; try { if (window.CNSync && typeof CNSync.newsAt === "function") t = Math.max(t, +CNSync.newsAt() || 0); } catch (_) {} return t; };
+/* IDLEREAD (Paul, 11 Dec 2026, the bill: "we already cut everything down"): a screen nobody is looking at no longer asks the cloud every few seconds. The page's routine reads
+   (the world, the sheets' revisions, laser status, the sheet list, the set list) wait while the tab has been hidden over 2 minutes, or nobody has touched this computer for
+   10 minutes: one pass is let through every 15 minutes (hidden) or 3 minutes (untouched), and every waiting read goes the moment someone moves the mouse, presses a key or comes
+   back to the tab. Writes, a person's own reads and every other read are never held. */
+const IdleReads = (() => {
+  const OPS = new Set(["worldGet", "sheetRevsGet", "laserStatus", "listSheets", "setList"]), IDLE_MS = 10 * 60000, HIDDEN_MS = 2 * 60000, PASS_MS = 3 * 60000, HIDDEN_PASS_MS = 15 * 60000, WINDOW_MS = 20000;
+  if (typeof document === "undefined" || typeof addEventListener !== "function") return { wait: () => null };
+  let inputAt = Date.now(), hiddenAt = document.hidden ? Date.now() : 0, openUntil = 0, passAt = Date.now(), waiters = [];
+  const release = () => { const w = waiters; waiters = []; w.forEach(f => { try { f(); } catch (_) {} }); };
+  const touched = () => { inputAt = Date.now(); if (waiters.length) release(); };
+  for (const e of ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "focus"]) addEventListener(e, touched, { passive: true, capture: true });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) hiddenAt = Date.now(); else { hiddenAt = 0; touched(); } });
+  const gap = () => { const now = Date.now(); return document.hidden ? (hiddenAt && now - hiddenAt > HIDDEN_MS ? HIDDEN_PASS_MS : 0) : now - inputAt > IDLE_MS ? PASS_MS : 0; };
+  const open = () => { const g = gap(), now = Date.now(); if (!g || now < openUntil) return true; if (now - passAt >= g) { passAt = now; openUntil = now + WINDOW_MS; return true; } return false; };
+  setInterval(() => { if (waiters.length && open()) release(); }, 15000);
+  return { wait(body) { const op = String((body && body.op) || ""); if (!OPS.has(op) || (body && body.cursor) || open()) return null; return new Promise(r => waiters.push(r)); }, idle: () => !!gap() };
+})();
+window.CNIdleReads = IdleReads;
 async function api(fn, body, opts = {}) {
+  { const hold = IdleReads.wait(body); if (hold) await hold; }   // (IDLEREAD: a routine read of a screen nobody is looking at waits for someone, or its pass)
   if (opts.all) return apiAll(fn, body, opts);
   // LOCAL (28 Oct 2026): the very same read already on its way is not asked again (the sheet window, the order view and the Library open the same sheet at once): the
   // second waits for the first and is given its own copy of the answer (charm-nest-store.js shared). A write is always sent.
