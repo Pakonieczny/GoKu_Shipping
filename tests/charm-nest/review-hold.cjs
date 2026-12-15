@@ -21,7 +21,7 @@ const back = id => ({ poolId: id, sheetId: 'S1', approvedAt: 10, approvedBy: 'Na
 const sheetOf = (id, rids, extra = {}) => {
   const ids = rids.map(r => `${r}_1_1`);
   return { id, setId: 'set1', runId: 'run1', status: 'complete', metal: 'gold', poolIds: ids, placedCount: ids.length, verification: { ok: true }, outputs: { ai: { url: 'https://example.com/f.ai' }, preview: { url: 'https://example.com/f.png' } }, orders: rids,
-    orderReadiness: Object.fromEntries(rids.map(r => [r, { ready: true }])), label: { files: [{ path: 'qr.png', url: 'https://example.com/qr.png', payload: rids[0], orders: rids }] }, backPool: ids.map(back).map(b => ({ ...b, sheetId: id })), ...extra };
+    orderReadiness: Object.fromEntries(rids.map(r => [r, { ready: true }])), label: { files: [{ path: 'qr.png', url: 'https://example.com/qr.png', payload: rids.join(','), orders: rids }] }, backPool: ids.map(back).map(b => ({ ...b, sheetId: id })), ...extra };
 };
 const A = '9100000001', B = '9100000002';
 

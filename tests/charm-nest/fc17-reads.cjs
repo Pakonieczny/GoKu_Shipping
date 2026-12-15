@@ -63,7 +63,7 @@ const TS = m.FieldValue.serverTimestamp();
   m.reset(); assert((await ops.putSheet({ sheet: { ...sheet, saving: true } })).ok, "and saved again");
   const re = m.stats(); assert(re.reads === 1, `a re-save of a sheet whose ${B} backs its record holds reads the record only (${re.reads} reads; were ${1 + B})`);
   // a back invalidated meanwhile: the record no longer holds it, and a stale page that still lists it does not put it back
-  await ops.backInvalidate({ poolIds: [backs[0].poolId] });
+  await ops.backInvalidate({ expectedApprovedAt: { [backs[0].poolId]:backs[0].approvedAt }, poolIds: [backs[0].poolId] });
   m.reset(); await ops.putSheet({ sheet: { ...sheet, saving: false } });
   const stale = m.stats(); assert(stale.reads <= 3, `a stale page's re-save checks the one back it holds that the record does not (${stale.reads} reads)`);
   assert(!m.store.get("Charm_Nest_Sheets/" + sheetId).backPool.some(x => x.poolId === backs[0].poolId), "the invalidated back is not put back on the record");

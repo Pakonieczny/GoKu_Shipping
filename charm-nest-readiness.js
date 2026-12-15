@@ -98,6 +98,37 @@
     const aB=expB && faceAccepts(b,fc ? fc.back : d), aF=expF && faceAccepts(fr,fc?.front), sB=expB && fileSaved(b), sF=expF && fileSaved(fr);
     return {b,fr,expB,expF,accepted:(!expB || aB) && (!expF || aF),saved:(!expB || sB) && (!expF || sF),aB,aF,sB,sF};
   }
+  // Pending work survives a refresh and can also be newer than a historical cutting seal.
+  const drawingPending=s=>+s.filesOwed>0 || +s.artOwed>0 || !!s.filesJob ||
+    (s.previewRev!=null && s.layoutRev!=null && +s.previewRev<+s.layoutRev);
+  const shopOrder=id=>!/^CUSTOM-\d{8}-\d{1,6}$/.test(id);
+  // Match the scanner's decimal and B36 formats, including older numbered segments.
+  // Compare encoded IDs without converting a long receipt number through Number.
+  function labelsCurrent(s,orders){
+    const files=s.label?.files;
+    if(!Array.isArray(files) || !files.length)return false;
+    const remaining=new Set(orders.filter(shopOrder)),metal=({gold10k:'10k',gold14k:'14k'})[s.metal] || s.metal;
+    if(!remaining.size && (files.length!==1 || !orders.length && !(s.poolIds || []).some(id=>!shopOrder(String(id).split('_')[0]))))return false;
+    return files.every((f,i)=>{
+      if(!f?.path || !f.url || typeof f.payload!=='string' || !Array.isArray(f.orders) ||
+        (f.part!=null && +f.part!==i+1) || (f.parts!=null && +f.parts!==files.length))return false;
+      const b36=f.payload.startsWith('B36|');
+      let codes;
+      if(b36){
+        const fields=f.payload.split('|');
+        if(fields[1]!==metal || !(fields.length===3 || (fields.length===4 && fields[2]===`${i+1}/${files.length}`)))return false;
+        const body=fields[fields.length-1];
+        codes=body ? body.toLowerCase().split('.') : [];
+      }else codes=f.payload.split(',').map(x=>x.trim());
+      if(codes.length!==f.orders.length || (!codes.length && (remaining.size || files.length!==1)))return false;
+      const actual=new Set(codes);
+      for(const value of f.orders){
+        const id=String(value);
+        if(!/^\d+$/.test(id) || !remaining.delete(id) || !actual.delete(b36?BigInt(id).toString(36):id))return false;
+      }
+      return !actual.size;
+    }) && !remaining.size;
+  }
   function sheet(s,options={}){
     const ids=idsOf(s), sid=s.id || s.sheetId, {backs,fronts}=recordsOf(s,sid);
     let approved=0,waiting=0,saved=0,plain=0,anyFront=false,fReq=0,fApp=0,fSaved=0;   // (f* = the same count by ENGRAVING, one per face: only reported when the sheet has a front)
@@ -114,15 +145,15 @@
     // Missing identities are unresolved, never interpreted as plain charms.
     const unidentified=Math.max(0,(+s.placedCount || s.placements?.length || 0)-ids.length);waiting+=unidentified;
     const total=ids.length+unidentified,required=total-plain;
-    const labels=s.label?.files || [],covered=new Set(labels.flatMap(f=>f.orders || []).map(String)),orders=s.orders || s.label?.orders || [];
+    const orders=orderIds(s);
     const stages={
       layout:total>0 && !lineMissing(s) && s.verification?.ok===true && !s.dirty && !s.saving && !['nesting','finishing','queued','error'].includes(s.status),
-      front:!!url(s.outputs?.ai) && !!(s.preview || url(s.outputs?.preview)),
+      front:!drawingPending(s) && !!url(s.outputs?.ai) && !!(s.preview || url(s.outputs?.preview)),
       approval:total>0 && waiting===0,
       backs:total>0 && saved===required,
-      qr:labels.length>0 && labels.every(f=>f.path && f.url && f.payload) && orders.every(id=>covered.has(String(id))),
+      qr:labelsCurrent(s,orders),
       // an order waits for its OTHER pieces only: whatever sits on this sheet is this sheet's own readiness, shown by its own steps
-      orders:options.physicalOnly===true || orderIds(s).every(id=>forSheet(s.orderReadiness?.[id],sid,setOf(s),s.metal)?.ready===true)
+      orders:options.physicalOnly===true || orders.every(id=>forSheet(s.orderReadiness?.[id],sid,setOf(s),s.metal)?.ready===true)
     };
     // a person's hold (Library move back to In progress, LibraryFlow) keeps every approval and seal but takes it out of Laser cutting
     const included=!s.draft && s.solidIncluded!==false && !s.archived && !held(s);
@@ -140,7 +171,7 @@
     //  GF + SS rule (R1 / R2) is not asked of it; each sheet's own readiness decides. Diagnostic, 26 Oct 2026: an approved loose GF sheet stayed In progress)
     const rules=s && s.setId ? setRules(s,unique) : noRules;
     const faces=reports.some(r=>r.faces) ? Object.fromEntries(['required','approved','waiting','saved'].map(k=>[k,reports.reduce((n,r)=>n+engCounts(r)[k],0)])) : null;
-    return {...Object.fromEntries(['total','required','approved','waiting','saved','plain','saving'].map(k=>[k,reports.reduce((n,r)=>n+r[k],0)])),stages,included:complete && reports.every(r=>r.included),ready:complete && reports.every((r,i)=>r.ready || (r.included && overridden(unique[i]))) && rules.ok,rules,sheets:unique.length,...(faces?{faces}:{})};
+    return {...Object.fromEntries(['total','required','approved','waiting','saved','plain','saving'].map(k=>[k,reports.reduce((n,r)=>n+r[k],0)])),stages,included:complete && reports.every(r=>r.included),ready:complete && reports.every((r,i)=>r.ready || (r.included && !drawingPending(unique[i]) && overridden(unique[i]))) && rules.ok,rules,sheets:unique.length,...(faces?{faces}:{})};
   }
   // Completion is proof that this saved sheet already passed through Laser cutting.
   // Reopening clears its current completion flag, not that approval. Blue readiness seals
@@ -160,7 +191,7 @@
     const sid=s.id || s.sheetId;
     return orderIds(s).some(id=>{const r=forSheet(s.orderReadiness[id],sid,setOf(s),s.metal);return !!(r && r.ready!==true && Array.isArray(r.blocks) && r.blocks.some(b=>b.key==='otherSheetNotReady' || (!b.sheetId && !(Array.isArray(b.sheetIds) && b.sheetIds.length) && b.key!=='doubled')));});
   };
-  const completedBefore=s=>cutBefore(s) || (overridden(s) && !overrideSplit(s));
+  const completedBefore=s=>+s.laserDoneAt>0 || (!drawingPending(s) && (cutBefore(s) || (overridden(s) && !overrideSplit(s))));
   function laserSheet(s){
     const report=sheet(s);
     return {...report,ready:report.included && (completedBefore(s) || report.ready)};
@@ -550,6 +581,7 @@
     else if(working)own('nesting',s.saving?'The sheet is still being saved':'The sheet is still being nested or changed');
     if(s.verification?.ok===false)own('nesting','The layout check found a problem: open the sheet and nest it again',true);
     else if(s.verification?.ok!==true && !working && r.total>0)own('nesting','The layout has not been checked yet');
+    if(drawingPending(s))own('nesting','Waiting for the updated cutting file and sheet picture');
     if(!url(s.outputs?.ai))own('nesting','The cutting file (.ai) is not saved yet',!working);
     if(!(s.preview || url(s.outputs?.preview)))own('nesting','The sheet picture is not saved yet',!working);
     ok.nesting=r.included && st.layout && st.front;
@@ -579,12 +611,13 @@
     // Order check: built on issues(): only an order with another piece holding it back is listed (a piece on this sheet, or an order of one piece, never is),
     // and the sheet's QR label (the stage `qr`, the QR label step until round 13): one label that covers every order on the sheet. A missing label is soft (the
     // press of Approve makes it), an incomplete one or one that leaves orders out is hard, exactly as before.
-    const files=s.label?.files || [],covered=new Set(files.flatMap(f=>f.orders || []).map(String)),sheetOrders=(s.orders || s.label?.orders || []).map(String);
+    const files=Array.isArray(s.label?.files)?s.label.files:[],covered=new Set(files.flatMap(f=>f?.orders || []).map(String)),sheetOrders=orderIds(s).filter(shopOrder);
     const uncovered=files.length?sheetOrders.filter(o=>!covered.has(o)):[];
     const qrOwn=(why,isHard)=>{items.orders.push({kind:'sheet',id,label,part:'qr',why});if(isHard)hard.orders=true;};
     if(!files.length)qrOwn('QR label not made yet');
     else{
-      if(files.some(f=>!(f.path && f.url && f.payload)))qrOwn('The QR label is incomplete: make it again',true);
+      if(files.some(f=>!(f?.path && f.url && f.payload)))qrOwn('The QR label is incomplete: make it again',true);
+      else if(!st.qr && !uncovered.length)qrOwn('The QR label does not match the sheet. Make it again.',true);
       for(const o of uncovered.slice(0,LISTED))items.orders.push({kind:'order',id:o,label:N.order(o),part:'qr',why:'This order is not on the QR label'});
       if(uncovered.length>LISTED)items.orders.push({kind:'sheet',id,label,part:'qr',why:`${count(uncovered.length-LISTED,'more order')} are not on the QR label either`});
       if(uncovered.length)hard.orders=true;
@@ -656,10 +689,10 @@
     if(s.solidIncluded===false)return mk('nesting','notInSet','Not included yet');
     if(completedBefore(s))return null;                      // cut once before: reopening keeps that approval, only a place in a set is asked
     if(lineMissing(s))return mk('nesting','roseLine','Green line needed');
-    if(!(st.layout && st.front))return mk('nesting','layout',st.layout && !st.front?'Cutting files missing':'Layout not ready');
+    if(!(st.layout && st.front))return mk('nesting','layout',drawingPending(s)?'Waiting for updated cutting files':st.layout && !st.front?'Cutting files missing':'Layout not ready');
     if(!st.approval)return mk('engraving','approvalsNeeded','Approvals needed');
     if(!st.backs)return mk('engraving','backFilesMissing',r.faces?'Saving files':'Saving back files');   // (the Engraving step since round 13: the saved files are part of it)
-    if(!st.qr)return mk('orders','qrMissing','QR label not made yet');          // (the Order check step since round 13: the label covers every order on the sheet)
+    if(!st.qr)return mk('orders','qrMissing',s.label?.files?.length?'QR label does not match the sheet':'QR label not made yet');          // (the Order check step since round 13: the label covers every order on the sheet)
     return null;
   }
   const ALL_STEPS=['nesting','engraving','orders','laser'];
@@ -760,9 +793,9 @@
     if(held(s))return 'held back (Approve lifts the hold)';
     if(!r.included)return '';
     if(!st.layout)return lineMissing(s)?'green line not cut yet':!r.total?'no charms placed':s.status==='error'?'nesting stopped with an error':s.verification?.ok===false?'the layout check found a problem':'layout not checked yet';
-    if(!st.front)return 'cutting file not saved yet';
+    if(!st.front)return drawingPending(s)?'waiting for the updated cutting file':'cutting file not saved yet';
     if(!st.backs){const E=engCounts(r);return `saving ${r.faces?'':'back '}files: ${Math.min(E.saved,E.required)} of ${E.required}`;}
-    if(!st.qr)return 'QR label not made yet';
+    if(!st.qr)return s.label?.files?.length?'QR label does not match the sheet':'QR label not made yet';
     if(!st.orders){const sid=s.id || s.sheetId,n=orderIds(s).filter(id=>forSheet(s.orderReadiness?.[id],sid,setOf(s),s.metal)?.ready!==true).length;return n>1?`${n} orders wait for their other pieces`:'an order waits for its other pieces';}
     return '';
   }

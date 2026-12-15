@@ -7,7 +7,7 @@ const back=(id,sheetId)=>({poolId:id,sheetId,approvedAt:10,approvedBy:'Paul',ver
 function sheet(id,{n=3,metal='gold',setId='set1',index=1,seq=1}={}){
   const pool=[...Array(n)].map((_,i)=>`${1000+i+(index-1)*100}_t${i}_1`),orders=pool.map(p=>p.split('_')[0]);
   return {id,metal,setId,runId:'run1',sheetIndex:index,status:'complete',poolIds:pool,placedCount:n,verification:{ok:true},preview:'https://example.com/p.png',outputs:{ai:'https://example.com/f.ai'},
-    orders,label:{files:[{path:'qr.png',url:'https://example.com/qr.png',payload:'x',orders}]},backPool:pool.map(p=>back(p,id)),engraving:{},
+    orders,label:{files:[{path:'qr.png',url:'https://example.com/qr.png',payload:orders.join(','),orders}]},backPool:pool.map(p=>back(p,id)),engraving:{},
     orderReadiness:Object.fromEntries(orders.map(o=>[o,{ready:true}]))};
 }
 const states=e=>Object.fromEntries(e.steps.map(s=>[s.key,s.state]));
@@ -74,8 +74,8 @@ e=R.explain(both);assert.equal(e.step,'orders');assert.match(step(e,'orders').de
 
 // 5. Paul's sheet: every back saved and a QR label, but an order has another line on another sheet that is not ready
 const a=sheet('gf1',{n:3,index:1}),b=sheet('rg1',{n:2,metal:'silver',index:1,setId:'set2'});   // (an SS sheet: a Rose Gold / 10K / 14K sheet in another set is a known split, Paul 26-27 Oct 2026)
-a.orders.push('2000');a.poolIds.push('2000_x_1');a.placedCount=4;a.backPool.push(back('2000_x_1','gf1'));a.label.files[0].orders=a.orders.slice();delete a.orderReadiness;
-b.metalLabel='Sterling Silver';b.poolIds=['2000_y_1','3000_z_1'];b.orders=['2000','3000'];b.backPool=[];b.engraving={'2000_y_1':{needed:true,state:'review',approved:false},'3000_z_1':{needed:false,state:'none',approved:true}};b.label.files[0].orders=['2000','3000'];b.placedCount=2;delete b.orderReadiness;
+a.orders.push('2000');a.poolIds.push('2000_x_1');a.placedCount=4;a.backPool.push(back('2000_x_1','gf1'));a.label.files[0].orders=a.orders.slice();a.label.files[0].payload=a.orders.join(',');delete a.orderReadiness;
+b.metalLabel='Sterling Silver';b.poolIds=['2000_y_1','3000_z_1'];b.orders=['2000','3000'];b.backPool=[];b.engraving={'2000_y_1':{needed:true,state:'review',approved:false},'3000_z_1':{needed:false,state:'none',approved:true}};b.label.files[0].orders=['2000','3000'];b.label.files[0].payload=b.orders.join(',');b.placedCount=2;delete b.orderReadiness;
 const lines=[
   ...a.poolIds.map(p=>({key:p.replace(/_1$/,''),orderId:p.split('_')[0],state:'written',poolIds:[p]})),
   {key:'2000_y',orderId:'2000',state:'written',poolIds:['2000_y_1']},

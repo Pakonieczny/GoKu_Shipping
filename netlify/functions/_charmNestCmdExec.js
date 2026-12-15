@@ -884,7 +884,7 @@ async function seat(x) {
    (roseReopen) and drawn again once the files are written (roseRedraw). A dry run first, so no line is set aside for a move that would be refused. */
 async function hop(x) {
   const a = x.a, by = x.cmd.by || "", froms = [...new Set([a.sourceId].concat(a.sourceIds || []).filter(Boolean))].slice(0, 4);
-  const body = { op: "cmdHopPieces", runId: x.ctx.runId, from: froms, to: Object.assign({ sheetId: a.targetId }, typeof a.layoutBase === "number" ? { layoutBase: a.layoutBase } : {}), poses: a.poses || [], free: a.free === true, ...(a.fill === true ? { fill: true } : {}), by, person: by };   // (fill: GAP G1, the sheet window's Fill the freed room / Place from a viewer)
+  const body = { op: "cmdHopPieces", runId: x.ctx.runId, from: froms, to: Object.assign({ sheetId: a.targetId }, typeof a.layoutBase === "number" ? { layoutBase: a.layoutBase } : {}), poses: a.poses || [], sourceContentBase: a.sourceContentBase, targetContentBase: a.targetContentBase, sourceLayoutBase: a.sourceLayoutBase, free: a.free === true, ...(a.fill === true ? { fill: true } : {}), by, person: by };   // (fill: GAP G1, the sheet window's Fill the freed room / Place from a viewer)
   const dry = await put(x, Object.assign({}, body, { dry: true }), "hop-dry"); if (err(dry)) return no(`Not moved: ${err(dry)}`);
   const redraw = [];
   for (const id of [a.targetId].concat(froms)) {

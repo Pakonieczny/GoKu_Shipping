@@ -162,12 +162,16 @@
     for (const f of fronts) {
       const parsed = await P.parseSource(f.bytes, 'Front engraving '+f.poolId), paths = leaves(parsed);
       // (the engraving is what the file's ENGRAVE layer holds; the lines of its cut reference may carry the master's own layer name, so they are told apart by NOT being on ENGRAVE)
-      let ink = paths.filter(p => /^ENGRAVE$/i.test(p.layer || ''));
+      let ink = paths.filter(p => (p.stroke || p.fill) && /^ENGRAVE$/i.test(p.layer || ''));
       const side = sideOfBack(sheet, f);
       /* FRONTLIKEBACK (Paul, 25 Nov 2026: "there is no difference between back or front engraving"). Before that day the parts a person added to a FRONT in the Charm Editor were put in the charm's own
          drawing, so a front made only of them (artOnly) had a file with nothing on ENGRAVE and this stopped the whole download ("Front engraving contains no engraving paths": three sheets of
          22 Nov). Such a front's parts are in the sheet's drawing: there is nothing in its file to lay on, and the download goes on. A front with words and no ENGRAVE paths is still an error. */
-      if (!ink.length && f.artOnly) { entries.push({poolId:f.poolId, face:'front', ...(side?{side,groupKey:groupOfBack(f)}:{}), placed:true, inDrawing:true, reason:'its Charm Editor parts are in the sheet drawing (approved before 25 Nov 2026)', parentSheetId:sheet.id || sheet.sheetId}); continue; }
+      if (!ink.length && f.artOnly) {
+        const { form } = parentForm(front, sheet, f, 'Front engraving');
+        if (!(form.children || []).some(p => p.editorArt && p.kind === 'path' && (p.fill || p.stroke) && p.subpaths?.length && !/^CUT/i.test(p.layer || '')))
+          throw new Error('Front engraving contains no engraving paths on this charm. Rebuild the engraving before exporting.');
+        entries.push({poolId:f.poolId, face:'front', ...(side?{side,groupKey:groupOfBack(f)}:{}), placed:true, inDrawing:true, reason:'its Charm Editor parts are in the sheet drawing (approved before 25 Nov 2026)', parentSheetId:sheet.id || sheet.sheetId}); continue; }
       if (!ink.length) throw new Error('Front engraving contains no engraving paths.');
       const parent = parentForm(front, sheet, f, 'Front engraving');
       const entry = {poolId:f.poolId, face:'front', ...(side?{side,groupKey:groupOfBack(f)}:{}), scale:parent.scale, parentSheetId:sheet.id || sheet.sheetId};
@@ -187,8 +191,10 @@
            a part of the file drawn exactly where the sheet already draws one on this charm is left out, so the laser engraves it once. Words are never in a sheet's drawing, so they always stay. */
         const drawn = (parent.form.children || []).filter(k => k && k.kind === 'path' && Array.isArray(k.bbox) && !/^CUT$|CUT OUTLINE|^SHEET(?: |$)/i.test(k.layer || ''));
         if (drawn.length) {
-          const boxOfInk = p => { let b = null; for (const sub of p.subpaths || []) for (const o of sub) for (let i = 1; i < o.length; i++) { const q = apM(X, o[i][0], o[i][1]); b = union(b, [q[0], q[1], q[0], q[1]]); } return b; };
-          const tolPt = .05, kept = ink.filter(p => { const b = boxOfInk(p); return !b || !drawn.some(k => k.bbox.every((v, i) => Math.abs(v - b[i]) <= tolPt)); });
+          const take = P.pathMatcher(drawn), kept = ink.filter(p => {
+            const placed = { ...p, subpaths:p.subpaths.map(sub => sub.map(([op,...points]) => [op,...points.map(([x,y]) => apM(X,x,y))])) };
+            return !take(placed);
+          });
           if (kept.length < ink.length) { entry.inDrawing = ink.length - kept.length; ink = kept; }
         }
       }
@@ -253,6 +259,8 @@
     for (const it of laid) {
       const b = it.b, isF = !!it.entry, what = isF ? 'Front' : 'Back';
       const parsed = it.parsed || await P.parseSource(b.bytes, 'Back '+b.poolId), paths = leaves(parsed);
+      if (!paths.some(p => (p.fill || p.stroke) && /^ENGRAVE$/i.test(p.layer || '')))
+        throw new Error(what+' engraving contains no engraving paths. Rebuild the engraving before exporting.');
       const bounds = paths.reduce((a,s)=>union(a,s.bbox),null);
       if (!bounds) throw new Error(what+' engraving contains no vector paths.');
       const scale = isF ? it.scale : parentScale(front,sheet,b);

@@ -225,6 +225,7 @@ module.exports = function make(d) {
     if (!isId(runId) || !isId(T.sheetId) || !froms.length || froms.includes(T.sheetId)) return words(400, "Pick two sheets");
     if (!poses.length || poses.length !== (Array.isArray(b.poses) ? b.poses.length : 0)) return words(400, "Where each piece goes is not named");
     const redraw = new Map((Array.isArray(b.redraw) ? b.redraw : []).filter(x => x && isId(x.sheetId)).map(x => [x.sheetId, { cut: x.cut === true }]));
+    if (poses.some(p => p.size != null && !(p.size >= 0.8 && p.size <= 1.2))) return words(400, "Choose a size between 80% and 120%");
     const tRef = col(SHEETS).doc(T.sheetId), fRefs = froms.map(id => col(SHEETS).doc(id)), now = Date.now(), SOLID_HOP = ["gold10k", "gold14k"];
     /* GAP G1 (Paul 21 Nov 2026): "Fill the freed room" / Place in the sheet window from a viewer is this same request (fill: true): the pieces go into the room freed on the
        target where the page planned them, nothing is nested again. The freed room is filled on any sheet but Rose Gold (its green line decides), so fill takes those metals too */
@@ -249,6 +250,10 @@ module.exports = function make(d) {
         if (!dry && (r.roseCutAt || lineDrawn(r))) return words(409, `${n}'s green line still stands: it is set aside before its charms change. Try again`, { refused: "line" });
       }
       if (typeof T.layoutBase === "number" && num(t.layoutRev) !== T.layoutBase) return words(409, `${tn} changed since the charm was dropped on it: drop it again`, { conflict: true });
+      if ((b.sourceLayoutBase != null && num(srcs[0].layoutRev) !== b.sourceLayoutBase) ||
+          (b.sourceContentBase != null && num(srcs[0].contentRev) !== b.sourceContentBase) ||
+          (b.targetContentBase != null && num(t.contentRev) !== b.targetContentBase))
+        return words(409, "A sheet changed since the drop. Refresh both sheets and try again.", { conflict:true });
       // the sets: one sent to the laser station keeps its charms (as a take-off finds it); SETSHUT, a target in a set takes no new order
       const setsOf = new Map();
       for (const r of [t, ...srcs]) setsOf.set(r.id, (await listingSets(tx, r.id)).map(d => Object.assign({ setId: d.id }, d.data())));
@@ -258,6 +263,14 @@ module.exports = function make(d) {
       for (const id of want.keys()) {
         const r = srcs.find(x => (x.poolIds || []).map(String).includes(id) && (x.charms || []).some(c => c && String(c.poolId) === id));
         if (!r) return words(409, `Order ${ridOfPool(id)}'s piece is no longer on ${and(srcs.map(nameOf))}: it was moved or taken off meanwhile. Nothing was moved`, { gone: true });
+        if (want.get(id).sourceScale != null) {
+          const piece = r.charms.find(c => c && String(c.poolId) === id);
+          const current = (r.placements || []).find(p => p.id === piece.id);
+          if (num(current?.scale) !== +want.get(id).sourceScale)
+            return words(409, "The piece was resized on another screen. Refresh and move it again.", { conflict:true });
+        }
+        if (want.get(id).size != null && +want.get(id).size !== 1 && r.charms.some(c => c && String(c.poolId) === id && c.frozen))
+          return words(409, "This custom piece must keep its designed size");
         if (!bySrc.has(r.id)) bySrc.set(r.id, new Set()); bySrc.get(r.id).add(id);
       }
       if ([...want.keys()].some(id => (t.poolIds || []).map(String).includes(id))) return words(409, `${tn} already lists this piece: nothing was moved`, { conflict: true });
@@ -313,16 +326,29 @@ module.exports = function make(d) {
         left.push({ sheetId: r.id, name: nameOf(r), left: w.charms.length, layoutRev: next.layoutRev });
       }
       const angleOf = a => ((Math.round(+a * 1000) / 1000) % 360 + 360) % 360;
+      // An omitted size preserves the original scale, even an automatic shrink.
+      // An explicit 1 resets a manual resize. Custom artwork stays at true 1:1.
+      const base = require("../../charm-nest-finish-core.js").CHARM_SCALE;
+      for (const m of moving) {
+        const pose = want.get(String(m.c.poolId)), original = num(m.was?.scale);
+        const saved = num(m.c.manual?.size), inferred = original / base;
+        const old = saved >= .8 && saved <= 1.2 && (!original || Math.abs(original - saved * base) < 1e-5) ? saved :
+          inferred >= .8 && inferred <= 1.2 ? inferred : 1;
+        m.size = m.c.frozen ? 1 : pose.size == null ? old : +pose.size;
+        m.scale = m.c.frozen ? 1 : original > 0 && m.size === old ? original : +(base * m.size).toFixed(5);
+        m.factor = original > 0 ? m.scale / original : m.size;
+      }
       const cids = new Set(moving.map(m => m.c.id));
       const tCharms = (t.charms || []).filter(c => !(c && cids.has(c.id))).concat(moving.map(m => {
-        const p = want.get(String(m.c.poolId)), size = num(p.size) > 0 && num(p.size) !== 1 ? { size: +p.size } : {};
+        const p = want.get(String(m.c.poolId)), size = m.size !== 1 ? { size:m.size } : {};
         const x = Object.assign({}, m.c, { metal: t.metal, pinned: Object.assign({ cxPt: +p.cxPt, cyPt: +p.cyPt, angle: angleOf(p.angle) }, size), manual: Object.assign({ by, at: now }, size) });
         delete x.arrivalPin; if (gap) { x.pinned = null; delete x.manual; } return x;
       }));
       const tPl = (t.placements || []).filter(q => !(q && cids.has(q.id))).concat(moving.map(m => {
         const p = want.get(String(m.c.poolId)), was = m.was || { id: m.c.id, name: m.c.name || "", scale: 1 }, turned = Math.abs(angleOf(p.angle) - angleOf(was.angle || 0)) % 180 === 90;
-        const wh = num(p.wPt) > 0 && num(p.hPt) > 0 ? { wPt: +p.wPt, hPt: +p.hPt } : turned && num(was.wPt) > 0 ? { wPt: +was.hPt, hPt: +was.wPt } : {};
-        return Object.assign({}, was, { id: m.c.id, cxPt: +p.cxPt, cyPt: +p.cyPt, angle: angleOf(p.angle) }, wh);
+        const wh = num(p.wPt) > 0 && num(p.hPt) > 0 ? { wPt: +p.wPt, hPt: +p.hPt } :
+          num(was.wPt) > 0 && num(was.hPt) > 0 ? { wPt: (turned ? was.hPt : was.wPt) * m.factor, hPt: (turned ? was.wPt : was.hPt) * m.factor } : {};
+        return Object.assign({}, was, { id: m.c.id, scale:m.scale, cxPt: +p.cxPt, cyPt: +p.cyPt, angle: angleOf(p.angle) }, wh);
       }));
       const carry = PoolPieces.carrySources(t, moving.map(m => m.c), srcs);   // (SRCLIST: the pieces' design files go with them)
       const tNext = { charms: tCharms, placements: tPl, poolIds: [...new Set((t.poolIds || []).map(String).concat(going))], orders: [...new Set((Array.isArray(t.orders) ? t.orders : []).map(String).concat(orderList(moving.map(m => m.c))))], ...(carry || {}),

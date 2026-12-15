@@ -64,7 +64,7 @@ const clone = x => JSON.parse(JSON.stringify(x));
   /* 3. LASERNOTE: what is still to come, beside a green button */
   {
     const back = id => ({ poolId: id, sheetId: 'sheet1', approvedAt: 10, approvedBy: 'Paul', verified: { geometry: { ok: true }, file: { ok: true } }, outputs: { ai: { path: id + '.ai', url: 'https://example.com/' + id + '.ai' } } });
-    const ready = { id: 'sheet1', metal: 'gold', setId: 'set1', runId: 'run1', status: 'complete', poolIds: ['copy1', 'copy2'], placedCount: 2, verification: { ok: true }, outputs: { ai: { url: 'https://example.com/front.ai' }, preview: { url: 'https://example.com/front.png' } }, orders: ['order1'], orderReadiness: { order1: { ready: true } }, label: { files: [{ path: 'qr.png', url: 'https://example.com/qr.png', payload: 'order1', orders: ['order1'] }] }, backPool: [back('copy1'), back('copy2')] };
+    const ready = { id: 'sheet1', metal: 'gold', setId: 'set1', runId: 'run1', status: 'complete', poolIds: ['copy1', 'copy2'], placedCount: 2, verification: { ok: true }, outputs: { ai: { url: 'https://example.com/front.ai' }, preview: { url: 'https://example.com/front.png' } }, orders: ['4100000001'], orderReadiness: { 4100000001: { ready: true } }, label: { files: [{ path: 'qr.png', url: 'https://example.com/qr.png', payload: '4100000001', orders: ['4100000001'] }] }, backPool: [back('copy1'), back('copy2')] };
     const gap = mutate => { const s = clone(ready); mutate(s); return R.softGap(s); };
     assert.equal(R.laserSheet(ready).ready, true);
     assert.equal(R.softGap(ready), '', 'a ready sheet has nothing to come');
@@ -74,7 +74,7 @@ const clone = x => JSON.parse(JSON.stringify(x));
       [s => { s.outputs = {}; }, 'cutting file not saved yet'],
       [s => { s.backPool[1].outputs.ai.path = null; }, 'saving back files: 1 of 2'],
       [s => { s.label.files = []; }, 'QR label not made yet'],
-      [s => { s.orderReadiness.order1 = { ready: false }; }, 'an order waits for its other pieces'],
+      [s => { s.orderReadiness['4100000001'] = { ready: false }; }, 'an order waits for its other pieces'],
       [s => { s.laserHold = { at: 5, by: 'Ana' }; }, 'held back (Approve lifts the hold)'],
     ];
     for (const [mutate, words] of cases) {

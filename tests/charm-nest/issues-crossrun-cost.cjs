@@ -35,7 +35,7 @@ function library({ archiveSome = false } = {}) {
     const orders = [...new Set(placed[i].map(p => p.split('_')[0]))];
     sheets.push({ id: sheetNo(i), metal: 'gold', metalLabel: 'gold', setId: `lib-set-${Math.ceil(i / 2)}`, setSeq: 1, sheetIndex: i, runId: runOfSheet(i), status: 'complete', placedCount: placed[i].length, poolIds: placed[i], orders,
       verification: i === 30 ? { ok: false } : { ok: true }, preview: 'https://example.test/' + i + '.png', outputs: { ai: { path: i + '.ai', url: 'https://example.test/' + i + '.ai' }, preview: { path: i + '.png', url: 'https://example.test/' + i + '.png' } },
-      label: { files: [{ path: i + '-qr.png', url: 'https://example.test/' + i + '-qr.png', payload: 'x', orders }] }, backPool: [], draft: false });
+      label: { files: [{ path: i + '-qr.png', url: 'https://example.test/' + i + '-qr.png', payload:orders.join(','),orders }] }, backPool: [], draft: false });
   }
   return { lines, archived, sheets, expect };
 }

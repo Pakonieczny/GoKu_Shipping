@@ -6,10 +6,10 @@ function query(path,filters=[],order=null,limit=Infinity,after=null){return {doc
 let serial=Promise.resolve();const db={runTransaction:fn=>{const promise=serial.then(async()=>{const writes=[];let wrote=false;const result=await fn({get:async r=>{assert(!wrote,'Firestore requires all reads before writes');return r.get();},set:(r,v,opts)=>{wrote=true;writes.push(()=>store.set(r.path,opts?.merge?{...store.get(r.path),...clone(v)}:clone(v)));},update:(r,v)=>{wrote=true;writes.push(()=>store.set(r.path,{...store.get(r.path),...clone(v)}));},delete:r=>{wrote=true;writes.push(()=>store.delete(r.path));}});writes.forEach(f=>f());return result;});serial=promise.catch(()=>{});return promise;}};
 const api=create({db,col:query,FV:{serverTimestamp:()=>123456},Readiness});
 const shape=(id,x,y,w,h)=>({id,paths:[[[x,y],[x+w,y],[x+w,y+h],[x,y+h]]]});
-const sheet=(id,shapes)=>({id,metal:'rose',verification:{ok:true},status:'complete',dirty:false,saving:false,draft:false,setId:'set-test',runId:'run-test',poolIds:shapes.map(s=>s.id),placedCount:shapes.length,placements:shapes.map(s=>({id:s.id,cxPt:20,cyPt:20,angle:0,scale:1})),outputs:{ai:{url:'saved.ai'},preview:{url:'saved.png'}},label:{files:[{path:'qr',url:'qr.png',payload:'test',orders:[]}]},orders:[]});
+const sheet=(id,shapes)=>({id,metal:'rose',verification:{ok:true},status:'complete',dirty:false,saving:false,draft:false,setId:'set-test',runId:'run-test',poolIds:shapes.map(s=>s.id),placedCount:shapes.length,placements:shapes.map(s=>({id:s.id,cxPt:20,cyPt:20,angle:0,scale:1})),outputs:{ai:{url:'saved.ai'},preview:{url:'saved.png'}},label:{files:[{path:'qr',url:'qr.png',payload:'B36|rose|',orders:[]}]},orders:[]});
 (async()=>{
- const shapes=[shape('pool-1',2,2,10,30)];
- store.set('Charm_Nest_Runs/run-test',{lines:{a:{poolIds:['pool-1','pool-2'],spec:{engraveCandidate:false}}}});
+ const shapes=[shape('CUSTOM-20261215-1_1_1',2,2,10,30)];
+ store.set('Charm_Nest_Runs/run-test',{lines:{a:{poolIds:['CUSTOM-20261215-1_1_1','CUSTOM-20261215-2_2_1'],spec:{engraveCandidate:false}}}});
  // Use the same real readiness decisions format as production.
  const first=await api.roseClaim({sheetId:'sheet-first',wPt:100,hPt:50});assert.equal(first.stock.revision,0);
  const stockId=first.stock.id;
@@ -30,7 +30,7 @@ const sheet=(id,shapes)=>({id,metal:'rose',verification:{ok:true},status:'comple
  assert.equal(next.stock.profileJson,JSON.stringify(JSON.parse(p.planJson).profile));
  await assert.rejects(()=>api.roseClaim({sheetId:'sheet-next',stockId,revision:0,wPt:100,hPt:50}),/changed/);
  await assert.rejects(()=>api.roseClaim({sheetId:'sheet-next',stockId,wPt:120,hPt:50}),/size/);
- const laterShapes=[shape('pool-2',25,2,8,25)],later=sheet('sheet-next',laterShapes);store.set('Charm_Nest_Sheets/sheet-next',later);
+ const laterShapes=[shape('CUSTOM-20261215-2_2_1',25,2,8,25)],later=sheet('sheet-next',laterShapes);store.set('Charm_Nest_Sheets/sheet-next',later);
  const p2=await api.rosePlan({sheetId:later.id,stockId,revision:1,fingerprint:create.fingerprint(later),shapesJson:JSON.stringify(laterShapes),allowanceMm:.2,cut:true});
  const before=JSON.parse(next.stock.profileJson),after=JSON.parse(p2.planJson).profile;assert(after.values.every((v,i)=>v>=before.values[i]));
  await api.roseClaim({sheetId:'sheet-next',stockId,revision:1,wPt:100,hPt:50,nesting:true});
@@ -45,7 +45,7 @@ const sheet=(id,shapes)=>({id,metal:'rose',verification:{ok:true},status:'comple
  const plannedShapes=[shape('locked-1',2,2,8,30)],planned=sheet('sheet-guard',plannedShapes);
  const claim=await api.roseClaim({sheetId:planned.id,wPt:100,hPt:50,fresh:true});store.set('Charm_Nest_Sheets/'+planned.id,planned);
  const fs=require('node:fs'),vm=require('node:vm'),library=fs.readFileSync('netlify/functions/charmNestLibrary.js','utf8');
- const ctx={db,col:query,CutLine:Rose,Placement:require('../../netlify/functions/_charmNestPlacement.js'),FV:{serverTimestamp:()=>123456},SHEETS:'Charm_Nest_Sheets',RUNS:'Charm_Nest_Runs',BACK:'Charm_Pool_Back',DELETE_CODE:'975311',isId:()=>true,require:()=>create,Buffer,num:v=>(Number.isFinite(Number(v))?Number(v):0),DONE_TOUCH:false,revTouch:()=>{},feedOrders:()=>{},feedBump:()=>{},FEED_KEY:/^$/,PLACE_QUIET:false};vm.createContext(ctx);   // (feedOrders, feedBump, FEED_KEY, PLACE_QUIET: the changes feed of the Library, outside the slice and not this suite's subject)
+ const ctx={FENCE:null,cloudMode:async()=>"off",MARKED:false,PREFIX:"",str:(s,n)=>String(s||"").slice(0,n),db,col:query,CutLine:Rose,Placement:require('../../netlify/functions/_charmNestPlacement.js'),FV:{serverTimestamp:()=>123456},SHEETS:'Charm_Nest_Sheets',RUNS:'Charm_Nest_Runs',BACK:'Charm_Pool_Back',DELETE_CODE:'975311',isId:()=>true,require:()=>create,Buffer,num:v=>(Number.isFinite(Number(v))?Number(v):0),DONE_TOUCH:false,revTouch:()=>{},feedOrders:()=>{},feedBump:()=>{},FEED_KEY:/^$/,PLACE_QUIET:false};vm.createContext(ctx);   // (feedOrders, feedBump, FEED_KEY, PLACE_QUIET: the changes feed of the Library, outside the slice and not this suite's subject)
  //   // (num and DONE_TOUCH: putSheet notes a completed sheet's change for the Completed counter (FC2), both outside the slice; revTouch: COST (Oct 2026), putSheet names the record it writes for the Library's revision, outside the slice too and not this suite's subject)
  // (op_putSheet with what it keeps of each back, sheetBack, and its size guard, SHEET_DOC_BYTES, as the library has them)
  vm.runInContext(library.slice(library.indexOf('const PIECE_SHEET_FIELDS'),library.indexOf('\n',library.indexOf('const PIECE_SHEET_FIELDS'))).replace('const PIECE_SHEET_FIELDS','var PIECE_SHEET_FIELDS'),ctx);   // (the sheet-field list op_putSheet reads, defined further down the library)

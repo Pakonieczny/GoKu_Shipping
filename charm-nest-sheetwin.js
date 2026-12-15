@@ -5282,7 +5282,9 @@ dialog.sheetWin.swBack::backdrop{animation:swFadeOut .44s ease .04s both}
       for (const r of saves) if (!(await rewritePage(r.sh, r.st, paint))) throw new Error(`${r.name} is still saving; order ${rid} stays on it`);
       // 3 · onto this sheet, each piece pinned at the spot it was tested in
       stage = "target"; journal(rid, { rid, ids: [...ids], from: srcs.map(s => s.sheetId || null), to: target.sheetId, by: who, at: Date.now(), stage });
-      for (const s of spots) { const c = s.c; delete c.arrivalPin; c.pinned = o.free ? null : { cxPt: s.cxPt, cyPt: s.cyPt, angle: s.angle }; if (!target.charms.includes(c)) target.charms.push(c); }
+      for (const s of spots) { const c = s.c; delete c.arrivalPin; const resized = s.size != null && s.size !== 1 ? { size:s.size } : {};
+        if (s.size != null) c.manual = { by:who, at:Date.now(), ...resized };
+        c.pinned = o.free ? null : { cxPt: s.cxPt, cyPt: s.cyPt, angle: s.angle, ...resized }; if (!target.charms.includes(c)) target.charms.push(c); }
       for (const m of moved) if (m.backs.length) target.backPool = (target.backPool || []).concat(m.backs);
       Orders.keepRest(target);
       hopRedraw([target]);   // (HOPDRAW: and it shows on the sheet it goes to at once)
@@ -5384,8 +5386,8 @@ dialog.sheetWin.swBack::backdrop{animation:swFadeOut .44s ease .04s both}
       } else if (out.id === j.target.sheetId) {
         const miss = j.spots.filter(s => !charms.some(c => c.id === s.c.id)); if (!miss.length) continue;
         const mid = new Set(miss.map(s => s.c.id));
-        const ch = charms.concat(miss.map(s => Object.assign({}, (j.recCharms || []).find(c => c.id === s.c.id) || hopEntry(s.c), s.c.manual ? { manual: s.c.manual } : {})));
-        const pl = placements.filter(p => !mid.has(p.id)).concat(miss.map(s => { const lp = j.target.placements.find(p => p.id === s.c.id) || {}, rp = (j.recPlacements || []).find(p => p.id === s.c.id) || { id: s.c.id, name: s.c.name, scale: lp.scale || 1 }; return Object.assign({}, rp, { cxPt: s.cxPt, cyPt: s.cyPt, angle: s.angle }, lp.wPt ? { wPt: +lp.wPt, hPt: +lp.hPt } : {}); }));
+        const ch = charms.concat(miss.map(s => Object.assign({}, (j.recCharms || []).find(c => c.id === s.c.id) || hopEntry(s.c), s.c.manual ? { manual: s.c.manual, pinned: s.c.pinned } : {})));
+        const pl = placements.filter(p => !mid.has(p.id)).concat(miss.map(s => { const lp = j.target.placements.find(p => p.id === s.c.id) || {}, rp = (j.recPlacements || []).find(p => p.id === s.c.id) || { id: s.c.id, name: s.c.name, scale: lp.scale || 1 }; return Object.assign({}, rp, { cxPt: s.cxPt, cyPt: s.cyPt, angle: s.angle, ...(lp.scale ? {scale:lp.scale} : {}) }, lp.wPt ? { wPt: +lp.wPt, hPt: +lp.hPt } : {}); }));
         out = Object.assign({}, out, { charms: ch, placements: pl, poolIds: [...new Set(poolIds.concat(miss.map(s => String(s.c.poolId)).filter(Boolean)))], charmCount: ch.length, placedCount: pl.length });
       }
     }
@@ -5461,7 +5463,7 @@ dialog.sheetWin.swBack::backdrop{animation:swFadeOut .44s ease .04s both}
     // just built, kept by the sheet's layout: no new grid is made on the drop), the pieces among themselves as the hop's search stamped them
     const clr = +S.settings.clearancePt || 0, vs = [];
     for (const s of spots) {
-      const pose = { cxPt: s.cxPt, cyPt: s.cyPt, angle: normDeg(s.angle), size: sizeOf(s.c) };
+      const pose = { cxPt: s.cxPt, cyPt: s.cyPt, angle: normDeg(s.angle), size: s.size ?? mcPlacedSize(s.c, src.placements.find(p => p.id === s.c.id)) };
       const res = mcLocked(target, s.c) ? { ok: false, reason: mcLocked(target, s.c) } : mcCheck(mcGrid(target, s.c.id, null), s.c, pose, 0, true);
       // (o.free, Paul 27 Oct 2026: "The user must never be rejected from moving charms between sheets of the same colour even though they don't fit": the sheet hop found no free room and puts
       //  the pieces where they were let go; an overlap or the margin is taken, red, as Manual Control's own drop takes it (MCFREE). What cannot be checked at all is still refused)
@@ -5476,11 +5478,11 @@ dialog.sheetWin.swBack::backdrop{animation:swFadeOut .44s ease .04s both}
     src.rejects = (src.rejects || []).filter(id => !cids.has(id)); if (Array.isArray(src.feedWait)) src.feedWait = src.feedWait.filter(id => !cids.has(id));
     if (src.backPool) src.backPool = src.backPool.filter(b => !ids.has(b.poolId));
     spots.forEach((s, i) => {
-      const c = s.c, v = vs[i], was = undo.placements.find(p => p.id === c.id) || {}, size = c.manual && +c.manual.size;
+      const c = s.c, v = vs[i], was = undo.placements.find(p => p.id === c.id) || {}, size = s.size ?? mcPlacedSize(c, was), scale = mcPlacedScale(c, was, size);
       delete c.arrivalPin; c.pinned = Object.assign({ cxPt: s.cxPt, cyPt: s.cyPt, angle: s.angle }, size && size !== 1 ? { size } : {});
       c.manual = Object.assign({ by: who, at }, size && size !== 1 ? { size } : {});
       if (!target.charms.includes(c)) target.charms.push(c);
-      target.placements = target.placements.filter(p => p.id !== c.id).concat(Object.assign({}, was, { id: c.id, cxPt: s.cxPt, cyPt: s.cyPt, angle: s.angle, wPt: v.solid.w / 2, hPt: v.solid.h / 2 }));
+      target.placements = target.placements.filter(p => p.id !== c.id).concat(Object.assign({}, was, { id: c.id, scale, cxPt: s.cxPt, cyPt: s.cyPt, angle: s.angle, wPt: v.solid.w / 2, hPt: v.solid.h / 2 }));
     });
     if (undo.backs.length) target.backPool = (target.backPool || []).concat(undo.backs);
     const held = MC.on && MC.sh === src;
@@ -5526,8 +5528,8 @@ dialog.sheetWin.swBack::backdrop{animation:swFadeOut .44s ease .04s both}
       const patchA = { id: src.sheetId, charms: aCharms, placements: aPl, poolIds: (ra.poolIds || []).filter(id => !ids.has(String(id))), orders: recOrders(aCharms, aPl), charmCount: aCharms.length, placedCount: aPl.length, backPool: (ra.backPool || []).filter(b => !ids.has(b.poolId)), filesOwed: j.at };
       const live = new Map(target.placements.map(p => [p.id, p]));
       const entry = hopEntry;
-      const bCharms = (rb.charms || []).filter(c => !cids.has(c.id)).concat(spots.map(s => Object.assign({}, moved.find(c => c.id === s.c.id) || entry(s.c), s.c.manual ? { manual: s.c.manual } : {})));
-      const bPl = (rb.placements || []).filter(p => !cids.has(p.id)).concat(spots.map(s => { const lp = live.get(s.c.id) || {}; return Object.assign({}, mPl.get(s.c.id) || { id: s.c.id, name: s.c.name, scale: lp.scale || 1 }, { cxPt: s.cxPt, cyPt: s.cyPt, angle: s.angle }, lp.wPt ? { wPt: +lp.wPt, hPt: +lp.hPt } : {}); }));
+      const bCharms = (rb.charms || []).filter(c => !cids.has(c.id)).concat(spots.map(s => Object.assign({}, moved.find(c => c.id === s.c.id) || entry(s.c), s.c.manual ? { manual: s.c.manual, pinned: s.c.pinned } : {})));
+      const bPl = (rb.placements || []).filter(p => !cids.has(p.id)).concat(spots.map(s => { const lp = live.get(s.c.id) || {}; return Object.assign({}, mPl.get(s.c.id) || { id: s.c.id, name: s.c.name, scale: lp.scale || 1 }, { cxPt: s.cxPt, cyPt: s.cyPt, angle: s.angle, ...(lp.scale ? {scale:lp.scale} : {}) }, lp.wPt ? { wPt: +lp.wPt, hPt: +lp.hPt } : {}); }));
       const patchB = { id: target.sheetId, charms: bCharms, placements: bPl, poolIds: [...new Set((rb.poolIds || []).map(String).concat([...ids]))], orders: recOrders(bCharms, bPl), charmCount: bCharms.length, placedCount: bPl.length, backPool: (rb.backPool || []).filter(b => !ids.has(b.poolId)).concat(backs), filesOwed: j.at };
       journal(rid, { rid, ids: [...ids], from: [src.sheetId], to: target.sheetId, by: who, at: j.at, stage: "sources" });
       await putRec(patchA); aWritten = true;
@@ -8488,7 +8490,12 @@ dialog.sheetWin.swBack::backdrop{animation:swFadeOut .44s ease .04s both}
      is held, keeps the window's follow from reading the sheet again under the hand. (Set after the export: tests that slice the module up to
      it run without it.) ── */
   window.SheetWin.hopKit = {
-    W, offNow, open: (id, o) => open(id, o), switchSheet, plateGrid, variantOf, toPlate, hitPt, whoAmI, needName, note: swNote, paintFx, tip,
+    W, offNow, open: (id, o) => open(id, o), switchSheet, plateGrid,
+    variantOf: (c, angle, clr, size) => size == null || size === 1 ? variantOf(c, angle, clr) : mcVariant(c, angle, size, clr),
+    hopPose: (c, p, q) => {
+      const size = c.frozen ? 1 : q?.size ?? mcPlacedSize(c, p);
+      return { ...p, ...q, size, scale: mcPlacedScale(c, p, size) };
+    }, toPlate, hitPt, whoAmI, needName, note: swNote, paintFx, tip,
     moveIn: (k, spots, target, who, o) => moveIn(k, spots, target, who, Object.assign({}, o || {}, { hop: true })),
     // (MANUALHOP: the move made at once on the live sheets, its save in the background; hopState() for the tests)
     moveNow: (k, spots, target, who, o) => moveNow(k, spots, target, who, o || {}), hopState: () => ({ pending: HOP.pending, saving: HOP.pending > 0, owed: MC.on ? [...MC.owed].map(sh => sh.sheetId) : [], writing: HOP.writing.size }),   // (writing: MOVEINSTANT, the sheets written as they stand in the background)

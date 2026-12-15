@@ -72,7 +72,7 @@
   const get=id=>CN.api('charmNestLibrary',{op:'getSheet',id},{label:'Preparing export'}).then(r=>{if(!r.sheet)throw new Error('Sheet not found: '+id);return r.sheet;});
   // A manual edit saves the layout first. Never combine it with yesterday's
   // drawing, even when the moved piece has no engraving to trigger parentScale.
-  const pendingDrawing=s=>!s.laserDoneAt && (+s.filesOwed>0 || +s.artOwed>0 || !!s.filesJob);
+  const pendingDrawing=s=>!s.laserDoneAt && (+s.filesOwed>0 || +s.artOwed>0 || !!s.filesJob || (s.previewRev!=null && +s.previewRev<+s.layoutRev));
   async function readySheet(id,report){
     let sheet=await get(id);
     if(!pendingDrawing(sheet))return sheet;

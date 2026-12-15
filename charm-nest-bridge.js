@@ -9439,16 +9439,26 @@ const Engrave = window.Engrave = (() => {
     }
   }
   function revokeBacks(job, why, o) {   // (WITHDRAWNSAID, Paul 23 Nov 2026: why, and by whom, go with it: the order's timeline says an approval was taken back)   // (SAVEAPPROVES: o.local: this page only, the cloud's record untouched)
+    // Snapshot the selection and the versions this person saw before the queue can yield.
+    const poolIds = [...new Set(job.copies)], face = faceOf(job), expected = {}, restored = {};
+    const key = id => id + (face === "front" ? "~front" : "");
+    const observed = [...(job.backs || []), ...(job.standing?.backs || []), ...(job.stagedBacks || [])];
+    for (const id of poolIds) {
+      const row = observed.find(b => b && b.poolId === id && faceOf(b) === face);
+      expected[key(id)] = +(row?.approvedAt || job.approvedAt || job.standing?.approvedAt || 0);
+      restored[key(id)] = +(row?.restoredAt || 0);
+    }
     CNEngravingSeals.keep(job);
     job.standing = null;   // (STANDS: an approval withdrawn on purpose stands no more)
     const unwritten = unplacedPre(job) && !(job.backs || []).length && !(job.stagedBacks || []).length && job.state !== "written";   // (ENGPRE: approved before its piece was on a sheet: no back record exists to withdraw)
     job.approvedAt = null; job.backs = []; delete job._backPreview; delete job.writtenFit; delete job._shelveTried;
-    for (const sh of allSheets()) { const had = (sh.backPool || []).length; sh.backPool = (sh.backPool || []).filter(b=>!(job.copies.includes(b.poolId) && faceOf(b) === faceOf(job)));   // (this job's face alone: the other face of the piece keeps its record)
+    for (const sh of allSheets()) { const had = (sh.backPool || []).length; sh.backPool = (sh.backPool || []).filter(b=>!(poolIds.includes(b.poolId) && faceOf(b) === face && +(b.approvedAt || 0) === expected[key(b.poolId)] && +(b.restoredAt || 0) === restored[key(b.poolId)]));   // (this job's face alone: the other face of the piece keeps its record)
       if (sh.backPool.length !== had && !sh.recalled && !(+sh.laserDoneAt > 0) && !sh.roseCutAt && typeof scheduleBackOutputs === "function") scheduleBackOutputs(sh); }   // (NONEPLAIN, Paul 29 Oct 2026: "all sheets that contain such an order ... must also be updated in real-time to remove the offending engraving": the sheet's back index and report are drawn again without it)
     refreshBacks();
     if(unwritten)return;   // (the cloud's invalidation would write a record for a piece that never had one)
     if(o && o.local)return;   // (SAVEAPPROVES: an edit made on another computer: that computer withdrew the old file and its Save approved the new one; a second withdrawal from here could land after that approval and take it back)
-    const invalidate=()=>api("charmNestLibrary", {op:"backInvalidate", poolIds:job.copies, why:String(why || "").slice(0,160), by:employeeName(), ...(isFront(job) ? {face:"front"} : {})});
+    const request = {op:"backInvalidate", poolIds, face, expectedApprovedAt:expected, expectedRestoredAt:restored, why:String(why || "").slice(0,160), by:employeeName()};
+    const invalidate=()=>api("charmNestLibrary", request);
     const task = window.CharmNestOperations ? window.CharmNestOperations.run({key:'back-remove:'+job.key,label:'Updating engraving',resources:['production:'+(job.editSheet?.runId || B.run?.runId || job.editSheet?.sheetId || 'manual')]},invalidate) : backQueue.catch(()=>{}).then(invalidate);
     backQueue = task; task.catch(e=>{ job.reason = "Back removal not saved: " + e.message; RunCtl.stopIfRunning(job.reason, "Reconnect and reopen this engraving before continuing."); toast(job.reason,"bad"); });
   }
@@ -10770,7 +10780,7 @@ const Engrave = window.Engrave = (() => {
     let charm = job._viewCharm || null; if (!charm) try { charm = typeof charmFor === "function" ? charmFor(job) : null; } catch (_) { charm = null; }   // (FACEVIEW: the back of a piece engraved on its front is drawn from the piece's own charm)
     const own = charm && (view.face === "front" ? charm.artFront : charm.artBack), list = Array.isArray(own) && own.length ? own : null; if (!list) return [];   // (faceArtOf, written out: the tests read this function alone)
     const had = BACK_ART.get(view); if (had && had.list === list) return had.art;
-    const art = list.filter(s => s && s.kind === "path" && Array.isArray(s.subpaths) && (s.fill || s.stroke)).map(s => { try { return G.transformSeg(G.transformSeg(s, view.M), view.R); } catch (_) { return null; } }).filter(Boolean);
+    const art = list.filter(s => s && s.kind === "path" && Array.isArray(s.subpaths) && (s.fill || s.stroke)).map(s => { try { return Object.assign(G.transformSeg(G.transformSeg(s, view.M), view.R), { artSource:s }); } catch (_) { return null; } }).filter(Boolean);
     BACK_ART.set(view, { list, art });
     return art;
   }

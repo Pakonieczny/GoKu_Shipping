@@ -15,7 +15,7 @@ const back = (id, sheetId) => ({ poolId: id, sheetId, approvedAt: 10, approvedBy
 function sheet(id, metal, pool, { approved = true, setId = 'set1', draft = false } = {}) {
   const orders = [...new Set(pool.map(p => p.split('_')[0]))];
   return { id, metal, setId: draft ? null : setId, draft, setSeq: +(String(setId).match(/\d+$/) || [1])[0], runId: 'run1', sheetIndex: 1, status: 'complete', poolIds: pool, placedCount: pool.length, verification: { ok: true }, preview: 'https://example.com/p.png', outputs: { ai: 'https://example.com/f.ai' },
-    orders, label: { files: [{ path: 'qr.png', url: 'https://example.com/qr.png', payload: 'x', orders }] }, backPool: approved ? pool.map(p => back(p, id)) : [],
+    orders, label: { files: [{ path: 'qr.png', url: 'https://example.com/qr.png', payload:orders.join(','),orders }] }, backPool: approved ? pool.map(p => back(p, id)) : [],
     engraving: Object.fromEntries(pool.map(p => [p, approved ? { needed: true, state: 'written', approved: true } : { needed: true, state: 'review', approved: false }])) };
 }
 function row(order, txn, q, title) {

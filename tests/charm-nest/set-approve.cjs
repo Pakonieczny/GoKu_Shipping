@@ -10,7 +10,7 @@ require('../../charm-nest-set-rules.js').enforce(false);   // (this suite is abo
 const sheet = (id, extra = {}) => ({ id, metal: 'gold', sheetIndex: 1, poolIds: [id + '1'], placedCount: 1, verification: { ok: true }, preview: 'p', outputs: { ai: 'f' }, label: { files: [] }, backPool: [], engraving: { [id + '1']: { needed: false, state: 'none', approved: true } }, updatedAt: 1, ...extra });
 // n pieces to engrave, `done` of them approved
 const engraving = (id, n, done, extra = {}) => sheet(id, { poolIds: Array.from({ length: n }, (_, i) => `${id}${i + 1}`), placedCount: n, engraving: Object.fromEntries(Array.from({ length: n }, (_, i) => [`${id}${i + 1}`, i < done ? { needed: true, state: 'approved', approved: true } : { needed: true, state: 'words', approved: false }])), ...extra });
-const labelled = s => ({ ...s, label: { files: [{ path: 'qr', url: 'u', payload: 'o' }] } });
+const labelled = s => ({ ...s, orders:['1000'], orderReadiness:{1000:{ready:true}}, label: { files: [{ path: 'qr', url: 'u', payload: '1000', orders:['1000'] }] } });
 const set = (ids, extra = {}) => ({ setId: 'set-1', seq: 1, sheetIds: ids, ...extra });
 const states = g => Object.fromEntries(g.sheets.map(x => [x.sheetId, x.state]));
 
@@ -153,7 +153,7 @@ parts.push(async () => {
   st.put(RUN, 'run-s', { runId: 'run-s', status: 'complete', lines });
 
   const labels = [], roseCalls = [];
-  LF.configure({ api: post, employee: () => 'Paul', rows: () => [], remakeLabel: async id => { labels.push(id); const rec = st.doc(S, id); st.put(S, id, { label: { files: [{ path: id + '-qr.png', url: image, payload: rec.orders[0], orders: rec.orders }], orders: rec.orders } }); },
+  LF.configure({ api: post, employee: () => 'Paul', rows: () => [], remakeLabel: async id => { labels.push(id); const rec = st.doc(S, id); st.put(S, id, { label: { files: [{ path: id + '-qr.png', url: image, payload: rec.orders.join(','), orders: rec.orders }], orders: rec.orders } }); },
     rose: () => ({ check: async () => ({ needsLine: true, sheets: [{ sheetId: 'c-rg', label: 'RG Sheet 1', needsLine: true, source: 'live', blocked: '' }], confirm: { key: 'roseLine', label: 'Add the green dash line to RG Sheet 1?', detail: 'This calculates the cut contour for these charms' } }), calculate: async item => { roseCalls.push('calculate:' + item.id); return { ok: true, lines: 1, sheets: [] }; } }) });
   try {
     // 1. the server says the same as the page: the set is not ready to be approved, and why
@@ -258,7 +258,7 @@ parts.push(async () => {
   const place = (card, ids) => { L.place(card, L.group(card._laserSet, ids.map(id => world[id])).ready, body); };
   // the records
   const sheet2 = (id, extra = {}) => ({ id, metal: 'gold', sheetIndex: 1, poolIds: [id + '1'], placedCount: 1, verification: { ok: true }, preview: 'p', outputs: { ai: 'f' }, label: { files: [] }, backPool: [], engraving: { [id + '1']: { needed: false, state: 'none', approved: true } }, updatedAt: 1, ...extra });
-  const labelled2 = s => ({ ...s, label: { files: [{ path: 'qr', url: 'u', payload: 'o' }] }, updatedAt: (s.updatedAt || 0) + 1 });
+  const labelled2 = s => ({ ...s, orders:['1000'], orderReadiness:{1000:{ready:true}}, label: { files: [{ path: 'qr', url: 'u', payload: '1000', orders:['1000'] }] }, updatedAt: (s.updatedAt || 0) + 1 });
   const back2 = (id, pid) => ({ poolId: pid, sheetId: id, approvedAt: 10, approvedBy: 'Maria', verified: { geometry: { ok: true }, file: { ok: true } }, outputs: { ai: { path: pid + '.ai', url: 'https://example.com/' + pid } } });
   // n pieces to engrave, `done` approved (and saved)
   const eng = (id, n, done, extra = {}) => { const ids = Array.from({ length: n }, (_, i) => `${id}${i + 1}`); return sheet2(id, { poolIds: ids, placedCount: n, engraving: Object.fromEntries(ids.map((p, i) => [p, i < done ? { needed: true, state: 'approved', approved: true } : { needed: true, state: 'words', approved: false }])), backPool: ids.slice(0, done).map(p => back2(id, p)), ...extra }); };

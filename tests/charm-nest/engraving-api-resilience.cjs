@@ -99,7 +99,7 @@ const makeBack = (at, by, text) => ({
   store.set("Charm_Nest_Sheets/" + sheetId, {
     id: sheetId, runId, metal: "silver", poolIds: [poolId], orders: [order], placedCount: 1, verification: { ok: true },
     status: "complete", backPool: [], outputs: { ai: { url: "https://saved.example/front.ai" }, preview: { url: "https://saved.example/front.png" } },
-    label: { files: [{ path: "charmnest/labels/front.png", url: "https://saved.example/label.png", payload: "real-label-payload", orders: [order] }] }
+    label: { files: [{ path: "charmnest/labels/front.png", url: "https://saved.example/label.png", payload: order, orders: [order] }] }
   });
   store.set("Charm_Nest_Runs/" + runId, { runId, lines: { [line]: { key: line, orderId: order, poolIds: [poolId], state: "written", engrave: { needed: true, state: "placement", approved: false } } } });
   const first = makeBack(T, "Paul", "Love");
@@ -156,7 +156,7 @@ const makeBack = (at, by, text) => ({
   const missing = await post({ op: "backPut", back: { ...afterTimelineFault, sheetId: "wrong-sheet", approvedAt: T + 5000 } });
   assert.equal(missing.status, 500); assert.match(missing.body.error, /exact charm copy/);
   const preservedHistory = store.get("Charm_Pool_Back/" + poolId).engravingSeals.length;
-  await ok({ op: "backInvalidate", poolIds: [poolId] });
+  await ok({ op: "backInvalidate", poolIds: [poolId], expectedApprovedAt: { [poolId]: afterTimelineFault.approvedAt } });
   assert.equal(store.get("Charm_Nest_Sheets/" + sheetId).backPool.length, 0);
   assert.equal(store.get("Charm_Pool_Back/" + poolId).engravingSeals.length, preservedHistory, "reopening retains all historical seals");
   failed = await post({ op: "backPut", back: afterTimelineFault }); assert.equal(failed.status, 500, "a retry cannot revive an invalidated approval");

@@ -177,7 +177,7 @@ function refitNow(d) {
 }
 function slim(d) {
   return {
-    id: d.id, roseStockId:d.roseStockId || null, roseCutAt:d.roseCutAt || null, rosePlanHash:d.rosePlanHash || null, solidIncluded:d.solidIncluded == null ? null : !!d.solidIncluded, draft: !!d.draft, releaseFull: !!d.releaseFull, folder: d.folder || null, fileBase: d.fileBase || d.folder || null, saving: !!d.saving, metal: d.metal, metalLabel: d.metalLabel, day: d.day, status: d.status, endedBy: d.endedBy,
+    id: d.id, roseStockId:d.roseStockId || null, roseCutAt:d.roseCutAt || null, rosePlanHash:d.rosePlanHash || null, solidIncluded:d.solidIncluded == null ? null : !!d.solidIncluded, draft: !!d.draft, releaseFull: !!d.releaseFull, folder: d.folder || null, fileBase: d.fileBase || d.folder || null, saving: !!d.saving, dirty: !!d.dirty, metal: d.metal, metalLabel: d.metalLabel, day: d.day, status: d.status, endedBy: d.endedBy,
     charmCount: num(d.charmCount), placedCount: num(d.placedCount), rejectCount: num(d.rejectCount), density: num(d.density), freePt2: num(d.freePt2),
     verification: d.verification ? { ok: !!d.verification.ok } : null,
     preview: d.outputs && d.outputs.preview ? d.outputs.preview.url : null,
@@ -186,13 +186,13 @@ function slim(d) {
     // (PICTUREREV, Paul 17 Nov 2026: "what I see in the previews is not what opens when I open the detailed view of the sheet"): the layout's revision the picture was drawn for, and the layout's revision now: a picture behind its layout is drawn again by the computer that carries the run
     ...(d.layoutRev != null ? { layoutRev: num(d.layoutRev) } : {}), ...(d.previewRev != null ? { previewRev: num(d.previewRev) } : {}),
     // (BUSYFLAGS, 27 Nov 2026: the cloud at work on the sheet, beside saving / status / layoutRev / previewRev / previewAt: its nest's state and time, when its files and a nest were asked, a refit under way)
-    nestJob: busyJob(d.nestJob), filesOwed: owedMs(d.filesOwed), nestOwed: owedMs(d.nestOwed), refit: refitNow(d),
+    nestJob: busyJob(d.nestJob), filesOwed: owedMs(d.filesOwed), artOwed: owedMs(d.artOwed), filesJob: !!d.filesJob, nestOwed: owedMs(d.nestOwed), refit: refitNow(d),
     // the four files a recalled card offers, so recalling a set is one read of this list and nothing more
     outputs: d.outputs ? Object.fromEntries(["ai", "pdf", "labelled", "report"].filter(k => d.outputs[k] && d.outputs[k].url).map(k => [k, d.outputs[k].url])) : {},
     stock: d.stock || null, poolIds: d.poolIds || [], engraving:d.engraving || {}, orderReadiness:d.orderReadiness || {}, laser:d.laser || null,
-    backs: (d.backPool || []).map(bk => ({ poolId: bk.poolId || null, ...(bk.face === "front" ? { face: "front" } : {}), previewWPt:bk.previewWPt || null, previewHPt:bk.previewHPt || null, pageWPt:bk.pageWPt || null, pageHPt:bk.pageHPt || null, sheetId:bk.sheetId || d.id, invalidated:!!bk.invalidated, copy:bk.copy || null, ...(bk.side === "L" || bk.side === "R" ? { side: bk.side } : {}), ...(bk.slot ? { slot: bk.slot } : {}), ...(typeof bk.mirror === "boolean" && bk.side ? { mirror: bk.mirror } : {}), approvedAt:bk.approvedAt || null, engravingSeals:EngravingSeals.merge(bk), order: bk.order || null, sku: bk.sku || null, text: bk.text || null, lines: bk.lines || null, approvedBy: bk.approvedBy || null, verified:bk.verified || null, outputs:bk.outputs || null, capMm: bk.capMm || null, png: bk.outputs && bk.outputs.png ? bk.outputs.png.url : null, ai: bk.outputs && bk.outputs.ai ? bk.outputs.ai.url : null })),
+    backs: (d.backPool || []).map(bk => ({ poolId: bk.poolId || null, ...(bk.face === "front" ? { face: "front" } : {}), previewWPt:bk.previewWPt || null, previewHPt:bk.previewHPt || null, pageWPt:bk.pageWPt || null, pageHPt:bk.pageHPt || null, sheetId:bk.sheetId || d.id, invalidated:!!bk.invalidated, copy:bk.copy || null, ...(bk.side === "L" || bk.side === "R" ? { side: bk.side } : {}), ...(bk.slot ? { slot: bk.slot } : {}), ...(typeof bk.mirror === "boolean" && bk.side ? { mirror: bk.mirror } : {}), approvedAt:bk.approvedAt || null, ...(bk.restoredAt ? { restoredAt:bk.restoredAt } : {}), ...(bk.artOnly ? { artOnly:true } : {}), engravingSeals:EngravingSeals.merge(bk), order: bk.order || null, sku: bk.sku || null, text: bk.text || null, lines: bk.lines || null, approvedBy: bk.approvedBy || null, verified:bk.verified || null, outputs:bk.outputs || null, capMm: bk.capMm || null, png: bk.outputs && bk.outputs.png ? bk.outputs.png.url : null, ai: bk.outputs && bk.outputs.ai ? bk.outputs.ai.url : null })),
     names: str(d.names, 2000), sources: (d.sourcesLite || d.sources || []).map(s => ({ name: s.name, hash: s.hash || null })), runId: d.runId || null, page: num(d.page) || 1, ...(d.draftOrder != null && Number.isFinite(+d.draftOrder) ? { draftOrder: +d.draftOrder } : {}),   /* (ORDERCLOUD, Paul 15 Nov 2026: the list a following computer reads left the draft order out, so its Draft 1 was another sheet) */
-    setId: d.setId || null, setSeq: num(d.setSeq) || null, sheetIndex: num(d.sheetIndex) || null, orders: (d.orders || []).slice(0, 500), backCount: (d.backPool || []).length, label: d.label ? { files: (d.label.files || []).map(f => ({ path: f.path, url: f.url, payload:f.payload || null, orders:f.orders || [], part:f.part || 1 })) } : null,
+    setId: d.setId || null, setSeq: num(d.setSeq) || null, sheetIndex: num(d.sheetIndex) || null, orders: (d.orders || []).slice(0, 500), backCount: (d.backPool || []).length, label: d.label ? { files: (d.label.files || []).map((f,i) => ({ path: f.path, url: f.url, payload:f.payload || null, orders:f.orders || [], part:f.part ?? i+1, parts:f.parts ?? d.label.files.length })) } : null,
     // cut on the laser and marked so (op_laserDone), and the listings its pieces were bought from (the Library's search)
     laserDoneAt: num(d.laserDoneAt) || null, laserDoneBy: d.laserDoneBy || null, processSeals: Readiness.processStamps(d), processReady: !!d.processReady, stepStamps: Readiness.stepStamps(d), stepState: d.stepState && typeof d.stepState === "object" ? d.stepState : null, laserSetPending: !!d.laserSetPending, laserHold: d.laserHold && num(d.laserHold.at) > 0 ? { at: num(d.laserHold.at), by: str(d.laserHold.by, 80), note: str(d.laserHold.note, 200) } : null, ...(d.laserOverride && num(d.laserOverride.at) > 0 ? { laserOverride: { at: num(d.laserOverride.at), by: str(d.laserOverride.by, 80), setId: str(d.laserOverride.setId, 80) || null } } : {}), listings: (d.listings || []).slice(0, 500),
     cardStartedAt: ms(d.cardStartedAt) || ms(d.createdAt), updatedAt: ms(d.updatedAt), createdAt: ms(d.createdAt),
@@ -208,7 +208,7 @@ function slim(d) {
 /* The fields of a sheet record that its list entry (slim) and its laser readiness (Readiness.sheet) read, and the lists
    filter on. A list reads only these: the rest of a record (its charms with their outlines, its placements) is most of
    its up to 900 KB, and a list of 500 sheets used to read all of it to send none of it. */
-const SLIM_SHEET = ["id", "sheetId", "roseStockId", "roseCutAt", "rosePlanHash", "solidIncluded", "draft", "releaseFull", "folder", "fileBase", "saving", "dirty", "metal", "metalLabel", "day", "status", "endedBy", "charmCount", "placedCount", "rejectCount", "density", "freePt2", "verification", "preview", "previewAt", "outputs", "stock", "poolIds", "backPool", "backs", "names", "sources", "runId", "page", "setId", "setSeq", "sheetIndex", "orders", "label", "archived", "laserDoneAt", "laserDoneBy", "listings", "cardStartedAt", "cleanup", "createdAt", "updatedAt", "processSeals", "processReady", "stepStamps", "stepState", "archivedLaserDoneAt", "archivedLaserDoneBy", "activityAt", "laserHold", "manual", "manualEdit", "releasedChange", "filesOwed", "cutCheck", "draftOrder", "_w", "layoutRev", "previewRev", "laserOverride", "shippedOut", "refit", "nestJob", "nestOwed"];   // (REFIT: a sheet being nested again to fit a piece coming back to it, shown on its card; nestJob: whether that nest still runs; nestOwed: BUSYFLAGS, a nest asked of the cloud)   // (releasedChange: a set changed after it was released or approved for laser cutting, said on its Library card, Paul 27 Oct 2026)
+const SLIM_SHEET = ["id", "sheetId", "roseStockId", "roseCutAt", "rosePlanHash", "solidIncluded", "draft", "releaseFull", "folder", "fileBase", "saving", "dirty", "metal", "metalLabel", "day", "status", "endedBy", "charmCount", "placedCount", "rejectCount", "density", "freePt2", "verification", "preview", "previewAt", "outputs", "stock", "poolIds", "backPool", "backs", "names", "sources", "runId", "page", "setId", "setSeq", "sheetIndex", "orders", "label", "archived", "laserDoneAt", "laserDoneBy", "listings", "cardStartedAt", "cleanup", "createdAt", "updatedAt", "processSeals", "processReady", "stepStamps", "stepState", "archivedLaserDoneAt", "archivedLaserDoneBy", "activityAt", "laserHold", "manual", "manualEdit", "releasedChange", "filesOwed", "artOwed", "filesJob", "cutCheck", "draftOrder", "_w", "layoutRev", "previewRev", "laserOverride", "shippedOut", "refit", "nestJob", "nestOwed"];   // (REFIT: a sheet being nested again to fit a piece coming back to it, shown on its card; nestJob: whether that nest still runs; nestOwed: BUSYFLAGS, a nest asked of the cloud)   // (releasedChange: a set changed after it was released or approved for laser cutting, said on its Library card, Paul 27 Oct 2026)
 /** What the Library's live read (op_laserStatus) reads of a sheet: SLIM_SHEET, and the sheet's own number (readiness labels a sheet that is in no set by it). */
 const LASER_SHEET = SLIM_SHEET.filter(f => f !== "sources").concat(["seq", "sourcesLite"]);
 /** What decides whether a sheet is on the Library's Current list (op_listSheets with excludeDone): archived, completed, its set (filingRecords), the filters and the order. */
@@ -1205,7 +1205,7 @@ async function op_listCharms(b) {
    manifest and a recalled Decided list read. The whole record (fit metrics, flip checks, the review, the reference
    picture) stays in Charm_Pool_Back, and getSheet puts it back for the readers that edit or report a back. A whole copy
    per back used to count toward the sheet document's 1 MiB. */
-const SHEET_BACK_FIELDS = ["poolId", "sheetId", "setId", "runId", "order", "transactionId", "sku", "copy", "text", "lines", "lineGap", "lineMode", "font", "weight", "sizePt", "capMm", "box", "centre", "angle", "upAngle", "solidBack", "small", "thin", "name", "approvedAt", "approvedBy", "engravingSeals", "invalidated", "previewWPt", "previewHPt", "pageWPt", "pageHPt", "materialVersion", "side", "mirror", "bodyIndex", "groupKey", "slot", "face"];   // (face: "front" on the record of a FRONT engraving, absent on every back; side: the ear of an earring pair this back is for, "L" or "R", and mirror: that piece is the mirror image of the drawn design; absent on every other back)
+const SHEET_BACK_FIELDS = ["poolId", "sheetId", "setId", "runId", "order", "transactionId", "sku", "copy", "text", "lines", "lineGap", "lineMode", "font", "weight", "sizePt", "capMm", "box", "centre", "angle", "upAngle", "solidBack", "small", "thin", "name", "approvedAt", "approvedBy", "engravingSeals", "invalidated", "previewWPt", "previewHPt", "pageWPt", "pageHPt", "materialVersion", "side", "mirror", "bodyIndex", "groupKey", "slot", "face", "artOnly", "restoredAt"];   // (face: "front" on the record of a FRONT engraving, absent on every back; side: the ear of an earring pair this back is for, "L" or "R", and mirror: that piece is the mirror image of the drawn design; absent on every other back)
 function sheetBack(bk) {
   if (!bk || typeof bk !== "object") return bk;
   const out = {};
@@ -1337,7 +1337,7 @@ async function op_putSheet(b) {
     // (CLOUDALL S1, Paul 13 Nov 2026: "Everything must be on the cloud nothing can be on one computer": any computer may change a sheet; a save made from an older copy of its layout must never overwrite a newer one): the layout's own revision, layoutRev, goes up by one with every save that carries the placements. A save that says which revision it started from (layoutBase)
     //  and finds another is refused (409, conflict) and nothing is written: that computer reads the sheet again and makes its change on what is there now. A save without layoutBase is taken as before.
     { const carries = Object.prototype.hasOwnProperty.call(s, "placements"), lr = num(old.layoutRev) || 0;
-      if (carries && typeof b.layoutBase === "number" && Number.isFinite(b.layoutBase) && b.layoutBase !== lr) return { error: `${Placement.labelOf(old) || "Sheet " + s.id} was changed on another computer since this one read it: it is read again, nothing was overwritten`, status: 409, conflict: true, layoutRev: lr };
+      if ((carries || b.filesOwedBase != null) && typeof b.layoutBase === "number" && Number.isFinite(b.layoutBase) && b.layoutBase !== lr) return { error: `${Placement.labelOf(old) || "Sheet " + s.id} was changed on another computer since this one read it: it is read again, nothing was overwritten`, status: 409, conflict: true, layoutRev: lr };
       if (carries) doc.layoutRev = lr + 1; layoutRevOut = carries ? lr + 1 : lr; }
     if (doc.previewAt) doc.previewRev = layoutRevOut;   // (PICTUREREV: the picture this save carries stands for the layout as it is after it)
     // (OUTBOX: a patch of the sheet's own fields that no placement answer reads (PIECE_SHEET_FIELDS), its release mark or its label, moves no piece: it names no order, and
@@ -3213,6 +3213,9 @@ async function putBacks(tx, sheetId, list, expected, artAts) {
       : null;
     if (refused) { out.errors.push({ row: x, error: refused }); continue; }
     x.engravingSeals=EngravingSeals.merge(old,x);
+    // Restore reuses the original approval timestamp. Its additional version
+    // belongs only to that approval, never to a later replacement.
+    if (old.restoredAt) x.restoredAt = num(old.approvedAt) === num(x.approvedAt) ? old.restoredAt : null;
     const copy = sheetBack(x);
     // already recorded as sent, and the sheet already lists it so: nothing would change but the time stamps
     // A committed edit retried after its response was lost still carries the prior expectedApprovedAt. Recognize only
@@ -3287,16 +3290,44 @@ async function op_backPut(b) {
 }
 /** Invalidate the backs of pieces. `face` absent = the back only (what it always did); "front" = the front record; "all" = both. */
 async function op_backInvalidate(b) {
-  const faces = b.face === "all" ? ["back", "front"] : b.face === "front" ? ["front"] : ["back"], why = str(b.why, 160).trim(), by = str(b.by, 80).trim(), taken = [];
-  for (const id of (b.poolIds || []).filter(isPoolId).slice(0,400)) { let gone = []; await db.runTransaction(async tx => {
-    gone = [];
-    const keys = faces.map(f => Faces.recKey(id, f)), refs = keys.map(k => col(BACK).doc(k)), snaps = await Promise.all(refs.map(r => tx.get(r)));
-    const olds = snaps.map(sn => (sn.exists ? sn.data() : {})), sheetIds = [...new Set(olds.map(o => o.sheetId).filter(Boolean))];
-    const sheets = new Map(); for (const sid of sheetIds) { const sr = col(SHEETS).doc(sid); sheets.set(sid, { sr, ss: await tx.get(sr) }); }
-    faces.forEach((f, i) => tx.set(refs[i], Object.assign({poolId:id, invalidated:true, invalidatedAt:Date.now(), updatedAt:FV.serverTimestamp()}, why ? { invalidatedWhy: why } : {}, by ? { invalidatedBy: by } : {}, f === "front" ? { face: "front" } : {}), {merge:true}));
-    faces.forEach((f, i) => { const o = olds[i]; if (num(o.approvedAt) > 0 && o.approvedBy && o.invalidated !== true) gone.push({ key: keys[i], face: f, o }); });
-    for (const { sr, ss } of sheets.values()) if (ss?.exists) tx.set(sr, {backPool:(ss.data().backPool || []).filter(x => !(x.poolId === id && faces.includes(Faces.faceOf(x)))), updatedAt:FV.serverTimestamp()}, {merge:true});
-  }); taken.push(...gone.map(g => Object.assign(g, { id }))); }
+  const faces = b.face === "all" ? ["back", "front"] : b.face === "front" ? ["front"] : ["back"], why = str(b.why, 160).trim(), by = str(b.by, 80).trim();
+  const ids = [...new Set((b.poolIds || []).filter(isPoolId))];
+  if (!ids.length || ids.length > 400) return { status: 400, error: "Choose the copies to withdraw" };
+  const entries = ids.flatMap(id => faces.map(face => ({ id, face, key: Faces.recKey(id, face) })));
+  // One transaction for the whole selection. A retry rechecks BOTH copies of each
+  // approval, including a restoration that retained the original approval date.
+  const taken = await db.runTransaction(async tx => {
+    const refs = entries.map(x => col(BACK).doc(x.key));
+    const snaps = await tx.getAll(...refs);
+    const rows = entries.map((x,i) => ({ ...x, ref: refs[i], o: snaps[i].exists ? snaps[i].data() : {} }));
+    const sids = [...new Set(rows.map(x => x.o.sheetId).filter(Boolean))];
+    const sheets = sids.length ? await tx.getAll(...sids.map(id => col(SHEETS).doc(id))) : [];
+    const byKey = new Map(rows.map(x => [x.key, x])), changed = new Map(), gone = [];
+    for (const ss of sheets) if (ss.exists) {
+      const pool = ss.data().backPool || [], keep = [];
+      for (const row of pool) {
+        const x = byKey.get(recKeyOf(row));
+        if (!x || x.o.sheetId !== ss.id) { keep.push(row); continue; }
+        if (num(row.approvedAt) !== num(x.o.approvedAt) || (row.restoredAt && num(row.restoredAt) !== num(x.o.restoredAt))) return null;
+      }
+      if (keep.length !== pool.length) changed.set(ss.id, keep);
+    }
+    for (const {key, o} of rows) {
+      if (o.invalidated) continue;
+      if ((num(o.approvedAt) > 0 && b.expectedApprovedAt?.[key] !== num(o.approvedAt)) ||
+          num(b.expectedRestoredAt?.[key]) !== num(o.restoredAt)) return null;
+    }
+    if (rows.length + changed.size > 500) return null;
+    for (const {id, key, face, ref, o} of rows) {
+      if (o.invalidated) continue;
+      tx.set(ref, {poolId:id, invalidated:true, invalidatedAt:Date.now(), updatedAt:FV.serverTimestamp(),
+        ...(why ? { invalidatedWhy:why } : {}), ...(by ? { invalidatedBy:by } : {}), ...(face === "front" ? { face } : {})}, {merge:true});
+      if (num(o.approvedAt) > 0 && o.approvedBy) gone.push({ id, key, face, o });
+    }
+    for (const [sid, backPool] of changed) tx.set(col(SHEETS).doc(sid), {backPool, updatedAt:FV.serverTimestamp()}, {merge:true});
+    return gone;
+  });
+  if (!taken) return { status:409, conflict:true, error:"The approval changed or could not be confirmed. Reopen the engraving before withdrawing it." };
   /* WITHDRAWNSAID (Paul, 23 Nov 2026: three approvals were lost and nothing said when, why or by whom): an approval taken back is one line on its order's timeline */
   if (taken.length) await stamp(() => taken.map(g => ({ orderId: String(g.o.order || orderOfKey(g.id)), type: "note", at: Date.now(), by: by || "System", station: "sorter", lineKey: lineOfCopy(g.id), id: `${g.key}-withdrawn-${num(g.o.approvedAt)}`,
     text: `${g.face === "front" ? "Front engraving" : "Engraving"} approval (${str(g.o.approvedBy, 60)}) taken back${why ? ": " + why : ""}`.slice(0, 200), data: { poolId: g.id, face: g.face, approvedAt: num(g.o.approvedAt), approvedBy: str(g.o.approvedBy, 80), why: why || null } })), "engraving withdrawn");
@@ -3322,7 +3353,8 @@ async function op_backRestore(b) {
     if (!(d.poolIds || []).includes(id)) throw Object.assign(new Error("its sheet no longer holds this piece"), { status: 409 });
     if (pool.some(x => x && x.poolId === id && Faces.faceOf(x) === face)) throw Object.assign(new Error("its sheet already holds an approval for this face"), { status: 409 });
     label = sheetLabel(d);
-    tx.set(ref, { invalidated: false, invalidatedAt: null, restoredAt: Date.now(), restoredBy: by, invalidatedWas: { at: num(r.invalidatedAt) || null, by: str(r.invalidatedBy, 80) || null, why: str(r.invalidatedWhy, 160) || null }, updatedAt: FV.serverTimestamp() }, { merge: true });
+    r.restoredAt = Date.now();
+    tx.set(ref, { invalidated: false, invalidatedAt: null, restoredAt: r.restoredAt, restoredBy: by, invalidatedWas: { at: num(r.invalidatedAt) || null, by: str(r.invalidatedBy, 80) || null, why: str(r.invalidatedWhy, 160) || null }, updatedAt: FV.serverTimestamp() }, { merge: true });
     tx.set(sr, { backPool: pool.concat([sheetBack(Object.assign({}, r, { invalidated: false }))]), updatedAt: FV.serverTimestamp() }, { merge: true });
   }); } catch (e) { return { error: e.message || String(e), status: e.status || 500 }; }
   await stamp(() => [{ orderId: String(r.order || orderOfKey(id)), type: "note", at: Date.now(), by, station: "sorter", lineKey: lineOfCopy(id), id: `${key}-restored-${num(r.approvedAt)}`, sheetId: r.sheetId, sheet: label,
@@ -6448,8 +6480,10 @@ async function op_runCmdPut(b) {
      most, a pose each { poolId, cxPt, cyPt, angle, wPt?, hPt?, size? }; free: it was put where it was let go, overlapping (MCFREE); layoutBase: the target's layout as the page saw it */
   if (c.type === "hop") {
     const fin = v => Number.isFinite(+v) ? Math.round(+v * 1000) / 1000 : null;
-    const poses = (Array.isArray(c.poses) ? c.poses : []).slice(0, 60).map(p => p && typeof p === "object" ? { poolId: str(p.poolId, 120), cxPt: fin(p.cxPt), cyPt: fin(p.cyPt), angle: fin(p.angle), ...(fin(p.wPt) > 0 ? { wPt: fin(p.wPt) } : {}), ...(fin(p.hPt) > 0 ? { hPt: fin(p.hPt) } : {}), ...(fin(p.size) > 0 && fin(p.size) !== 1 ? { size: fin(p.size) } : {}) } : null);
+    const poses = (Array.isArray(c.poses) ? c.poses : []).slice(0, 60).map(p => p && typeof p === "object" ? { poolId: str(p.poolId, 120), cxPt: fin(p.cxPt), cyPt: fin(p.cyPt), angle: fin(p.angle), ...(fin(p.wPt) > 0 ? { wPt: fin(p.wPt) } : {}), ...(fin(p.hPt) > 0 ? { hPt: fin(p.hPt) } : {}), ...(p.size != null ? { size: +p.size } : {}), ...(p.sourceScale > 0 ? { sourceScale: +p.sourceScale } : {}) } : null);
     if (!args.targetId || !args.sourceId || !poses.length || poses.some(p => !p || !p.poolId || p.cxPt == null || p.cyPt == null || p.angle == null)) return { error: "a move between sheets names the two sheets and where each piece goes" };
+    if (poses.some(p => p.size != null && !(p.size >= 0.8 && p.size <= 1.2))) return { error: "Choose a size between 80% and 120%" };
+    for (const k of ["sourceContentBase","targetContentBase","sourceLayoutBase"]) if (Number.isSafeInteger(c[k])) args[k] = c[k];
     args.poses = poses; if (c.free === true) args.free = true; if (c.fill === true) args.fill = true;   /* (fill: GAP G1, Paul 21 Nov 2026, the sheet window's Fill the freed room / Place from a viewer: the pieces go into the freed room where the page planned them) */ if (Number.isFinite(+c.layoutBase) && c.layoutBase !== null) args.layoutBase = +c.layoutBase;
     if (Array.isArray(c.sourceIds)) { const s = c.sourceIds.slice(0, 4).map(x => str(x, 80)).filter(Boolean); if (s.length) args.sourceIds = s; }
   }

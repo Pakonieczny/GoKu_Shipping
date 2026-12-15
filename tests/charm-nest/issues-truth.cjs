@@ -10,7 +10,7 @@ const CODE={gold:'GF',silver:'SS',rose:'RG'};
 function sheet(id,metal,pool,{approved=true,index=1,setId='set1',extra={}}={}){
   const orders=[...new Set(pool.map(p=>p.split('_')[0]))];
   return {id,metal,setId,setSeq:+(String(setId).match(/\d+$/)||[1])[0],runId:'run1',sheetIndex:index,status:'complete',poolIds:pool,placedCount:pool.length,verification:{ok:true},preview:'https://example.com/p.png',outputs:{ai:'https://example.com/f.ai'},
-    orders,label:{files:[{path:'qr.png',url:'https://example.com/qr.png',payload:'x',orders}]},backPool:approved?pool.map(p=>back(p,id)):[],
+    orders,label:{files:[{path:'qr.png',url:'https://example.com/qr.png',payload:orders.join(','),orders}]},backPool:approved?pool.map(p=>back(p,id)):[],
     engraving:Object.fromEntries(pool.map(p=>[p,approved?{needed:true,state:'written',approved:true}:{needed:true,state:'review',approved:false}])),...extra};
 }
 // an order row as the page holds it (Orders.rows()), and as the server's run record holds it
@@ -161,7 +161,7 @@ assert.equal(R.sheet(fixed).ready,true);assert.equal(R.laserSheet(fixed).ready,t
   // an order the sheet lists but holds no piece of (an old list) is not its order
   const stale=sheet('gf1','gold',['12_a_1'],{extra:{orders:['12','13']}});
   assert.equal(orderIssues(stale,[row('12','a'),row('13','a',{poolIds:['13_a_1'],state:'pooled'}),row('13','b',{state:'pooled',poolIds:[]})]).length,0);
-  assert.deepEqual(of(stale,[row('12','a')]).filter(i=>i.step==='orders' && !i.orderId && i.key!=='unverified').map(i=>[i.key,i.label,i.orderId]),[['qrMissing','QR label not made yet',undefined]],'its label leaves out order 13: the one plain row under Order check, no order');
+  assert.deepEqual(of(stale,[row('12','a')]).filter(i=>i.step==='orders' && !i.orderId && i.key!=='unverified').map(i=>[i.key,i.label,i.orderId]),[['qrMissing','QR label does not match the sheet',undefined]],'its label leaves out order 13: the one plain row under Order check, no order');
 }
 
 // 6. Cancelled, no-design and held pieces
@@ -395,7 +395,7 @@ assert.equal(R.sheet(fixed).ready,true);assert.equal(R.laserSheet(fixed).ready,t
     lines[solo+'_2']={orderId:solo,state:'unmatched',quantity:1,poolIds:[],problems:['unmatchedSku'],sku:'CUTE-TRICERATOPS',snap:{buyer:'Emily Chambers',title:'CUTE TRICERATOPS W/ HEARTS'}};
     st.put(RUN,'run1',{runId:'run1',lines});
     const mk=(id,metal,pool,extra={})=>st.put(S,id,{id,setId:'set1',setSeq:1,sheetIndex:1,runId:'run1',metal,day:'2026-10-05',status:'complete',placedCount:pool.length,charmCount:pool.length,poolIds:pool,orders:[...new Set(pool.map(p=>p.split('_')[0]))],verification:{ok:true},
-      outputs:{ai:{path:id+'.ai',url:server.sorterOrigin+'/'+id+'.ai'},preview:{path:id+'.png',url:img}},label:{files:[{path:id+'-qr.png',url:img,payload:'x',orders:[...new Set(pool.map(p=>p.split('_')[0]))]}]},updatedAt:ts,createdAt:ts,...extra});
+      outputs:{ai:{path:id+'.ai',url:server.sorterOrigin+'/'+id+'.ai'},preview:{path:id+'.png',url:img}},label:{files:[{path:id+'-qr.png',url:img,payload:[...new Set(pool.map(p=>p.split('_')[0]))].join(','),orders:[...new Set(pool.map(p=>p.split('_')[0]))]}]},updatedAt:ts,createdAt:ts,...extra});
     mk('ss-1','silver',[...pools,two+'_2_1']);
     mk('gf-1','gold',[two+'_1_1',solo+'_1_1'],{sheetIndex:1});
     st.put(SET,'set1',{setId:'set1',seq:1,day:'2026-10-05',runId:'run1',sheetIds:['ss-1','gf-1'],orders:{},status:'labelled',updatedAt:ts,createdAt:ts});
@@ -428,7 +428,7 @@ assert.equal(R.sheet(fixed).ready,true);assert.equal(R.laserSheet(fixed).ready,t
     const r3=await call({op:'laserStatus',sheetIds:['ss-1','gf-1']});assert.deepEqual(Object.entries(r3.sheets.find(s=>s.id==='gf-1').orderReadiness).filter(([,v])=>v.ready!==true).map(([o,v])=>[o,v.key]),[[solo,'pooled']]);
     // a line whose record lost its pool ids: its copy is found by the id the pool gave it, on a sheet of another set that this answer did not ask for
     const every=[...pools.map(p=>p.split('_')[0]),two,solo];
-    st.put(S,'ss-1',{setId:'set-two',poolIds:[...pools,two+'_2_1',solo+'_2_1'],orders:every,label:{files:[{path:'ss-1-qr.png',url:img,payload:'x',orders:every}]}});
+    st.put(S,'ss-1',{setId:'set-two',poolIds:[...pools,two+'_2_1',solo+'_2_1'],orders:every,label:{files:[{path:'ss-1-qr.png',url:img,payload:every.join(','),orders:every}]}});
     st.put(SET,'set-two',{setId:'set-two',seq:2,day:'2026-10-05',runId:'run1',sheetIds:['ss-1'],orders:{},status:'labelled',updatedAt:ts,createdAt:ts});
     st.put(SET,'set1',{sheetIds:['gf-1']});
     const r4=await call({op:'laserStatus',sheetIds:['gf-1']});assert.deepEqual(r4.sheets.map(s=>s.id),['gf-1']);

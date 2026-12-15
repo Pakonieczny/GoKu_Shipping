@@ -160,7 +160,10 @@
     const fonts = fontsIn || {}; let fontName = null, textRaw = "", textStrs = [];
     const layerNames = layersIn || {}; const mc = [];   // marked-content stack: the innermost /OC layer name applies to every segment
     const curLayer = () => { for (let k = mc.length - 1; k >= 0; k--) if (mc[k]) return mc[k]; return null; };
-    const push = (list, seg) => { seg.layer = curLayer(); list.push(seg); };
+    // Remember the editor's /aeL resource independently of the displayed layer.
+    // The source master can itself contain ENGRAVE paths on this very charm.
+    let editorDepth = 0;
+    const push = (list, seg) => { seg.layer = curLayer(); if (editorDepth && seg.kind === "path") seg.editorArt = true; list.push(seg); };
     let ctm = ctm0.slice(), stack = [];
     let fill = [0, 0, 0], stroke = [0, 0, 0], lw = 1, fillSpace = "DeviceGray", strokeSpace = "DeviceGray";
     const spaces = spacesIn || {};
@@ -220,9 +223,13 @@
           path.cur = { segs: [["m", a], ["l", b], ["l", c], ["l", d], ["h"]], first: a, last: a, closed: true, rect: true };
           path.sub.push(path.cur); addPt(a); addPt(b); addPt(c); addPt(d); break;
         }
-        case "BDC": { const tag = args[0] && args[0].name, pr = args[1]; const key = pr && pr.name; mc.push(tag === "OC" && key ? (layerNames[key] || key) : (pr && pr.dict && pr.dict.Title ? String(pr.dict.Title.str || pr.dict.Title) : null)); break; }
-        case "BMC": mc.push(null); break;
-        case "EMC": mc.pop(); break;
+        case "BDC": { const tag = args[0] && args[0].name, pr = args[1]; const key = pr && pr.name;
+          if (!editorDepth && tag === "OC" && /^aeL\d+$/.test(key)) editorDepth = mc.length + 1;
+          mc.push(tag === "OC" && key ? (layerNames[key] || key) : (pr && pr.dict && pr.dict.Title ? String(pr.dict.Title.str || pr.dict.Title) : null)); break; }
+        case "BMC":
+          if (!editorDepth && args[0]?.name === "BritesEditorArt") editorDepth = mc.length + 1;
+          mc.push(null); break;
+        case "EMC": if (mc.length === editorDepth) editorDepth = 0; mc.pop(); break;
         case "W": case "W*": pendingClip = true; clipRule = op === "W*" ? "evenodd" : "nonzero"; break;
         // ── painting ──
         case "S": case "s": case "f": case "F": case "f*": case "B": case "B*": case "b": case "b*": case "n": {
@@ -3572,7 +3579,7 @@
     for (const m of members || []) {
       if (!m || !m.artRedraw || m.kind !== "path" || !Array.isArray(m.subpaths) || !(m.stroke || m.fill)) continue;
       const lk = keyOf ? keyOf(m.layer) : null;
-      if (lk) out += `/OC ${lk} BDC `;
+      out += lk ? `/OC ${lk} BDC ` : "/BritesEditorArt BMC ";
       if (m.hatchBlue) {
         const strip = !!m.hatchStrip, line = !!m.hatchLine && m.stroke && !m.fill;
         out += "q 0 0 1 rg " + path(line ? lineAreaOf(m) : m.subpaths) + (strip || line || String(m.paintOp || "f").endsWith("*") ? "f*" : "f") + " Q";
@@ -3580,7 +3587,7 @@
         const s = m.strokeRGB || [0, 0, 0], fl = m.fillRGB || [0, 0, 0], even = String(m.paintOp || "").endsWith("*");
         out += `q ${f(s[0])} ${f(s[1])} ${f(s[2])} RG ${f(fl[0])} ${f(fl[1])} ${f(fl[2])} rg ${f(m.lwPt || 0.25)} w ` + path(m.subpaths) + (m.fill ? (m.stroke ? "B" : "f") + (even ? "*" : "") : "S") + " Q";
       }
-      out += (lk ? " EMC" : "") + "\n";
+      out += " EMC\n";
     }
     return out;
   }
@@ -3602,6 +3609,41 @@
   // the thin-strip hatching rule and the stamp list the worker hand-back carries (kept off the long list for the same reason)
   root.CharmNestPDF.hatchStripOf = hatchStripOf; root.CharmNestPDF.GROUPING_STAMPS = GROUPING_STAMPS;
   // BLUEBACK (Paul, 12 Nov 2026): the back's ink, the rule for the parts added to a back, and a page's content bytes (charm-nest-export.js turns an older back file's black engraving blue)
+  // Compare path commands, control points and paint type, including open strokes.
+  // A bounding box alone cannot distinguish a triangle from a rectangle.
+  root.CharmNestPDF.samePaintedPath = (a, b, tolerance = .003) =>
+    !!a.fill === !!b.fill && !!a.stroke === !!b.stroke && !!a.subpaths?.length &&
+    a.subpaths.length === b.subpaths?.length && a.subpaths.every((sub,i) => {
+      const other = b.subpaths[i];
+      return sub.length === other.length && sub.every((op,j) => {
+        const q = other[j];
+        return op.length === q.length && op[0] === q[0] && op.slice(1).every(([x,y],k) =>
+          Math.abs(x - q[k+1][0]) <= tolerance && Math.abs(y - q[k+1][1]) <= tolerance);
+      });
+    });
+  // Narrow candidates by the first point before comparing controls. Consume a
+  // match once, even if the same path was painted twice or the writer reordered it.
+  root.CharmNestPDF.pathMatcher = paths => {
+    const bins = new Map(), position = p => p.subpaths?.[0]?.[0]?.[1] || [];
+    const key = (x,y) => x * 1000003 + y;
+    for (const p of paths) {
+      const [x,y] = position(p), k = key(Math.floor(x*10), Math.floor(y*10));
+      if (!bins.has(k)) bins.set(k,new Set());
+      bins.get(k).add(p);
+    }
+    return part => {
+      const [x,y] = position(part);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+      for (const dx of [0, -1, 1]) for (const dy of [0, -1, 1]) {
+        const bin = bins.get(key(Math.floor(x*10)+dx, Math.floor(y*10)+dy));
+        if (bin) for (const p of bin) if (root.CharmNestPDF.samePaintedPath(part,p)) {
+          bin.delete(p);
+          return p;
+        }
+      }
+      return false;
+    };
+  };
   root.CharmNestPDF.BACK_INK = BACK_INK; root.CharmNestPDF.backArtPaint = backArtPaint; root.CharmNestPDF.pageContentBytes = pageContentBytes;
   root.CharmNestPDF.classifyBlackArt = classifyBlackArt; root.CharmNestPDF.lineAreaOf = lineAreaOf; root.CharmNestPDF.openRingOf = openRingOf; root.CharmNestPDF.classifyBlackFills = classifyBlackFills; root.CharmNestPDF.engravedDiscOf = engravedDiscOf; root.CharmNestPDF.isBlackFill = isBlackFill; root.CharmNestPDF.HATCH_BLUE = HATCH_BLUE; root.CharmNestPDF.hatchCopies = hatchCopies;
 })(typeof window !== "undefined" ? window : self);

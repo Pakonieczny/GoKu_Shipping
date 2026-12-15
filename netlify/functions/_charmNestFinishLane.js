@@ -91,14 +91,8 @@ async function driveUnit(ctx) {
     }
     // (a job that ended failed, skipped or waiting for its nest on exactly this sheet as it is now is not asked again until the sheet, its owed mark or its nest changes: no loop)
     if (!nest && !going && ld && ["failed", "skipped", "waiting"].includes(ld.outcome) && ld.base && num(ld.base.layoutRev) === num(s.layoutRev) && num(ld.base.contentRev) === num(s.contentRev) && num(ld.owedAt) === num(s.filesOwed)) {
-      /* FILESCURRENT (Paul, 21 Nov 2026: "implement all of the updates"): the writer skipped because the sheet's files already show its layout exactly (NOREWRITE: no piece added,
-         removed or moved since they were written). Then nothing is owed and the picture stands for the layout as it is: the owed mark comes off and the picture's version is the
-         layout's (putSheet stamps previewRev when the save carries the picture). Nothing is written to the files, nothing is nested. Only the record's two labels change. */
-      if (ld.outcome === "skipped" && /^No new nest and no piece added, removed or moved/.test(String(ld.why || "")) && !(num(s.artOwed) > 0) && (owed || num(s.previewRev) < num(s.layoutRev)) && s.outputs && s.outputs.preview && s.outputs.preview.url) {
-        const r = await ctx.call({ op: "putSheet", sheet: { id: s.id, filesOwed: null, outputs: s.outputs }, contentBase: num(s.contentRev), layoutBase: num(s.layoutRev), filesOwedBase: num(s.filesOwed) }, ["filescurrent", runId, s.id, num(s.layoutRev), num(s.contentRev), num(s.filesOwed)].join("|"));
-        if (r && r.status < 400 && r.ok) say(`[drive] files: ${s.fileBase || s.id}: its files already show its layout: the owed mark is off and its picture is current`);
-        continue;
-      }
+      // An older writer's skip message is not proof that its report matches.
+      // Recheck through S0 under the normal retry rules before clearing debt.
       /* OWEDAGAIN (Paul, 23 Nov 2026): an owed sheet is always asked again. A job that ended for a NEST (forNest; before this, the nest it names) said nothing of the files the sheet owes: asked at once as owed, once.
          Any other end is asked again after half an hour (a file or a drawing that was missing can be there by then); never in a loop, and never a nest. */
       const forNest = ld.forNest === undefined ? !!ld.nestJobId : ld.forNest === true;

@@ -199,7 +199,7 @@ function materialize(spec) {
     const rec = {
       id: s.id, metal: s.metal, metalLabel: s.metal, setId: s.setId, setSeq: 0, sheetIndex: s.index, runId: 'run-1', status: 'complete', placedCount: new Set(ids).size,
       poolIds: ids, orders, verification: { ok: true }, preview: 'https://example.test/' + s.id + '.png', outputs: { ai: { path: s.id + '.ai', url: 'https://example.test/' + s.id + '.ai' }, preview: { path: s.id + '.png', url: 'https://example.test/' + s.id + '.png' } },
-      label: { files: [{ path: s.id + '-qr.png', url: 'https://example.test/' + s.id + '-qr.png', payload: 'x', orders }] }, backPool: backs, draft: false
+      label: { files: [{ path: s.id + '-qr.png', url: 'https://example.test/' + s.id + '-qr.png', payload:orders.join(','),orders }] }, backPool: backs, draft: false
     };
     if (s.metal === 'rose') { rec.roseStockId = 'stock-1'; rec.rosePlanHash = 'plan-1'; }
     switch (s.own) {

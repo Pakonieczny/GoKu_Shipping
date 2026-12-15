@@ -70,7 +70,7 @@
   const lineOf = c => String(c.poolId || "").replace(/_\d+$/, "");
   // (Manual Control on: the charm in hand is its selection, and a charm it moved, not saved yet, is drawn where it was put: the hand lifts it from there)
   const selOf = K => (K.selected ? K.selected() : K.W.sel) || null;
-  const shown = (c, p) => { const K = kit(), q = p && K && K.manualPose ? tryDo(() => K.manualPose(c.id)) : null; return q ? Object.assign({}, p, { cxPt: q.cxPt, cyPt: q.cyPt, angle: q.angle }) : p; };
+  const shown = (c, p) => { const K = kit(), q = p && K && K.manualPose ? tryDo(() => K.manualPose(c.id)) : null; return p && K?.hopPose ? K.hopPose(c, p, q) : q ? { ...p, ...q } : p; };
   const SVG = {
     bad: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="currentColor" opacity=".14"/><path d="M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
     room: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="6" cy="7" r="1.6" fill="currentColor"/><circle cx="10" cy="9" r="1.6" fill="currentColor"/><path d="M4 13 12 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
@@ -155,7 +155,7 @@
     const K = kit(); if (!K) return { ok: false, reason: "the sheet window is not ready" };
     try {
       G = G || K.plateGrid(target);
-      const v = K.variantOf(c, ((+pose.angle || 0) % 360 + 360) % 360, G.clearancePt); if (!v) return { ok: false, reason: "its outline is not known here" };
+      const v = K.variantOf(c, ((+pose.angle || 0) % 360 + 360) % 360, G.clearancePt, pose.size); if (!v) return { ok: false, reason: "its outline is not known here" };
       const x = Math.round(pose.cxPt * 2 - v.solid.cx), y = Math.round(pose.cyPt * 2 - v.solid.cy);
       return G.grid.fits(v.fine.pm, x, y) ? { ok: true, reason: "" } : { ok: false, reason: "it would touch a charm or the sheet's edge" };
     } catch (e) { return { ok: false, reason: e.message || "the fit test failed" }; }
@@ -252,7 +252,7 @@
       if (anchor) {
         for (const [R, n] of [[3, angles.length], [10, 12], [26, 6]]) {
           for (const ang of angles.slice(0, n)) {
-            const v = K.variantOf(z.c, ang, G.clearancePt); if (!v) continue;
+            const v = K.variantOf(z.c, ang, G.clearancePt, z.p?.size); if (!v) continue;
             const r = S2.tryPlaceTight(grid, v, anchor.x, anchor.y, R);
             if (r && r.ok) { const cx = (r.x + v.solid.cx) / 2, cy = (r.y + v.solid.cy) / 2, d = Math.hypot(cx - anchor.x, cy - anchor.y) + angDist(ang, a0) * 0.02; if (!best || d < best.d) best = { v, x: r.x, y: r.y, cxPt: cx, cyPt: cy, d, how: R === 3 ? "drop" : "near" }; }
             // (MOVEINSTANT, Paul 20 Oct 2026: its own angle fits within 0.75 pt of where it was let go: that is the spot, the other turns are not tried, and the drop lands in the same frame)
@@ -266,7 +266,7 @@
       // 3 · anywhere free on the sheet, the tightest spot the nest's own measurement finds
       if (!best) {
         for (const ang of angles) {
-          const v = K.variantOf(z.c, ang, G.clearancePt); if (!v) continue;
+          const v = K.variantOf(z.c, ang, G.clearancePt, z.p?.size); if (!v) continue;
           const r = S2.bestSpots(grid, [v], 1)[0];
           if (r && (!best || (r.contact || 0) > (best.contact || 0) + 1e-6)) best = { v, x: r.x, y: r.y, cxPt: r.cxPt, cyPt: r.cyPt, contact: r.contact || 0, how: "free" };
           await breathe();
@@ -274,11 +274,11 @@
       }
       if (!best) return null;
       S2.stampVariant(grid, best.v, best.x, best.y);
-      spots.push({ c: z.c, src: z.src, placed: z.placed, cxPt: best.cxPt, cyPt: best.cyPt, angle: best.v.angle, how: best.how });
+      spots.push({ c: z.c, src: z.src, placed: z.placed, size: z.p?.size, cxPt: best.cxPt, cyPt: best.cyPt, angle: best.v.angle, how: best.how });
       if (i === 0) anchor = { x: best.cxPt, y: best.cyPt };
     }
     // every pose confirmed by the one fit test, against the sheet as it stands (CNManual's verifier when it is here)
-    for (const s of spots) { const f = fitOne(target, s.c, { cxPt: s.cxPt, cyPt: s.cyPt, angle: s.angle }, G); if (!f.ok) return null; await breathe(); }
+    for (const s of spots) { const f = fitOne(target, s.c, { cxPt: s.cxPt, cyPt: s.cyPt, angle: s.angle, size: s.size }, G); if (!f.ok) return null; await breathe(); }
     return spots;
   }
 
@@ -292,7 +292,7 @@
     return u.pieces.map((z, i) => {
       const span = Math.max(+(z.c.widthPt) || 0, +(z.c.heightPt) || 0) || 20;
       if (i) x += span * 0.9;
-      return { c: z.c, src: z.src, placed: z.placed, cxPt: keep(x, w), cyPt: keep(y, h), angle: norm(z.p ? z.p.angle : 0), how: "asPut" };
+      return { c: z.c, src: z.src, placed: z.placed, size: z.p?.size, cxPt: keep(x, w), cyPt: keep(y, h), angle: norm(z.p ? z.p.angle : 0), how: "asPut" };
     });
   }
 
@@ -543,7 +543,7 @@
     const K = kit(), pt = dropPoint(dk, d.x, d.y); if (!pt) return;
     const key = Math.round(pt.x) + ":" + Math.round(pt.y); if (dk.aimKey === key) return; dk.aimKey = key;
     let G; try { G = dk.G && dk.G.key === dockSig(dk.sh) ? dk.G : (dk.G = Object.assign(K.plateGrid(dk.sh), { key: dockSig(dk.sh) })); } catch (_) { return; }
-    const z = d.unit.pieces[0], a0 = norm(z.p ? z.p.angle : 0), v = K.variantOf(z.c, a0, G.clearancePt); if (!v) return;
+    const z = d.unit.pieces[0], a0 = norm(z.p ? z.p.angle : 0), v = K.variantOf(z.c, a0, G.clearancePt, z.p?.size); if (!v) return;
     const grid = G.grid.clone(); grid.fineRes = 2;
     const r = Sv().tryPlaceTight(grid, v, pt.x, pt.y, 3), ok = !!(r && r.ok);
     const spot = ok ? { c: z.c, cxPt: (r.x + v.solid.cx) / 2, cyPt: (r.y + v.solid.cy) / 2, angle: a0 } : { c: z.c, cxPt: pt.x, cyPt: pt.y, angle: a0 };
@@ -560,7 +560,7 @@
     const step = dl => {
       if (H.drag !== d || d.hot !== dk) return;
       if (!fitted) { fitted = true; tryDo(() => fitOne(dk.sh, z.c, { cxPt: spot.cxPt, cyPt: spot.cyPt, angle: spot.angle })); return idle(step); }
-      while (todo.length && dl.timeRemaining() > 3) tryDo(() => K.variantOf(z.c, todo.shift(), G.clearancePt));
+      while (todo.length && dl.timeRemaining() > 3) tryDo(() => K.variantOf(z.c, todo.shift(), G.clearancePt, z.p?.size));
       if (todo.length) idle(step);
     };
     idle(step);
@@ -688,7 +688,7 @@
     if (window.Motion && Motion.arrive && !reduced()) tryDo(() => Motion.arrive(dk.el.querySelector(".shpCard"), { plus: "+" + spots.length, tone: "ok" }));
     const k = { rid: u.rid, pieces: u.pieces.map(z => ({ c: z.c, src, placed: z.placed })), srcs: new Set([src]) };
     let ok = false, err = null;
-    try { ok = await K.moveIn(k, spots.map(s => ({ c: s.c, src, placed: s.placed, cxPt: s.cxPt, cyPt: s.cyPt, angle: s.angle })), target, who, { guard: sheetRefusal }); }
+    try { ok = await K.moveIn(k, spots.map(s => ({ c: s.c, src, placed: s.placed, size: s.size, cxPt: s.cxPt, cyPt: s.cyPt, angle: s.angle })), target, who, { guard: sheetRefusal }); }
     catch (e) { err = e; }
     H.landing.delete(target.sheetId); H.busy = null; setOpen(false); endHold(); refresh(true);
     if (ok) {
@@ -712,7 +712,7 @@
     const tos = spots.map(s => dockAtPose(dk, s));
     const lying = spots.map(s => { const z = u.pieces.find(q => q.c === s.c); return z && z.p && K.W.id === d.sheetId ? { z, a: plateAt(K, z.p) } : null; });
     const failed = why => { const dk2 = H.docks[dk.side]; popup(dk2 && dk2.sh === target ? dk2.el : K.W.el.plateBox, `Not moved: ${String(why || "it could not be saved").replace(/\.$/, "")}.`, `${u.pieces.length === 1 ? "The charm went" : "Its pieces went"} back to ${sName}.`); if (!H.drag && !H.busy) { setOpen(false); refresh(true); } };   // (MOVEINSTANT 2: the open view folds away, as after any move: left open it would take the next press on the plate)
-    let r; try { r = K.moveNow(k, spots.map(s => ({ c: s.c, src, placed: s.placed, cxPt: s.cxPt, cyPt: s.cyPt, angle: s.angle })), target, who, { guard: sheetRefusal, check: () => cloudCheck(u, src, target), failed, free: !!free }); }
+    let r; try { r = K.moveNow(k, spots.map(s => ({ c: s.c, src, placed: s.placed, size: s.size, cxPt: s.cxPt, cyPt: s.cyPt, angle: s.angle })), target, who, { guard: sheetRefusal, check: () => cloudCheck(u, src, target), failed, free: !!free }); }
     catch (e) { console.warn("sheet hop: move", e); r = { ok: false, why: e.message || "it could not be moved" }; }
     if (!r || !r.ok) return refuse(`Not moved: ${String((r && r.why) || "it could not be moved").replace(/\.$/, "")}.`, `${u.pieces.length === 1 ? "The charm" : "Its pieces"} stayed on ${sName}. Nothing was changed.`);
     // on B now: the hand is free, the dock answers, the copies land
@@ -742,8 +742,21 @@
     // (GAP G2, Paul 21 Nov 2026: no owner step: CNViewer.lane("cmd:hop") is on while the cloud's sheet commands are, "cmd:seat" or "cmd:renest", or "cmd:hop" itself)
     if (!CNViewer.lane("cmd:hop")) return refuse("Not moved: the cloud's sheet commands are not on (Settings, Cloud carries: “cmd:seat” or “cmd:renest”).", stay);
     const N = window.CNCmdNow, F = window.CharmNestRunFollow, first = !CNInstant.pending("hop");   // (a move pressed while another is in hand follows it: its sheet's revision is the cloud's then)
-    const poses = spots.map(s => ({ poolId: String(s.c.poolId), cxPt: +s.cxPt, cyPt: +s.cyPt, angle: +s.angle || 0 }));
+    const poses = spots.map(s => {
+      const size = s.size ?? u.pieces.find(z => z.c.id === s.c.id)?.p?.size;
+      // Consecutive drops can advance both revisions. Still fence the copy
+      // being moved against a competing resize on another computer.
+      const original = src.placements?.find(p => p.id === s.c.id);
+      const v = K.variantOf && K.variantOf(s.c, s.angle, 0, size);
+      return { poolId: String(s.c.poolId), cxPt: +s.cxPt, cyPt: +s.cyPt, angle: +s.angle || 0,
+        ...(original?.scale > 0 ? { sourceScale:original.scale } : {}), ...(size != null ? { size } : {}), ...(v?.solid ? { wPt: v.solid.w / 2, hPt: v.solid.h / 2 } : {}) };
+    });
     const cmd = { type: "hop", sourceId: src.sheetId, targetId: target.sheetId, ids: poses.map(p => p.poolId), poses, label: `Move order ${u.rid} to ${tName}`, ...(free ? { free: true } : {}), ...(first && Number.isFinite(target.layoutRev) ? { layoutBase: target.layoutRev } : {}) };
+    if (first) {
+      if (Number.isFinite(src.layoutRev)) cmd.sourceLayoutBase = src.layoutRev;
+      if (Number.isFinite(src.contentRev)) cmd.sourceContentBase = src.contentRev;
+      if (Number.isFinite(target.contentRev)) cmd.targetContentBase = target.contentRev;
+    }
     const opt = { api: b => api("charmNestLibrary", b, { quiet: true }), runId: target.runId || tryDo(() => F.state().runId), dev: tryDo(() => F.dev()) || "", by: who, label: `Order ${u.rid} to ${tName}` }; opt.resend = () => N.put(cmd, opt);
     const gone = on => K.offNow(poses.map(p => p.poolId), src.sheetId, on);
     const end = () => { landing(target.sheetId, poses, null); refresh(true); tryDo(() => F.now("hop")); };

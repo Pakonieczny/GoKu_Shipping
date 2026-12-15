@@ -11,13 +11,13 @@ async function vector(name,w,h,ops){const L=PDFLib,d=await L.PDFDocument.create(
  const charm={id:'a',sourceId:'s',poolId:'order_transaction_1',name:'Parent',bbox:[0,0,40,30],centerPt:[20,15],strokePt:.5,topIndices:[0,1],members:src.segments};
  const spec={sheet:{wPt:200,hPt:120},placements:[{charm,angle:90,cxPt:60,cyPt:60,scale:.93}],sources:new Map([['s',src]])};
  const front=await CharmNestPDF.buildSheet(spec);
- const back=await vector('CUT OUTLINE',50,40,'1 0 0 RG 0.5 w 5 5 m 45 5 l 45 35 l 5 35 l h S 0 0 0 rg 10 10 10 3 re f');
+ const back=await vector('ENGRAVE',50,40,'1 0 0 RG 0.5 w 5 5 m 45 5 l 45 35 l 5 35 l h S 0 0 0 rg 10 10 10 3 re f');
  const sheet={id:'sheet-1',charms:[charm],placements:[{id:'a',n:1,layer:'Parent',scale:.93}]};
  const made=await E.compose(front,sheet,[{poolId:charm.poolId,bytes:back}]);
  assert.equal(made.layout.length,1);assert.equal(made.layout[0].scale,.93);
  const legacy=await E.compose(front,{...sheet,placements:[{id:'a',n:1,layer:'Parent'}]},[{poolId:charm.poolId,bytes:back}]);
  assert.equal(legacy.layout[0].scale,.93,'historical scale comes from the actual front transform');
- const wide=await vector('CUT OUTLINE',220,40,'1 0 0 RG 0.5 w 0 0 m 212 0 l 212 30 l 0 30 l h S');
+ const wide=await vector('ENGRAVE',220,40,'1 0 0 RG 0.5 w 0 0 m 212 0 l 212 30 l 0 30 l h S 0 0 1 rg 5 5 4 4 re f');
  const wideExport=await E.compose(front,sheet,[{poolId:charm.poolId,bytes:wide}]);
  assert(wideExport.layout[0].boundsPt[2]<=wideExport.widthPt,'full-width backs remain inside the page without resizing');
  const bb=made.layout[0].boundsPt;assert(Math.abs((bb[2]-bb[0])-40*.93)<1e-8);assert(bb[1]>=120+10/E.MM-1e-8);
@@ -25,7 +25,8 @@ async function vector(name,w,h,ops){const L=PDFLib,d=await L.PDFDocument.create(
  assert(paths.some(p=>p.layer.startsWith('BACK order_transaction_1')));
  assert(paths.some(p=>p.strokeRGB?.[0]===1));assert(paths.some(p=>p.fillRGB?.[2]===1));
  const result=E.dxf(paths);assert(/\$INSUNITS\r\n\s*70\r\n\s*4\r\n/.test(result.text));assert(result.text.includes('AC1024')&&/\r\nSPLINE\r\n/.test(result.text),'written as Illustrator writes it: AutoCAD 2010, true curves (AIDXF, Paul 14 Nov 2026)');assert(result.colors.includes(0xff0000));assert(result.colors.includes(0x0000ff));
- fs.writeFileSync('/tmp/production-test.dxf',result.text);fs.writeFileSync('/tmp/production-test.ai',made.ai);
+ const blank=await vector('CUT OUTLINE',50,40,'1 0 0 RG 0.5 w 5 5 m 45 5 l 45 35 l 5 35 l h S');
+ await assert.rejects(()=>E.compose(front,sheet,[{poolId:charm.poolId,bytes:blank}]),/no engraving paths/);
  assert.equal((await E.compose(front,sheet,[])).heightPt,120,'no backs means no added export margin');
  await assert.rejects(()=>E.compose(front,{...sheet,placements:[]},[{poolId:charm.poolId,bytes:back}]),/no matching/);
  const cubic=[['m',[0,0]],['c',[0,20],[20,20],[20,0]]];const f=E.flatten(cubic);assert(f.points.length>25);assert.deepEqual(f.points.at(-1),[20,0]);

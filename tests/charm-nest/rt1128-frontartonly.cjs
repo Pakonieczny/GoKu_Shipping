@@ -33,7 +33,7 @@ const b0 = msg && msg.input.backs && msg.input.backs[0];
 ok(!!b0 && b0.side === 'L' && b0.groupKey === '4230000000:1' && !('artOnly' in b0), 'A4 a back keeps its side and pair, and gains nothing it did not have');
 // B — the composer's own rule with that record: an artOnly front with nothing on ENGRAVE does not stop the download
 const ex = fs.readFileSync(path.join(ROOT, 'charm-nest-export.js'), 'utf8');
-ok(ex.includes('if (!ink.length && f.artOnly) { entries.push(') && /inDrawing:true/.test(ex) && /if \(!ink\.length\) throw new Error\('Front engraving contains no engraving paths\.'\)/.test(ex), 'B1 the composer goes on for an artOnly front and still stops for a front with words and no paths');
+ok(ex.includes('if (!ink.length && f.artOnly) {') && ex.includes('p.editorArt') && ex.includes('parentForm(front, sheet, f,') && /inDrawing:true/.test(ex) && /if \(!ink\.length\) throw new Error\('Front engraving contains no engraving paths\.'\)/.test(ex), 'B1 the composer goes on for an artOnly front and still stops for a front with words and no paths');
 // C — the page loads the new wrapper
 const html = fs.readFileSync(path.join(ROOT, 'charm-nest-1.html'), 'utf8');
 ok(/charm-nest-background\.js\?v=[^"]*-fa1(?:-\w+)*"/.test(html), 'C1 charm-nest-1.html loads the new charm-nest-background.js (token -fa1)');

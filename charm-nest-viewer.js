@@ -518,7 +518,7 @@
       if (Date.now() - f.t0 > FILES_FOLLOW_MAX_MS) { filesFollow.delete(id); toast(`${name}: the cloud has not finished its files in 20 minutes; they are still owed, and the cloud keeps at them`, "bad", 9000); return; }
       let g = null; try { g = await api({ op: "finishGet", id }); } catch (_) { g = null; }
       const sheet = g && g.sheet, ld = g && g.task && g.task.lastDone;
-      if (sheet && !(+sheet.filesOwed > 0) && !sheet.filesJob) { filesFollow.delete(id); toast(`${name}: done — the cloud wrote its files`, "ok", 5000); return; }
+      if (sheet && !(+sheet.filesOwed > 0) && !(+sheet.artOwed > 0) && !sheet.filesJob && !(sheet.previewRev != null && +sheet.previewRev < +sheet.layoutRev)) { filesFollow.delete(id); toast(`${name}: done — the cloud wrote its files`, "ok", 5000); return; }
       if (ld && (+ld.at || 0) >= f.at && ["failed", "skipped"].includes(ld.outcome)) { filesFollow.delete(id); toast(`${name}: refused — the cloud did not write its files: ${String(ld.why || ld.outcome).replace(/\.$/, "")}`, "bad", 11000); return; }
       next();
     };

@@ -192,23 +192,46 @@ STEP.S0 = async X => {
   //  other piece where it lies; its line, its physical sheet and its leftover are not touched)
   // what the sheet's own files show, against its layout now (NOREWRITE, FILESCURRENT below); a piece whose own drawing changed in the Charm Editor (CESAVE: artOwed) is a change of it
   const art = num(rec.artOwed) > 0;
-  const filesNow = async () => {
-    const key = p => `${p.id}@${Math.round(+p.cxPt * 100)},${Math.round(+p.cyPt * 100)},${Math.round((+p.angle || 0) * 100)}`;
-    let report = null; try { const rp = rec.outputs && rec.outputs.report && rec.outputs.report.path; if (rp) { const [b] = await X.bucket.file(rp).download(); report = JSON.parse(b.toString("utf8")); } } catch (_) { report = null; }
-    const was = new Set(((report && report.placements) || []).filter(p => p && p.id != null).map(key)), now = new Set((rec.placements || []).filter(p => p && p.id != null).map(key));
-    const drawn = new Map(((report && report.placements) || []).filter(p => p && p.hash).map(p => [String(p.id), String(p.hash)])), redrawn = (rec.placements || []).some(p => p && p.hash && drawn.has(String(p.id)) && drawn.get(String(p.id)) !== String(p.hash));   // (a piece made again in its own place: another drawing)
-    /* FRONTINSHEET (Paul, 26 Nov 2026: "The front engravings are not appearing on the downloaded .ai illustrator and .DXF files"): files written before that day's fix left out the parts a person added to a
-       piece's FRONT in the Charm Editor (charm-nest-pdf.js buildSheet). A sheet holding an edited piece (its placement's hash carries the edit's ~ae mark) whose files say nothing of the fix is
-       written ONCE again, from its layout as it is: nothing is nested and no piece moves. Its new report says frontInSheet, so it is never written again for this. */
-    const frontLost = !!report && !(num(report.frontInSheet) >= 1) && (rec.placements || []).some(p => p && /~ae[0-9a-z]+$/.test(String(p.hash || "")));
-    // (RGHAND, 27 Nov 2026: a Rose Gold sheet whose cut is recorded may have a charm resized by hand where it stands: its size is a change of its files too, read where its files say a size)
-    const sized = new Map(((report && report.placements) || []).filter(p => p && p.id != null && p.scale != null && Number.isFinite(+p.scale)).map(p => [String(p.id), +p.scale]));
-    const resized = (rec.placements || []).some(p => p && p.id != null && sized.has(String(p.id)) && Math.abs((+p.scale || 1) - sized.get(String(p.id))) > 1e-5);
-    return { report, changed: !report || art || redrawn || frontLost || resized || was.size !== now.size || [...now].some(k => !was.has(k)) };
-  };
+  // Only reuse an artifact when its report describes this exact layout. Read once,
+  // and only for an otherwise eligible shortcut. A missing report proves nothing.
+  let checked;
+  const filesNow = () => checked || (checked = (async () => {
+    const different = { report: null, changed: true };
+    if (art || rec.verification?.ok !== true || !rec.outputs?.ai?.url || !rec.outputs?.preview?.url || !rec.outputs?.report?.path) return different;
+    let report;
+    try {
+      const [bytes] = await X.bucket.file(rec.outputs.report.path).download();
+      report = JSON.parse(bytes.toString("utf8"));
+    } catch (_) { return different; }
+    const rows = report?.placements, now = rec.placements || [];
+    if (!Array.isArray(rows) || !now.length || rows.length !== now.length || report.verification?.ok === false ||
+        (report.sheetId && report.sheetId !== rec.id) || (report.metal && report.metal !== rec.metal)) return different;
+    const saved = new Map(rows.map(p => [p?.id, p])), chars = new Map((rec.charms || []).map(c => [c.id, c]));
+    if (saved.size !== now.length) return different;
+    for (const p of now) {
+      const q = saved.get(p?.id), hash = chars.get(p?.id)?.hash || p?.hash;
+      if (!p?.id || !q || !saved.delete(p.id) || (hash && q.hash !== hash) ||
+          (/~ae[0-9a-z]+$/.test(String(hash || "")) && !(num(report.frontInSheet) >= 1))) return different;
+      for (const field of ["cxPt", "cyPt", "angle", "scale"]) {
+        const a = p[field], b = q[field];
+        if (!Number.isFinite(a) || !Number.isFinite(b) || (field === "scale" && !(a > 0 && b > 0))) return different;
+        // Reports store centres to three decimals, the scale at full precision.
+        if (Math.abs(a - b) > (field === "scale" ? 1e-5 : field === "angle" ? 1e-7 : 0.000500001)) return different;
+      }
+    }
+    return { report, changed: false };
+  })());
   const filesCurrent = async () => {
-    try { await X.call({ op: "putSheet", sheet: { id: X.sheetId, filesOwed: null, outputs: rec.outputs }, contentBase: num(rec.contentRev), filesOwedBase: num(rec.filesOwed) }, `files-current|${num(rec.layoutRev)}|${num(rec.contentRev)}|${num(rec.filesOwed)}`);   /* (TWOEDITS, 24 Nov 2026: a front edit saved while the back's was looked at lost its owed mark here) */ X.notes.push("its files already show its layout: the owed mark is off and its picture is current"); }
-    catch (e) { if (e && e.fenced) throw e; }
+    // Even a metadata-only acknowledgement can promote an old preview. Fence
+    // it against both versions and the writer, just like the full layout save.
+    const result = await X.call({
+      op: "putSheet", sheet: { id:X.sheetId, filesOwed:null, outputs:rec.outputs },
+      layoutBase:num(rec.layoutRev), contentBase:num(rec.contentRev),
+      filesOwedBase:num(rec.filesOwed), filesJobBase:rec.filesJob?.jobId || null
+    }, `files-current|${num(rec.layoutRev)}|${num(rec.contentRev)}|${num(rec.filesOwed)}`);
+    if (!result || result.status >= 400 || result.filesOwedKept)
+      throw new Stop("superseded", result?.error || "The drawing was requested again while it was being checked");
+    X.notes.push("Its files already show the saved layout and its picture is current");
   };
   if (rec.roseCutAt && !(await filesNow()).changed) {
     // (OWEDCUT: a mark only the ask for its nest made, on files that show its layout exactly, comes off; a person's, or an artwork edit's, stays)
@@ -243,24 +266,25 @@ STEP.S0 = async X => {
        as it is: the owed mark comes off and the picture's version is the layout's (putSheet stamps previewRev when the save carries the picture). Only those two labels change:
        nothing is written to the files, nothing is nested (the files lane's own check could not see it: this skip comes before the job records the sheet's version) */
     if (report && !changed && rec.outputs && rec.outputs.preview && rec.outputs.preview.url && (num(rec.filesOwed) > 0 || num(rec.previewRev) < num(rec.layoutRev))) await filesCurrent();
-    if (!art && (!report || !changed)) throw new Stop("skipped", "No new nest and no piece added, removed, moved or drawn anew since its files were written: the sheet and its files stay exactly as they are");
+    if (!changed) throw new Stop("skipped", "No new nest and no piece added, removed, moved or drawn anew since its files were written: the sheet and its files stay exactly as they are");
   }
   if (!nest && !art && !(num(rec.filesOwed) > 0)) throw new Stop("skipped", "Nothing is owed: the sheet's files stand as they are");
   if (!(rec.placements || []).length && !(nest && nest.result.placements.length)) throw new Stop("skipped", "The sheet places no piece: there is nothing to write");
   const jobId = "fin-" + sha([X.sheetId, num(rec.layoutRev), num(rec.contentRev), nest ? nest.jobId : "", num(want.at)].join("|"), 20);
   X.task.job = { jobId, step: "S0", steps: [], startedAt: Date.now(), nestJobId: nest ? nest.jobId : null, appendOnly: nest ? nest.appendOnly : null, intakePhase: nest ? nest.intakePhase : null, wantAt: num(want.at), reason: want.reason || null};
-  const c = await X.call({ op: "finishClaim", id: X.sheetId, jobId, stage: "begin", nestJobId: nest ? nest.jobId : null }, "begin");
+  const c = await X.call({ op: "finishClaim", id: X.sheetId, jobId, stage: "begin", layoutBase: num(rec.layoutRev), contentBase: num(rec.contentRev), nestJobId: nest ? nest.jobId : null }, "begin");
   if (!c || c.status >= 400 || !c.ok) {
     if (c && c.busy) throw new Stop("waiting", c.error || "the sheet is busy");
-    throw new Stop(c && c.status === 404 ? "skipped" : "failed", (c && c.error) || "the sheet could not be taken for its files");
+    throw new Stop(c && c.conflict ? "superseded" : c && c.status === 404 ? "skipped" : "failed", (c && c.error) || "the sheet could not be taken for its files");
   }
   X.task.job.base = { layoutRev: num(c.layoutRev), contentRev: num(c.contentRev) };
   X.task.job.owedAt = num(c.filesOwed);
   // (finishNest's shortcut: a nest that changed nothing (its layout key is the record's, and the record has its files and checks): only its state is brought up to date)
-  if (nest && !art && ["gold", "silver"].includes(rec.metal) && nest.result.endedBy !== "stopped" && rec.outputs && rec.outputs.ai && rec.verification) {
+  if (nest && !art && ["gold", "silver"].includes(rec.metal) && nest.result.endedBy !== "stopped" && rec.verification?.ok === true) {
     const FC = require("../../charm-nest-finish-core.js"), byId = new Map((rec.charms || []).map(ch => [ch.id, ch]));
     const keyOf = placements => FC.layoutKey({ sheetId: rec.id, placements }, byId);
-    if (keyOf(nest.result.placements.map(p => Object.assign({}, p, { scale: ((rec.placements || []).find(q => q.id === p.id) || {}).scale || p.scale }))) === keyOf(rec.placements || [])) {
+    const current = new Map((rec.placements || []).map(p => [p.id, p.scale]));
+    if (keyOf(nest.result.placements.map(p => ({ ...p, scale: current.get(p.id) || p.scale }))) === keyOf(rec.placements || []) && !(await filesNow()).changed) {
       X.task.job.shortcut = true;
       await X.saveTask({ job: X.task.job, step: "S7", outcome: null });
       const rejects = (nest.result.rejects || []).map(String).filter(id => byId.has(id)), status = rejects.length ? "partial" : "complete";
@@ -269,7 +293,7 @@ STEP.S0 = async X => {
         nestInitial: (rec.placements || []).slice(), feedWait: (nest.result.feedWait || []).map(String), roseProtected: !!rec.roseProtectedJson, intakePhase: nest.intakePhase || undefined, runId: rec.runId };
       const marks = await afterNestMarks(X, sh0, Object.assign({}, nest.result, { rejects }), (rec.charms || []).filter(ch => ch && !ch.excluded), { FC, NP: FN, rec, S: await require("./_charmNestFinishHost").settings(db) });
       const fw = (nest.result.feedWait || []).map(String).filter(id => byId.has(id) && !(rec.placements || []).some(p => String(p.id) === id));
-      const fin = await X.call({ op: "putSheet", sheet: Object.assign({ id: X.sheetId, status, endedBy: nest.result.endedBy || "kept", trials: num(nest.result.trials), rejects, feedWait: fw.length ? fw : null, saving: false, filesOwed: null, filesJob: null, dirty: false }, marks), contentBase: num(c.contentRev), filesOwedBase: num(c.filesOwed), filesJobBase: jobId }, "shortcut");
+      const fin = await X.call({ op: "putSheet", sheet: Object.assign({ id: X.sheetId, status, endedBy: nest.result.endedBy || "kept", trials: num(nest.result.trials), rejects, feedWait: fw.length ? fw : null, saving: false, filesOwed: null, filesJob: null, dirty: false, outputs: rec.outputs }, marks), layoutBase: num(c.layoutRev), contentBase: num(c.contentRev), filesOwedBase: num(c.filesOwed), filesJobBase: jobId }, "shortcut");
       if (!fin || fin.status >= 400) throw new Stop("superseded", (fin && fin.error) || "the sheet changed: its state was not written");
       X.task.job.written = { layoutRev: num(c.layoutRev), contentRev: num(c.contentRev) };
       X.notes.push(fin.filesOwedKept ? "the files were asked for again meanwhile" : "no room for the new pieces: the layout and its files stand as they are");
@@ -596,7 +620,7 @@ STEP.S7 = async X => {
     W.save.phase = "final"; await saveW(X);
   }
   if (W.save.phase === "final") {
-    const fin = await X.call({ op: "putSheet", sheet: { id: X.sheetId, saving: false, filesOwed: null, artOwed: null, filesJob: null }, contentBase: job.written.contentRev, filesOwedBase: job.owedAt, filesJobBase: job.jobId }, "final");
+    const fin = await X.call({ op: "putSheet", sheet: { id: X.sheetId, saving: false, filesOwed: null, artOwed: null, filesJob: null }, contentBase: job.written.contentRev, filesOwedBase: job.owedAt, layoutBase: job.written.layoutRev, filesJobBase: job.jobId }, "final");
     if (!fin || fin.status >= 400 || !fin.ok) {
       // (the files are at their paths and the record names them; only the clear was refused: they stay owed, and the driver asks again)
       throw new Stop("superseded", (fin && fin.error) || "the sheet changed as its files were written: they stay owed");

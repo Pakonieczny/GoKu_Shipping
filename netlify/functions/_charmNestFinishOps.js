@@ -78,7 +78,7 @@ function install(L) {
 
   OPS.finishGet = async function op_finishGet(b) {
     const id = str(b.id, 80); if (!isId(id)) return { error: "bad sheet id" };
-    const [ts] = await db.getAll(col(FINISH).doc(id)), [ss] = await db.getAll(col(SHEETS).doc(id), { fieldMask: ["filesOwed", "filesJob", "layoutRev", "contentRev", "outputs", "verification", "saving", "fileBase", "status"] });
+    const [ts] = await db.getAll(col(FINISH).doc(id)), [ss] = await db.getAll(col(SHEETS).doc(id), { fieldMask: ["filesOwed", "artOwed", "filesJob", "layoutRev", "contentRev", "outputs", "verification", "saving", "fileBase", "status"] });
     const t = ts.exists ? Object.assign({}, ts.data()) : null; if (t) { delete t.nonce; delete t.tookFrom; }
     return { ok: true, id, task: t, sheet: ss.exists ? ss.data() : null, now: Date.now() };
   };
@@ -95,6 +95,8 @@ function install(L) {
       const lr = num(s.layoutRev) || 0, cr = num(s.contentRev) || 0, fj = s.filesJob && typeof s.filesJob === "object" ? s.filesJob : null;
       if (stage === "begin") {
         if (num(s.laserDoneAt) > 0) return { error: `${label(s)} has been cut on the laser: its files are not written again`, status: 409, refused: "cut" };
+        if ((b.layoutBase != null && lr !== b.layoutBase) || (b.contentBase != null && cr !== b.contentBase))
+          return { error: "The layout or artwork changed before the writer started", status: 409, conflict: true };
         // (one heavy task a sheet at a time: a nest of it still running that is not the one this job writes)
         const nj = s.nestJob && typeof s.nestJob === "object" ? s.nestJob : null, njId = nj ? str(nj.jobId || nj.id, 120) : "";
         // For a stale summary, still read the job in case a replacement is active.

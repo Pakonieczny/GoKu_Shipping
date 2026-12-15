@@ -208,7 +208,7 @@ const T = Date.now() - 3600e3;
   const shapes = [shape('pool-1', 2, 2, 10, 30)];
   store.set('Charm_Nest_Runs/run-rose', { lines: { a: { orderId: R7, state: 'written', poolIds: ['pool-1'], spec: { quantity: 1, engraveCandidate: false } } } });
   const rose = { id: 'sheet-rose', metal: 'rose', sheetIndex: 1, fileBase: 'RG_Sep.28.26_Set-1_Sheet-1', verification: { ok: true }, status: 'complete', dirty: false, saving: false, draft: false, setId: SET, runId: 'run-rose', poolIds: ['pool-1'], placedCount: 1,
-    placements: [{ id: 'pool-1', cxPt: 20, cyPt: 20, angle: 0, scale: 1 }], outputs: { ai: { url: 'saved.ai' }, preview: { url: 'saved.png' } }, label: { files: [{ path: 'qr', url: 'qr.png', payload: 'x', orders: [R7] }] }, orders: [R7] };
+    placements: [{ id: 'pool-1', cxPt: 20, cyPt: 20, angle: 0, scale: 1 }], outputs: { ai: { url: 'saved.ai' }, preview: { url: 'saved.png' } }, label: { files: [{ path: 'qr', url: 'qr.png', payload: R7, orders: [R7] }] }, orders: [R7] };
   const claim = await ok({ op: 'roseClaim', sheetId: rose.id, wPt: 100, hPt: 50 });
   store.set('Charm_Nest_Sheets/' + rose.id, rose);
   const plan = await ok({ op: 'rosePlan', sheetId: rose.id, stockId: claim.stock.id, revision: 0, fingerprint: create.fingerprint(rose), shapesJson: JSON.stringify(shapes), allowanceMm: 0.2, cut: true });

@@ -19,6 +19,11 @@ function seedSheet(id, o, state = {}) {
   const placed = o.placed || [], rejects = o.rejects || [], wait = o.wait || [], all = placed.concat(rejects, wait, o.loose || []);
   const rec = Object.assign({ id, metal: 'gold', runId: RUN, page: 1, draft: true, setId: null, cardStartedAt: T0 - 180 * M, layoutRev: 3, contentRev: 3, verification: { ok: true }, status: 'partial', archived: false, endedBy: 'no-room', usablePt2: 20000, freePt2: 5000, density: 0.6,
     fileBase: 'GF_working_' + id, outputs: OUT, charms: all.map((c, i) => charm(c, c.split('_')[0], { orderDate: T0 - (500 - i) * 3600e3 })), poolIds: all, placements: placed.map((c, i) => pl(c, 40 + 40 * i)), rejects, feedWait: wait.length ? wait : null }, o.rec || {});
+  // A shortcut needs the actual report of the saved layout.
+  if (rec.outputs === OUT) {
+    rec.outputs = { ...OUT, report:{path:id+'.json'} };
+    F.blobs.set(id+'.json', {buf:Buffer.from(JSON.stringify({sheetId:id, placements:rec.placements.map(p=>({...p,hash:'h'+p.id}))}))});
+  }
   F.seed('Charm_Nest_Sheets/' + id, rec);
   for (const c of all) F.seed('Charm_Pool/' + c, { poolId: c, state: state[c] || 'ready', sheetId: id, runId: RUN, material: 'gold', orderId: c.split('_')[0] });
   return rec;

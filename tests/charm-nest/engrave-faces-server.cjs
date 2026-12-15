@@ -58,15 +58,15 @@ const front = (o = {}) => back(Object.assign({ face: 'front', text: 'W', lines: 
       const g = (await call({ op: 'getSheet', id: SHEET })).body.sheet; assert.equal(g.backPool.length, 2);
     });
     await t('5 backInvalidate: no face = the back only; "front" = the front only; "all" = both', async () => {
-      let r = await call({ op: 'backInvalidate', poolIds: [POOL1] }); assert.equal(r.status, 200);
+      let r = await call({ op: 'backInvalidate', poolIds: [POOL1], expectedApprovedAt: { [POOL1]: doc(POOL1).approvedAt, [POOL1+'~front']: doc(POOL1+'~front').approvedAt } }); assert.equal(r.status, 200);
       assert.equal(doc(POOL1).invalidated, true); assert.notEqual(doc(POOL1 + '~front').invalidated, true); assert.deepEqual(listed(), [`${POOL1}~front:W`]);
       // approve the back again (newer), then take only the front
       r = await call({ op: 'backPut', backs: [back({ approvedAt: LATER + 100 })] }); assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(doc(POOL1).invalidated, false);
-      r = await call({ op: 'backInvalidate', poolIds: [POOL1], face: 'front' }); assert.equal(r.status, 200);
+      r = await call({ op: 'backInvalidate', poolIds: [POOL1], expectedApprovedAt: { [POOL1]: doc(POOL1).approvedAt, [POOL1+'~front']: doc(POOL1+'~front').approvedAt }, face: 'front' }); assert.equal(r.status, 200);
       assert.equal(doc(POOL1 + '~front').invalidated, true); assert.equal(doc(POOL1).invalidated, false); assert.deepEqual(listed(), [`${POOL1}:1. 27. 24`]);
       r = await call({ op: 'backPut', backs: [front({ approvedAt: LATER + 200 })] }); assert.equal(r.status, 200, JSON.stringify(r.body));
       assert.deepEqual(listed(), [`${POOL1}:1. 27. 24`, `${POOL1}~front:W`].sort());
-      r = await call({ op: 'backInvalidate', poolIds: [POOL1], face: 'all' }); assert.equal(r.status, 200);
+      r = await call({ op: 'backInvalidate', poolIds: [POOL1], expectedApprovedAt: { [POOL1]: doc(POOL1).approvedAt, [POOL1+'~front']: doc(POOL1+'~front').approvedAt }, face: 'all' }); assert.equal(r.status, 200);
       assert.equal(doc(POOL1).invalidated, true); assert.equal(doc(POOL1 + '~front').invalidated, true); assert.deepEqual(listed(), []);
     });
     await t('6 the order\'s timeline: one event for each face, the front one says so', async () => {

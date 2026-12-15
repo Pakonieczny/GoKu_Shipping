@@ -44,7 +44,7 @@
   function backArtOf(view, charm, G) {
     if (!view) return [];
     const list = faceArt(charm, view.face === "front" ? "front" : "back"); if (!list.length) return [];
-    return list.filter(s => s && s.kind === "path" && Array.isArray(s.subpaths) && (s.fill || s.stroke)).map(s => { try { return G.transformSeg(G.transformSeg(s, view.M), view.R); } catch (_) { return null; } }).filter(Boolean);
+    return list.filter(s => s && s.kind === "path" && Array.isArray(s.subpaths) && (s.fill || s.stroke)).map(s => { try { return Object.assign(G.transformSeg(G.transformSeg(s, view.M), view.R), { artSource:s }); } catch (_) { return null; } }).filter(Boolean);
   }
 
   /** The fit's letter outlines about the view's centre (writeBacksOnce `rel`). */
@@ -98,13 +98,35 @@
       const outlineIndex = view.outline ? view.members.indexOf(view.outline) : view.members.reduce((best, m, i, all) => (m.bbox[2] - m.bbox[0]) * (m.bbox[3] - m.bbox[1]) > (all[best].bbox[2] - all[best].bbox[0]) * (all[best].bbox[3] - all[best].bbox[1]) ? i : best, 0);
       const W = G.materialMask(wc, wc[cut.indexOf(c.outline)], frame), V = G.materialMask(vc, vc[outlineIndex], frame);
       const diff = G.diffFraction(W, V);
-      // CHARM EDIT · BACK (27 Oct 2026): the parts a person added to the back are written in the same ENGRAVE layer as the words. They were checked on the metal when they were saved
-      // (charm-nest-art-edit.js) and the words keep off them (engraveMask avoid); the clearance off the cut edges checked here is the words' own, so an added part (known by its box, turned into
-      // this frame as the view turns it: backArtOf) is not read as a word. A file with nothing added is read exactly as before.
-      const addedBoxes = (o.added || []).filter(s => s.fill).map(s => G.transformSeg(s, G.translate(-bbV[0], -bbV[1])).bbox);   // (FRONTLIKEBACK: a front's added parts as a back's)
-      const addedPart = s => { if (!addedBoxes.length) return false; const b = G.transformSeg(s, writtenToView).bbox; return !!b && addedBoxes.some(a => a.every((v, i) => Math.abs(v - b[i]) < .1)); };
-      const textPaths = parsed.segments.concat(parsed.nested).filter(s => s.kind === "path" && s.fill && !s.stroke && !/CUT OUTLINE/.test(s.layer || "") && !addedPart(s)), textOk = textPaths.length >= 1;
-      // Preserve the written Béziers so verifyInk uses the same curved outlines
+      // Check each painted part once in view coordinates. The writer emits fills
+      // and strokes separately and converts monochrome lines to filled areas.
+      const paths = parsed.segments.concat(parsed.nested).filter(s => s.kind === "path" && (s.fill || s.stroke) && /^ENGRAVE$/i.test(s.layer || ""));
+      const actual = paths.map(s => G.transformSeg(s, writtenToView)), used = new Set();
+      const offset = G.translate(-bbV[0], -bbV[1]), take = o.added?.length && P.pathMatcher(actual);
+      const match = (subs, stroke) => {
+        if (!subs?.length) return false;
+        const part = G.transformSeg({ subpaths:subs, fill:!stroke, stroke }, offset);
+        const found = take(part);
+        if (!found) return false;
+        used.add(found);
+        return true;
+      };
+      // Expand monochrome strokes before mirroring, just as buildBackFile does.
+      const areaOf = s => {
+        if (!s.artSource) return P.lineAreaOf(s);
+        const area = { subpaths:P.lineAreaOf(s.artSource) };
+        return G.transformSeg(G.transformSeg(area,view.M),view.R).subpaths;
+      };
+      for (const s of o.added || []) {
+        const paint = P.backArtPaint(s);
+        if ((paint.fill && !match(s.subpaths,false)) || (paint.stroke && !match(s.subpaths,true)) ||
+            (paint.area && !match(areaOf(s),false)))
+          return { ok:false, why:"An edited engraving path is missing or changed in the written file" };
+      }
+      if (o.fit?.artOnly && (!used.size || used.size !== paths.length))
+        return { ok:false, why:"The written engraving does not match the approved artwork" };
+      const textPaths = paths.filter((s,i) => !used.has(actual[i]) && s.fill && !s.stroke), textOk = textPaths.length >= 1;
+      // Use the same exact path commands
       // and sampling as the preview. Flattening them first changed valid fits.
       const textCmds = textPaths.flatMap(s => G.transformSeg(s, writtenToView).subpaths.flatMap(sub => sub.map(([op, p, p1, p2]) => {
         if (op === "m" || op === "l") return { type: op === "m" ? "M" : "L", x: p[0], y: p[1] };

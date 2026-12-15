@@ -24,7 +24,7 @@ const shape = (id, x, y, w, h) => ({ id, paths: [[[x, y], [x + w, y], [x + w, y 
   const back = (id, sheetId) => ({ poolId: id, sheetId, approvedAt: 10, approvedBy: 'Paul', verified: { geometry: { ok: true }, file: { ok: true } }, outputs: { ai: { path: id + '.ai', url: 'https://example.com/' + id + '.ai' } } });
   const ready = (metal, extra = {}) => { const pool = ['1000_t0_1', '1001_t1_1'], orders = ['1000', '1001'];
     return { id: 'r-' + metal, metal, setId: 'set1', runId: 'run1', sheetIndex: 1, status: 'complete', poolIds: pool, placedCount: 2, verification: { ok: true }, preview: 'https://example.com/p.png', outputs: { ai: 'https://example.com/f.ai' },
-      orders, label: { files: [{ path: 'qr.png', url: 'https://example.com/qr.png', payload: 'x', orders }] }, backPool: pool.map(p => back(p, 'r-' + metal)), engraving: {}, orderReadiness: Object.fromEntries(orders.map(o => [o, { ready: true }])), ...extra }; };
+      orders, label: { files: [{ path: 'qr.png', url: 'https://example.com/qr.png', payload:orders.join(','),orders }] }, backPool: pool.map(p => back(p, 'r-' + metal)), engraving: {}, orderReadiness: Object.fromEntries(orders.map(o => [o, { ready: true }])), ...extra }; };
   const nesting = e => e.steps.find(s => s.key === 'nesting');
   for (const metal of ['rose', 'gold10k', 'gold14k']) {
     const held = Readiness.explain(ready(metal, { roseStockId: 'rgs-1' }));

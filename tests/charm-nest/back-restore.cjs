@@ -18,7 +18,7 @@ const back = (o = {}) => Object.assign({ poolId: P, sheetId: SHEET, order: RID, 
   const doc = id => st.doc('Charm_Pool_Back', id), sheet = () => st.doc('Charm_Nest_Sheets', SHEET);
   try {
     let r = await call({ op: 'backPut', backs: [back(), back({ poolId: P2, text: 'Two' })] }); assert.equal(r.status, 200, JSON.stringify(r.body));
-    r = await call({ op: 'backInvalidate', poolIds: [P], by: 'Ana_M', why: "This charm's back changed since the words were approved — fit the words again" }); assert.equal(r.status, 200);
+    r = await call({ op: 'backInvalidate', poolIds: [P], expectedApprovedAt: { [P]: doc(P).approvedAt }, by: 'Ana_M', why: "This charm's back changed since the words were approved — fit the words again" }); assert.equal(r.status, 200);
     assert.equal(doc(P).invalidated, true); assert.equal(sheet().backPool.filter(b => b.poolId === P).length, 0);
     await t('R1 a withdrawn approval is put back as it was, on its sheet, with who restored it', async () => {
       const r = await call({ op: 'backRestore', poolId: P, by: 'Paul' }); assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.ok, true);
@@ -36,7 +36,7 @@ const back = (o = {}) => Object.assign({ poolId: P, sheetId: SHEET, order: RID, 
       const before = JSON.stringify([doc(P), doc(P2), sheet()]);
       assert.equal((await call({ op: 'backRestore', poolId: P })).status, 400);
       assert.equal((await call({ op: 'backRestore', poolId: P2, by: 'Paul' })).status, 409);
-      await call({ op: 'backInvalidate', poolIds: [P2], by: 'Ana_M' }); const s = sheet(); st.put('Charm_Nest_Sheets', SHEET, Object.assign({}, s, { poolIds: [P] }));
+      await call({ op: 'backInvalidate', poolIds: [P2], expectedApprovedAt: { [P2]: doc(P2).approvedAt }, by: 'Ana_M' }); const s = sheet(); st.put('Charm_Nest_Sheets', SHEET, Object.assign({}, s, { poolIds: [P] }));
       const mid = JSON.stringify([doc(P), doc(P2), sheet()]);
       const r = await call({ op: 'backRestore', poolId: P2, by: 'Paul' }); assert.equal(r.status, 409, JSON.stringify(r.body)); assert.match(r.body.error, /no longer holds/);
       assert.equal(JSON.stringify([doc(P), doc(P2), sheet()]), mid); void before;

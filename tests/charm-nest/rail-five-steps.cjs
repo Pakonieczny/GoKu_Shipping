@@ -33,14 +33,14 @@ function sheet(id, { n = 3, metal = 'gold', setId = 'set1', index = 1, base = 10
     else if (i < unapproved + unsaved) backPool.push({ poolId: p, sheetId: id, approvedAt: 10, approvedBy: 'Paul', outputs: null });
     else backPool.push(saved(p, id));
   });
-  const files = qr === 'none' ? [] : [{ path: 'qr.png', url: 'https://example.com/qr.png', ...(qr === 'incomplete' ? {} : { payload: 'x' }), orders: qr === 'partial' ? orders.slice(0, 1) : orders }];
+  const files = qr === 'none' ? [] : [{ path: 'qr.png', url: 'https://example.com/qr.png', ...(qr === 'incomplete' ? {} : { payload: (qr === 'partial' ? orders.slice(0,1) : orders).join(',') }), orders: qr === 'partial' ? orders.slice(0, 1) : orders }];
   const blocked = { ready: false, key: 'pooled', why: 'Not every copy has a saved sheet', blocks: [{ key: 'pooled', index: 2, label: 'Star', poolId: orders[0] + '_t0_2', lineKey: orders[0] + '_t0', sheetId: null, sheetLabel: null, why: 'A piece is not on a saved sheet yet' }], onSheets: [id], pieceCount: 2, customer: 'Grace Hopper', listingId: 'L1' };
   return { id, metal, setId, setSeq: 1, runId: 'run1', sheetIndex: index, status: 'complete', poolIds: pool, placedCount: n, charmCount: n, density: .73, verification: { ok: true }, preview: 'https://example.com/p.png', outputs: { ai: 'https://example.com/f.ai' },
     orders, label: { files, orders }, backPool, engraving, orderReadiness: Object.fromEntries(orders.map((o, i) => [o, wait && i === 0 ? blocked : { ready: true }])), updatedAt: 1 };
 }
 const strings = (x, out = []) => { if (typeof x === 'string') out.push(x); else if (x && typeof x === 'object') for (const v of Object.values(x)) strings(v, out); return out; };
 // the plain lines the QR label may still appear in (Order check's own row, the order lines under it, the words about ANOTHER sheet's missing labels, and the line of what the Approve press does: "Sheet 1: QR label made"): never a step, never a milestone
-const QR_OK = /^(QR label not made yet|The QR label (is incomplete|leaves out|file is incomplete|must also)|the QR label (must also cover|is incomplete)|This order is not on the QR label|\d+ more orders? are not on the QR label either|A QR label for \d+|QR label made for|Holds \d+ orders? of this sheet back|.*: QR label made$|.*\bits QR labels are missing\b|.*QR label not made yet|The QR label cannot be made from here|A Rose Gold sheet gets its QR label)/i;
+const QR_OK = /^(QR label does not match the sheet|The QR label does not match the sheet|QR label not made yet|The QR label (is incomplete|leaves out|file is incomplete|must also)|the QR label (must also cover|is incomplete)|This order is not on the QR label|\d+ more orders? are not on the QR label either|A QR label for \d+|QR label made for|Holds \d+ orders? of this sheet back|.*: QR label made$|.*\bits QR labels are missing\b|.*QR label not made yet|The QR label cannot be made from here|A Rose Gold sheet gets its QR label)/i;
 const noRemovedWords = (list, where) => {
   for (const t of list) {
     assert.doesNotMatch(t, /\bBack files?\b/, `${where}: "Back files" is a removed milestone: ${t}`);
