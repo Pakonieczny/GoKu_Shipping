@@ -102,12 +102,14 @@ const discArt = (cx, cy, R) => [blob(cx, cy, 2 * R, 2 * R), rectCW(cx - 0.5 * R,
     assert.deepEqual(draw(r2.g.charms[0]).fills, [BLACK], 'and it paints black as it did');
   }
 
-  // 7 · the DXF writes the hatching in blue (the pen the laser maps), the cut circle as a polyline
+  // 7 · the DXF writes the hatching in blue (the pen the laser maps), the cut circle as a spline
   {
     const outline = path_('CUT', [blob(40, 40, 30, 30)]), art = blackFill('CUT', discArt(40, 40, 15).slice(1).map(s => s));
     const big = blackFill('ENGRAVE', [blob(40, 40, 8, 8)]);
     const parsed = parsedOf([outline, big]); const out = E.dxf(E.productionPaths(parsed));
-    assert(/\r\n420\r\n255\r\n/.test(out.text) && !/AcDbHatch[\s\S]*420\r\n0\r\n/.test(out.text.split('AcDbHatch')[1] ? 'AcDbHatch' + out.text.split('AcDbHatch')[1].slice(0, 400) : ''), 'the hatch entity is blue');
+    const hatches=out.text.split(/\r\n *0\r\n(?=[A-Z]+\r\n)/).filter(e=>e.startsWith('HATCH\r\n'));
+    assert.equal(hatches.length,1);
+    assert(/\r\n *420\r\n *255\r\n/.test(hatches[0]), 'the hatch entity is blue');
   }
 
   // 8 · the per-SKU file round trip (the writer keeps the master's operators; the reader re-derives the same answer from the file)

@@ -88,6 +88,12 @@ async function partE() {
     }
     // ── 1 · mode off: approve the back as before (the page writes its file) ──
     await Rw.openEngraveDetail(w, 'back', { face: 'back' }); await Rw.settle(page, 500);
+    // Production disables IndexedDB. Emulate a checkpoint only for the legacy local
+    // setup. The actual cloud flow below runs with the original, frozen workspace.
+    await page.evaluate(() => {
+      window.localFlush = Session.flushNow;
+      Session.flushNow = async () => { window.testCheckpoint = structuredClone(Session.capture()); return true; };
+    });
     await page.evaluate(k => Engrave.approve(Engrave.items().get(k)), key);
     const first = await until(async () => { const j = await page.evaluate(k => { const j = Engrave.items().get(k); return { state: j.state, at: j.approvedAt }; }, key); const b = await doc('Charm_Pool_Back', info.pid); return j.state === 'written' && b && b.approvedAt === j.at ? { j, b } : null; }, 120000);
     ok('E0 mode off: the back is approved and written by the page, as before', !!first, first);
@@ -135,6 +141,10 @@ async function partE() {
     st.put('Charm_Nest_Run_Carrier', R, { runId: R, carrier: { dev: 'cloud', by: 'Cloud', at: Date.now() + 3600e3, since: Date.now() - 3600e3 } });
     for (const h of Object.values(st.handlers || {})) try { if (h && typeof h._driveForget === 'function') h._driveForget(); } catch (_) {}
     const viewer = await page.evaluate(R => {
+      Session.flushNow = window.localFlush;
+      if (!window.testCheckpoint) throw new Error('The legacy setup did not capture a workspace');
+      delete window.localFlush;
+      delete window.testCheckpoint;
       B.run = null;
       const F = window.CharmNestRunFollow, st0 = F.state; F.state = () => Object.assign(st0(), { runId: R });
       window.CNViewer = window.CNViewer || {}; window.__viewerOn = CNViewer.on; CNViewer.on = () => true;

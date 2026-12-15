@@ -306,7 +306,14 @@
             seg.bbox = bboxOf([ap(ctm, 0, 0), ap(ctm, 1, 0), ap(ctm, 1, 1), ap(ctm, 0, 1)]);
           } else if (x && x.subtype === "Form" && x.bytes && depth < 6) {
             const m = mul(x.matrix || [1, 0, 0, 1, 0, 0], ctm);
-            if (x.bbox) seg.bbox = bboxOf([ap(m, x.bbox[0], x.bbox[1]), ap(m, x.bbox[2], x.bbox[1]), ap(m, x.bbox[2], x.bbox[3]), ap(m, x.bbox[0], x.bbox[3])]);
+            // A Form clips to its own BBox, in form coordinates, even without a W operator.
+            // Preserve the four transformed corners. The axis-aligned bounds of a turned form are larger.
+            if (x.bbox && x.bbox.length === 4) {
+              const [x0, y0, x1, y1] = x.bbox;
+              const q = [ap(m, x0, y0), ap(m, x1, y0), ap(m, x1, y1), ap(m, x0, y1)];
+              seg.bbox = bboxOf(q);
+              seg.formFrame = q;
+            }
             // a form's own colour spaces (a Separation "All" cut line, say) must not fall back to the page's
             const sub = interpret(x.bytes, x.resolve || resolve, m, depth + 1, x.spaces || spaces, x.layers || layerNames, x.fonts || fonts, clips);
             for (const k of sub.segs.concat(sub.inner)) if (!k.layer) k.layer = seg.layer;

@@ -35,7 +35,7 @@ function fixture({copies=['p1'],state='approved',by='Paul',at=123456}={}){
   const window={addEventListener(){},Seal:{whenIdle:async()=>{},defer:()=>false},CharmNestInteraction:{idle:async()=>{},defer:()=>false}};
   let timer=0;
   const timers=new Map();
-  const context={Date,Promise,Map,Set,WeakMap,WeakSet,Blob,ArrayBuffer,DataView,Uint8Array,TextEncoder,performance,O:require('../../charm-nest-orders.js'),
+  const context={sheetName:s=>s.fileBase,TL:{rec(){}},setInterval,clearInterval,Date,Promise,Map,Set,WeakMap,WeakSet,Blob,ArrayBuffer,DataView,Uint8Array,TextEncoder,performance,O:require('../../charm-nest-orders.js'),
     window,document:{getElementById:()=>null,querySelectorAll:()=>[],activeElement:null},localStorage:{getItem:()=>null},
     setTimeout(fn,ms){const id=++timer;timers.set(id,{fn,ms});return id;},clearTimeout:id=>timers.delete(id),
     B:{engrave:{fonts:{ok:true},items:jobs},pool:{rows:new Map(copies.map(id=>[id,{copy:+id.replace(/\D/g,'')||1}]))},run:{runId:'run-1'}},
@@ -46,7 +46,7 @@ function fixture({copies=['p1'],state='approved',by='Paul',at=123456}={}){
     Review:{remove(){},add:r=>calls.reviews.push(r),items:()=>[],render(){}},Orders:{rows:()=>[row],render(){}},
     RunCtl:{poke(){},backgroundSettled(){calls.settled++;},stopIfRunning(){throw Error('one back must not stop the entire run');}},
     Session:{schedule(){calls.schedule++;},async flush(){this.flushNow();},flushNow(){calls.checkpoint.push(snapshot());},copy:x=>context.copy(x)},
-    api:async(name,payload)=>{if(payload.op==='backPut'){calls.recorded.push(payload.back);return {ok:true};}if(payload.op==='getSheet')return {sheet:{id:first.sheetId,backPool:first.backPool}};return {ok:true};},
+    api:async(name,payload)=>{if(payload.op==='backPut'){calls.recorded.push(payload.back);return {ok:true};}if(payload.op==='getSheet')return {sheet:{id:payload.id,backPool:(payload.id===second.sheetId?second:first).backPool}};return {ok:true};},
     uploadBytes:async(path)=>{calls.uploaded.push(path);return {path,url:'https://fixture.invalid/'+path};},
     approvalFixture:{verify:async()=>({ok:true}),preview:()=>({_sizePt:{w:20,h:20},toBlob:fn=>fn(new Blob(['png']))}),paint(){calls.paint.push({state:job.state,decided:window.__approvalTest?.decidedJobs().length||0});},index:sh=>calls.indexed.push(sh.sheetId)}
   };
@@ -121,11 +121,17 @@ async function check(name,run){try{await run();cases.push({name,ok:true});consol
     const f=fixture();let count=0;f.context.approvalFixture.paint=()=>{if(!count++)throw Error('The closed preview is unavailable');};
     await f.E.saveBacks(f.job);assert.equal(f.job.backSaving,false);assert.equal(f.job.state,'written');assertDecision(f,'preview redraw recovery');assert.equal(f.calls.recorded.length,1);
   });
-  await check('a checkpoint during the stamp resumes the verified decision without a second press',async()=>{
-    const original=fixture({state:'review'});let finish;original.context.CNEngravingSeals.press=async()=>{original.calls.presses++;await new Promise(r=>finish=r);};
-    const task=original.E.approve(original.job,'Paul',button());await until(()=>original.calls.presses===1);
+  await check('a checkpoint before the file is recorded resumes without a second press',async()=>{
+    const original=fixture({state:'review'});let finish;
+    const api=original.context.api;
+    original.context.api=async (name,payload)=>{
+      if(payload.op==='backPut') await new Promise(r=>finish=r);
+      return api(name,payload);
+    };
+    const task=original.E.approve(original.job,'Paul',button());await until(()=>!!finish);
     try{
-      assert.equal(original.job.state,'review','the running page still waits for the complete animation');
+      assert.equal(original.job.state,'review','approval waits for durable file storage');
+      assert.equal(original.calls.presses,0);assert.equal(original.calls.recorded.length,0);
       const snap=original.snapshot(),saved=snap.jobs[0];assert.equal(saved.approvalIntent?.phase,'verified','approval intent survives the real checkpoint copier');
       assert.equal(saved.approvalIntent.by,'Paul');assert.equal(saved.stamping,undefined);assert.equal(saved.approvalPreparing,undefined);
       assert(original.calls.checkpoint.some(s=>s.jobs[0].approvalIntent?.at===saved.approvalIntent.at),'the durable checkpoint starts before the press');
@@ -136,10 +142,10 @@ async function check(name,run){try{await run();cases.push({name,ok:true});consol
       assert.equal(E.list(reopened.job).length,2);assert.equal(E.list(reopened.job).at(-1).at,saved.approvalIntent.at);assert.equal(E.list(reopened.job).at(-1).by,'Paul');assert.equal(reopened.job.approvalIntent,undefined);
     }finally{finish();await task;}
   });
-  await check('one stamp completes before Decided, records the captured signer, and cannot be duplicated',async()=>{
+  await check('the file is durable before the stamp, records the captured signer, and cannot be duplicated',async()=>{
     const f=fixture({state:'review'});let finish;f.context.CNEngravingSeals.press=async()=>{f.calls.presses++;await new Promise(r=>finish=r);};
     const b=button(),task=f.E.approve(f.job,'Paul',b);await until(()=>f.calls.presses===1);
-    assert.equal(f.job.state,'review');assert.equal(f.E.reviewedCount(),0);assert.equal(f.calls.recorded.length,0);
+    assert.equal(f.job.state,'written');assert.equal(f.calls.recorded.length,1);assert.equal(f.job.approvedBy,'Paul');
     f.context.employeeName=()=> 'Later viewer';await f.E.approve(f.job,'Later viewer',b);assert.equal(f.calls.presses,1);
     finish();await task;assert.equal(f.job.state,'written');assert.equal(f.job.approvedBy,'Paul');assert.equal(f.E.reviewedCount(),1);assert.equal(f.calls.recorded.length,1);assert.equal(f.job.approvalPreparing,false);
     const signatures=E.list(f.job).map(s=>[s.how,s.at,s.by]);assert.equal(signatures.length,2);assert.equal(signatures[1][2],'Paul');

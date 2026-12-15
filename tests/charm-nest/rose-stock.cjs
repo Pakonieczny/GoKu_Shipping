@@ -82,7 +82,9 @@ const sheet=(id,shapes)=>({id,metal:'rose',verification:{ok:true},status:'comple
     await assert.rejects(()=>ctx.put({sheet:{id:planned.id,metal:'rose',placements:[doc.placements[1]],roseProtectedJson:null}}),/cannot be moved/);
     await assert.rejects(()=>ctx.put({sheet:{id:planned.id,metal:'rose',placements:null}}),/cannot be moved/,'null cannot erase placements while retaining the protected green line');
     await assert.rejects(()=>ctx.put({sheet:{id:planned.id,metal:'rose',placements:{}}}),/cannot be moved/,'invalid placement data cannot erase the protected layout');
-    await assert.rejects(()=>ctx.put({sheet:{id:planned.id,charms:[]}}),/protected Rose Gold charms/,'a charm link update cannot empty the protected source list');
+    const empty = await ctx.put({sheet:{id:planned.id,charms:[]}});
+    assert.equal(empty.status,409,'an empty charm list conflicts with the existing placements');
+    assert.equal(empty.incomplete,true);
     await assert.rejects(()=>ctx.put({sheet:{id:planned.id,charms:[{id:'new-1'}]}}),/protected Rose Gold charms/,'a charm link update cannot omit the original artwork');
  assert.equal(JSON.stringify(store.get('Charm_Nest_Sheets/'+planned.id)),savedBefore,'a stale/destructive save cannot erase the protected layout');
  await ctx.put({sheet:{id:planned.id,metadataNote:'safe partial update'}});

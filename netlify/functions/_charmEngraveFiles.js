@@ -130,9 +130,17 @@ const artAtOf = (pool, face) => { const a = pool && pool.artEdit && typeof pool.
 const sealOf = (face, at, by) => (face === "front" ? { id: `engraveApproved:front:${at}:${String(by).trim()}`, how: "engraveApproved", at, by, face: "front" } : { id: `engraveApproved:${at}:${String(by).trim()}`, how: "engraveApproved", at, by });
 
 /* ── the line's engraving record ── */
+async function syncLines(ctx, query) {
+  const r = await ctx.read({ op: "engraveSyncGet", ...query });
+  if (!r || r.status >= 400 || !Array.isArray(r.lines)) throw new Error((r && r.error) || "the engraving records could not be read");
+  return r.lines;
+}
 async function readLines(ctx, keys) {
   const out = new Map(), list = [...new Set(keys)].filter(Boolean);
-  for (let i = 0; i < list.length; i += 400) { const r = await ctx.read({ op: "engraveSyncGet", keys: list.slice(i, i + 400) }); for (const l of (r && r.lines) || []) out.set(l.key, l); }
+  for (let i = 0; i < list.length; i += 400) {
+    const lines = await syncLines(ctx, { keys: list.slice(i, i + 400) });
+    for (const l of lines) out.set(l.key, l);
+  }
   return out;
 }
 /** One line written back whole, with the revision it was read at (ENGREV): { ok, rev } or { stale } (another computer wrote it since: read it again). */
@@ -160,7 +168,8 @@ async function patchRunLine(ctx, lineKey, summary, unit) {
   const eng = runEngraveOf(summary), cur = (ctx.run.lines || {})[lineKey]; if (!eng || !cur) return;
   if (JSON.stringify(cur.engrave || null) === JSON.stringify(eng)) return;
   const res = await ctx.call({ op: "runLinesPatch", runId: ctx.runId, lines: { [lineKey]: { engrave: eng } } }, unit);
-  if (res && res.status < 400) cur.engrave = eng;
+  if (!res || res.status >= 500) throw new Error((res && res.error) || "the run could not record the engraving");
+  if (res.status < 400) cur.engrave = eng;
 }
 
 /* ONECOUNT (Paul, 23 Nov 2026: Set-5's sheets said 5 / 5 and 8 / 8 and "Mark set completed" was refused). A line's engraving is written twice: its own record (the jobs, which every computer shows) and the run's
@@ -186,7 +195,8 @@ const needsFit = (j, l) => !!j && !j.archived && !j.approving && (j.state === "r
 /* ARTAPPROVED (Paul, 23 Nov 2026: GF_Nov.22.26_Set-2_Sheet-1, 18 approved in its window, 17 on its card: the front of 4238830221, Charm Editor artwork and no words, approved by Michelle_R on 19 Nov, never had its file written): a face that carries
    only the editor's artwork keeps no place in its record, so its approval was never taken up. Its place is the artwork itself (artOnly). */
 const wordless = j => !!j && !(Array.isArray(j.lines) ? j.lines : []).join("").trim() && !String(j.text == null ? "" : j.text).trim();
-const needsResume = (j, l) => !!j && !j.archived && !j.approving && j.state === "approved" && num(j.approvedAt) > 0 && !!j.approvedBy && (!!j.place || wordless(j)) && Date.now() - num(l.at) > RESUME_AFTER_MS;
+const resumable = j => !!j && !j.archived && !j.approving && j.state === "approved" && num(j.approvedAt) > 0 && !!j.approvedBy && (!!j.place || wordless(j));
+const needsResume = (j, l) => resumable(j) && Date.now() - num(l.at) > RESUME_AFTER_MS;
 /* FRONTLIKEBACK (Paul, 25 Nov 2026: "there is no difference between back or front engraving it should be exactly the same"): the parts a person adds to a FRONT in the Charm Editor are that face's
    engraving, written in its file as a back's are (charm-nest-art-edit.js artFront, charm-nest-pdf.js buildBackFile). A front approved before that change has a file without them (they were drawn in
    the sheet's drawing, which a sheet drawn again no longer does). Each such approval's file is written again ONCE, from that same approval (its place, its words, its person and time: no new
@@ -199,28 +209,38 @@ async function fitUnit(ctx) {
   if (["stopped", "abandoned", "complete"].includes(ctx.run.status)) return;   // (as the page: the automatic fit runs beside a run that is not stopped; a person's approvals are written whatever the run does)
   const lines = ctx.run.lines || {}, cref = ctx.db.collection(CURSOR[0]).doc(CURSOR[1]);
   const cs = await cref.get(), cur = cs.exists ? cs.data() || {} : {}, fresh = cur.runId !== ctx.runId;
-  const keys = new Set(fresh ? [] : Object.keys(cur.pending || {}).filter(k => lines[k]));
+  // 'true' means next pass. A timestamp preserves an approval seen during its grace period
+  // without re-reading the line on every pass. A newer feed event always takes precedence.
+  const keys = new Set(), pending = {}, delta = new Map();
+  if (!fresh) for (const [k, due] of Object.entries(cur.pending || {})) if (lines[k]) {
+    if (typeof due === "number" && due > Date.now()) pending[k] = due;
+    else keys.add(k);
+  }
   let since = fresh ? 0 : num(cur.since), newest = since, more = false;
   if (fresh) {
     // (a run the cloud takes up: every line of it that engraves is looked at once; from then on, only the records written since)
     for (const [k, l] of Object.entries(lines)) if (l && !O.FINISHED_LINE.has(l.state) && (l.engraveCandidate || (l.engrave && l.engrave.needed))) keys.add(k);
     newest = Date.now() - 5000;
   } else {
-    const r = await ctx.read({ op: "engraveSyncGet", since }), got = (r && r.lines) || [];
-    for (const l of got) { newest = Math.max(newest, num(l.at)); if (lines[l.key]) keys.add(l.key); }
+    const got = await syncLines(ctx, { since });
+    for (const l of got) { newest = Math.max(newest, num(l.at)); if (lines[l.key]) { keys.add(l.key); delta.set(l.key, l); delete pending[l.key]; } }
     if (got.length >= 500) more = true;
     if (num(cur.oneCount) < 1) for (const [k, l] of Object.entries(lines)) if (l && !O.FINISHED_LINE.has(l.state) && l.engrave && !l.engrave.approved) keys.add(k);   // (ONECOUNT: the lines whose copy said "waits" before this rule, looked at once)
     if (num(cur.fontNow) < 2) for (const [k, l] of Object.entries(lines)) if (l && !O.FINISHED_LINE.has(l.state) && l.engrave && !l.engrave.approved) keys.add(k);   // (FONTNOW: the engravings that wait for approval, looked at once)
     if (num(cur.artLook) < 1) for (const [k, l] of Object.entries(lines)) if (l && !O.FINISHED_LINE.has(l.state) && l.engrave && /"state":"approved"/.test(JSON.stringify(l.engrave))) keys.add(k);
     if (num(cur.faceArt) < 1) for (const [k, l] of Object.entries(lines)) if (l && !O.FINISHED_LINE.has(l.state) && l.engrave && /"state":"(?:approved|written)"/.test(JSON.stringify(l.engrave))) keys.add(k);   // (FRONTLIKEBACK: the lines approved before it, looked at once)   // (ARTAPPROVED: the lines approved before this rule, whose file was never written, looked at once)
   }
-  const all = [...keys], pending = {};
+  const all = [...keys];
   for (const k of all.slice(400)) pending[k] = true;   // (more than one read's worth: the rest at the next pass)
   if (all.length > 400) more = true;
-  const E = await envOf(ctx), recs = await readLines(ctx, all.slice(0, 400));
-  for (const [key, l] of recs) {
+  // The changes query already returned the complete versioned records. Only load missing keys.
+  const batch = all.slice(0, 400), E = await envOf(ctx), recs = await readLines(ctx, batch.filter(k => !delta.has(k)));
+  for (const key of batch) {
+    const l = delta.get(key) || recs.get(key); if (!l) continue;
     const rec = l.rec; if (!rec || !Array.isArray(rec.jobs)) continue;
     const lineState = (lines[key] || {}).state; if (O.FINISHED_LINE.has(lineState)) continue;
+    const due = num(l.at) + RESUME_AFTER_MS + 1;
+    if (due > Date.now() && rec.jobs.some(resumable)) pending[key] = due;
     const need = rec.jobs.filter(j => needsFit(j, l)), resume = rec.jobs.filter(j => needsResume(j, l)), again = rec.jobs.filter(refontable), faceArt = rec.jobs.filter(j => needsFaceArt(j, l) && !resume.includes(j));
     if (Date.now() > ctx.budgetEnd) { if (need.length || resume.length || again.length || faceArt.length || ((lines[key] || {}).engrave || {}).approved === false) { more = true; pending[key] = true; } continue; }
     if (!need.length) { try { await followRecord(ctx, E, key, l); } catch (e) { if (e && (e.fenced || e.yielded || e.fatal || e.overBudget)) throw e; ctx.say && ctx.say(`[engrave] ${key}: the run's line was not brought up to its record (${String((e && e.message) || e).slice(0, 160)})`); } }   // (ONECOUNT)
@@ -248,7 +268,7 @@ async function fitUnit(ctx) {
       try { const r = await refont(ctx, E, lc, j); if (r && r.wait) { pending[key] = true; continue; } if (r && r.patch) { for (const [k, v] of Object.entries(r.patch)) { if (v === undefined) delete j[k]; else j[k] = v; } changed = true; ctx.say && ctx.say(`[engrave] ${key}: set again in ${j.fontName}`); } }
       catch (e) { if (e && (e.fenced || e.yielded || e.fatal || e.overBudget)) throw e; ctx.say && ctx.say(`[engrave] ${key}: it keeps the font it was prepared in (${String((e && e.message) || e).slice(0, 160)})`); }
     }
-    for (const j of resume) { try { const made = await resumeTask(ctx, E, lc, l, j); if (made === "wait") pending[key] = true; } catch (e) { if (e && (e.fenced || e.yielded || e.fatal)) throw e; ctx.say && ctx.say(`[engrave] ${key}: ${e.message}`); } }
+    for (const j of resume) { try { const made = await resumeTask(ctx, E, lc, l, j); if (made === "wait") pending[key] = true; } catch (e) { if (e && (e.fenced || e.yielded || e.fatal || e.overBudget)) throw e; pending[key] = Date.now() + RESUME_AFTER_MS; ctx.say && ctx.say(`[engrave] ${key}: ${e.message}`); } }
     for (const j of faceArt) { try { await resumeTask(ctx, E, lc, l, j, { faceArt: true }); } catch (e) { if (e && (e.fenced || e.yielded || e.fatal)) throw e; ctx.say && ctx.say(`[engrave] ${key}: the front's file was not written again (${String((e && e.message) || e).slice(0, 160)})`); } }   // (FRONTLIKEBACK)
     if (changed) {
       rec.engrave = lineSummary(E, lc, rec) || rec.engrave;
@@ -258,7 +278,7 @@ async function fitUnit(ctx) {
     }
   }
   const pend = Object.keys(pending).slice(0, 1500);
-  await ctx.db.runTransaction(async tx => { await fenceTx(ctx, tx); tx.set(cref, { runId: ctx.runId, artLook: 1, oneCount: 1, fontNow: 2, faceArt: 1, since: newest, pending: Object.fromEntries(pend.map(k => [k, true])), at: Date.now() }); });
+  await ctx.db.runTransaction(async tx => { await fenceTx(ctx, tx); tx.set(cref, { runId: ctx.runId, artLook: 1, oneCount: 1, fontNow: 2, faceArt: 1, since: newest, pending: Object.fromEntries(pend.map(k => [k, pending[k]])), at: Date.now() }); });
   return more ? { more: true } : undefined;
 }
 
@@ -462,7 +482,7 @@ async function endInvalid(ctx, E, t, why, invalid = true) {
     if (t.origin === "resume") {
       if (t.faceArt) return { ended: "failed" };   // (FRONTLIKEBACK: a file written again that could not be made leaves the approval, and the file it had, as they were)
       // (an approval made before its piece reached a sheet, whose file cannot be made as approved: blocked with the reason, for a person to fit again, as the page's writeBacks does)
-      if (!invalid || job.state !== "approved" || num(job.approvedAt) !== num(t.at)) return { ended: "failed" };
+      if (job.state !== "approved" || !ownsApproval(t, job)) return { ended: "failed" };
       job.state = "blocked"; job.reason = why;
     } else {
       if (!(job.approving && num(job.approving.at) === num(t.at))) return { ended: "failed" };   // (a newer approval, or a decided job: it is theirs)
@@ -478,6 +498,14 @@ async function endInvalid(ctx, E, t, why, invalid = true) {
   return { ended: "failed" };
 }
 
+// A resumed file has no live press to compare against. It may finish only for the
+// same saved decision, even after a revision conflict or a new edit on another station.
+function ownsApproval(t, job) {
+  if (!job || job.archived) return false;
+  if (job.approving) return t.origin !== "resume" && num(job.approving.at) === num(t.at);
+  return ["approved", "written"].includes(job.state) && num(job.approvedAt) === num(t.at)
+    && (t.origin !== "resume" || (job.approvedBy === t.by && String(job.text ?? "") === t.text));
+}
 async function runTask(ctx, E, t0) {
   let mine = true;
   let t = await taskPut(ctx, t0.id, cur => { mine = !heldElse(ctx, cur); return mine && cur && ACTIVE.includes(cur.state) ? { state: "working", startedAt: cur.startedAt || Date.now(), stage: cur.stage || "check" } : null; });
@@ -486,9 +514,8 @@ async function runTask(ctx, E, t0) {
   const l = (await readLines(ctx, [t.lineKey])).get(t.lineKey);
   const job = l && l.rec && (l.rec.jobs || []).find(j => j && j.key === t.jobKey);
   if (!job) return end(ctx, t, "failed", "its engraving is no longer in the cloud");
-  const final = ["approved", "written"].includes(job.state) && num(job.approvedAt) === num(t.at);
   // superseded: a newer approval of this job was pressed, or its words changed since (the job no longer waits on THIS approval)
-  if (t.origin === "resume" ? !final : !(job.approving && num(job.approving.at) === num(t.at)) && !final) return end(ctx, t, "superseded", "a newer approval, or a change of the words, replaced this one");
+  if (!ownsApproval(t, job)) return end(ctx, t, "superseded", "a newer approval, or a change of the words, replaced this one");
   const lc = await lineContext(ctx, E, t.lineKey, editLine(t, t.lineKey)); if (!lc) return end(ctx, t, "failed", "its order line is no longer in the run");
   if (O.FINISHED_LINE.has(lc.line.state) && lc.line.state !== "committed") return end(ctx, t, "failed", `its order line is ${lc.line.state}`);
   let copies = Array.isArray(t.copies) && t.copies.length ? t.copies : copiesOf(E, lc, job);
@@ -523,7 +550,9 @@ async function runTask(ctx, E, t0) {
   }
   // every piece recorded: the pieces engraved, then the approval itself (state, seal), then the sheet's index is owed
   const rec = (await readLines(ctx, [t.lineKey])).get(t.lineKey);
-  await poolFlags(ctx, E, t, lc, rec && rec.rec, job, copies);
+  const current = rec && rec.rec && (rec.rec.jobs || []).find(j => j && j.key === t.jobKey);
+  if (!ownsApproval(t, current)) return end(ctx, t, "superseded", "The decision changed while the file was being saved");
+  await poolFlags(ctx, E, t, lc, rec.rec, current, copies);
   const ok = await finalize(ctx, E, t, lc);
   await taskPut(ctx, t.id, () => ({ state: ok === false ? "superseded" : "done", stage: "index", indexOwed: true, endedAt: Date.now(), why: ok === false ? "a newer approval was pressed while this one was saved: its file stays in the archive" : null }));
   return { done: true };
@@ -640,8 +669,12 @@ async function finalize(ctx, E, t, lc) {
   for (let i = 0; i < 3; i++) {
     const l = (await readLines(ctx, [t.lineKey])).get(t.lineKey); if (!l || !l.rec) return false;
     const rec = l.rec, job = (rec.jobs || []).find(j => j && j.key === t.jobKey); if (!job) return false;
-    if (job.state === "written" && num(job.approvedAt) === num(t.at)) return true;
-    if (t.origin !== "resume" && !(job.approving && num(job.approving.at) === num(t.at)) && !(job.state === "approved" && num(job.approvedAt) === num(t.at))) return false;
+    if (!ownsApproval(t, job)) return false;
+    if (job.state === "written" && num(job.approvedAt) === num(t.at)) {
+      // A previous pass may have stopped between saving the job and updating its run.
+      if (!t.faceArt && rec.engrave) await patchRunLine(ctx, t.lineKey, rec.engrave, `engrave-line|${t.lineKey}|${l.rev}`);
+      return true;
+    }
     const fr = face === "front" ? { face: "front" } : {};
     job.engravingSeals = Seals.merge(Object.assign({ engravingSeals: job.engravingSeals || [] }, fr), Object.assign({ seals: [seal] }, fr));
     job.state = "written"; job.approvedBy = t.by; job.approvedAt = num(t.at); job.text = t.text; job.reason = null; delete job.approving;

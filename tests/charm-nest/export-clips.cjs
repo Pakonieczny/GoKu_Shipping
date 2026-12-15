@@ -34,7 +34,7 @@ const area = p => V.filled(p).reduce((s, l) => { let a = 0; const q = l.points; 
     assert.equal(paths.length, 2, 'both charms are exported');
     assert(paths.every(p => !p.clipped && !p.clips), 'art inside its frame is exported exactly as drawn (and carries no clip data into the DXF)');
     assert.deepEqual(paths.map(p => p.bbox.map(Math.round)), [[25, 25, 35, 35], [245, 105, 255, 115]]);
-    const d = E.dxf(paths); assert.equal(d.entityCount, 2);
+    const d = E.dxf(paths); assert.equal(d.entityCount, 3, 'line, filled area and its SPLINE boundary');
   }
   // 2. a picture traced in the Charm Editor, cropped (layer IMG): the filled art and its line are cut to the crop; what lies wholly outside it is not exported
   {
@@ -50,7 +50,7 @@ const area = p => V.filled(p).reduce((s, l) => { let a = 0; const q = l.points; 
     assert.equal(lines.length, 1); const ln = lines[0].subpaths[0];
     assert.equal(ln.length, 2, 'the line becomes the one piece of it inside the crop');
     assert.deepEqual([ln[0][1], ln[1][1]].map(p => p.map(v => +v.toFixed(6))).sort((a, b) => a[0] - b[0]), [[10, 15], [30, 15]]);
-    const d = E.dxf(paths); assert.equal(d.entityCount, 3, 'two hatches and one polyline');
+    const d = E.dxf(paths); assert.equal(d.entityCount, 5, 'two fills, their SPLINE boundaries and one stroke');
   }
   // 3. a clip set inside a form (a charm's own file on the sheet) governs only that form's art, at the place the sheet draws it; even-odd clips are honoured
   {

@@ -12,14 +12,16 @@ function inspect(text) {
     assert(records.some(r=>type(r)==='BLOCK'&&val(r,330)===h));assert(records.some(r=>type(r)==='ENDBLK'&&val(r,330)===h));
   }
   const model=records.find(r=>type(r)==='BLOCK_RECORD'&&val(r,2)==='*Model_Space');
-  for(const e of records.filter(r=>type(r)==='LWPOLYLINE')){assert.equal(val(e,330),val(model,5));assert.equal(+val(e,90),e.filter(t=>t[0]===10).length);}
+  for(const e of records.filter(r=>type(r)==='SPLINE')){assert.equal(val(e,330),val(model,5));assert.equal(+val(e,73),e.filter(t=>t[0]===10).length);assert.equal(+val(e,72),e.filter(t=>t[0]===40).length);}
   const header=records.find(r=>type(r)==='SECTION'&&val(r,2)==='HEADER'),seed=header[header.findIndex(t=>t[1]==='$HANDSEED')+1][1];assert(parseInt(seed,16)>Math.max(...[...handles.keys()].map(h=>parseInt(h,16))));
   assert(!text.includes('{{'),'all scaffold fields resolved');return records;
 }
 const path=(layer,rgb)=>({layer,stroke:true,strokeRGB:rgb,subpaths:[[['m',[0,0]],['l',[72,0]],['l',[72,36]],['h']]]});
-const result=E.dxf([path('cut',[1,0,0]),path('CUT',[0,0,1]),path('Grüße',[.2,.4,.6])]);inspect(result.text);
-assert.equal(new Set(result.layers.map(([,v])=>v.toLowerCase())).size,3,'case-insensitive CAD layer names never merge');
-assert(result.text.includes('420\r\n3368601\r\n'),'true RGB retained');assert(result.text.includes('10\r\n25.4\r\n'),'mm coordinates retained');
+const result=E.dxf([path('cut',[1,0,0]),path('CUT',[0,0,1]),path('Grüße',[.2,.4,.6])]);
+const entities=inspect(result.text).filter(r=>r[0][1]==='SPLINE');
+assert.deepEqual(entities.map(e=>e.find(t=>t[0]===8)[1]),['ENGRAVE','HATCH','ENGRAVE']);
+assert.equal(new Set(result.layers.map(([,v])=>v.toLowerCase())).size,8,'eight distinct Illustrator production layers');
+assert(/420\r\n *3368601\r\n/.test(result.text),'true RGB retained');assert(result.text.includes('10\r\n25.4\r\n'),'mm coordinates retained');
 inspect(E.dxf([]).text);
 assert.throws(()=>E.dxf([{...path('bad',[1,0,0]),subpaths:[[['m',[0,0]],['l',[Infinity,1]]]]}]),/non-finite/);
 console.log('DXF structure OK: complete layouts, owned entities, resolved unique handles, mm/RGB and empty drawing');

@@ -84,8 +84,25 @@ async function incremental({ root, seed, bridge }) {
       if (bad.length) fail('I2 the owner\'s checker: ' + bad.map(v => `[${v.ruleNo} ${v.rule}] ${v.message}`).join(' | '));
       const have = new Map(); for (const p of pg) if (inSet(p)) { if (!have.has(p.setId)) have.set(p.setId, []); have.get(p.setId).push(p.sheetId); }
       const want = I.expected(input.sheets).sets.map(s => s.sheetIds);
-      const solo = sets => part(I.check(sets.map((ids, i) => ({ id: 'x' + i, name: 'X' + i, sheetIds: ids })), input.sheets, { skipExempt: true, partialPartners: 'pending', unformed: false }).sets.filter(r => r.units.length === 1).map(r => r.sheets));
-      if (!spread && JSON.stringify(solo([...have.values()])) !== JSON.stringify(solo(want))) fail('I1 a set one group makes by itself is not what the rules make of it: have ' + JSON.stringify(solo([...have.values()])) + ' want ' + JSON.stringify(solo(want)));
+      // GFPAIR: two completed GF sheets in a linked group can close before a silver sheet
+      // arrives, or that silver sheet may have joined another set earlier. A fresh batch
+      // can pair them because it has no history. Allow only that difference for the same
+      // group. I2 and I4 still check every sheet and every transition.
+      if (!spread) {
+        const solo = sets => part(I.check(sets.map((ids, i) => ({ id: 'x' + i, name: 'X' + i, sheetIds: ids })), input.sheets, { skipExempt: true, partialPartners: 'pending', unformed: false }).sets.filter(r => r.units.length === 1).map(r => r.sheets));
+        const actual = solo([...have.values()]), expected = solo(want);
+        const byId = new Map(pg.map(p => [p.sheetId, p]));
+        const wasClosedPair = ids => {
+          const stayed = id => memberOf.has(id) && byId.get(id).setId === memberOf.get(id);
+          const closed = ids.every(stayed);
+          const members = ids.map(id => byId.get(id));
+          return members.filter(p => SR.metalClass(p) === 'GF' && SR.isCompleted(p)).length >= 2
+            && !members.some(p => SR.metalClass(p) === 'SS')
+            && want.some(batch => ids.every(id => batch.includes(id)) && batch.some(id => SR.metalClass(byId.get(id)) === 'SS' && (closed || stayed(id))));
+        };
+        const comparable = actual.filter(ids => !wasClosedPair(ids));
+        if (JSON.stringify(comparable) !== JSON.stringify(expected)) fail('I1 a set one group makes by itself is not what the rules make of it: have ' + JSON.stringify(actual) + ' want ' + JSON.stringify(expected));
+      }
       for (const p of pg) if (inSet(p) && GOLD_FAMILY.includes(p.metal) && !p.roseCutAt && !p.laserDoneAt) fail(`I3 ${p.sheetId} is in a set without its green line cut`);
       for (const [id, set] of memberOf) { const p = pg.find(x => x.sheetId === id); if (!p || !inSet(p) || p.setId !== set) { const from = (world.sets().find(s => s.setId === set) || {}).name; if (!(from && trims.some(t => t.startsWith(from + ' held more sheets than it needs')))) fail(`I4 ${id} left ${set}`); } }
       for (const p of pg) if (inSet(p)) memberOf.set(p.sheetId, p.setId);

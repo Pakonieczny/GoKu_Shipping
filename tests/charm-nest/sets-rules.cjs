@@ -35,7 +35,10 @@ assert.strictEqual(R.isCompleted(sh('j', 'gold', { releaseFull: 'false' })), fal
 // validSet
 let v = R.validSet([gfDone('a'), ssDone('b')]);
 assert.deepStrictEqual([v.ok, v.missing, v.reason], [true, [], '']);
-v = R.validSet([gfDone('a'), gfDone('a2'), sh('c', 'silver', { status: 'complete', setId: 's1' })]);   // Set-1 of the screenshot
+v = R.validSet([gfDone('a'), gfDone('a2'), sh('c', 'silver', { status: 'complete', setId: 's1' })]);   // Two finished GF sheets suffice even if the SS sheet is incomplete.
+assert.deepStrictEqual([v.ok, v.have], [true, { GF: 2, SS: 0 }]);
+assert.strictEqual(R.validSet([ssDone('s1'), ssDone('s2')]).ok, false);
+v = R.validSet([gfDone('a'), sh('c', 'silver', { status: 'complete', setId: 's1' })]);
 assert.strictEqual(v.ok, false); assert.deepStrictEqual(v.missing, ['SS']);
 assert.ok(/it has no completed SS sheet\.$/.test(v.reason), v.reason);
 v = R.validSet([sh('x', 'gold'), sh('y', 'silver')]);
@@ -47,14 +50,22 @@ assert.strictEqual(R.validSet([]).ok, false);
 assert.strictEqual(R.validSet(null).ok, false);
 assert.strictEqual(R.validSet([ssDone('b'), sh('r', 'rose', { releaseFull: true })]).ok, false, 'RG never stands in for GF');
 
+// A ready silver sheet takes priority. Completed linked sheets must stay together.
+const free = [gfDone('g1'), gfDone('g2'), ssDone('s1')].map((s,i)=>({...s, releasedAt: (i+1)*100}));
+const formed = (sheets,groups=[]) => R.formAll([],sheets,false,'',groups).sets.map(set=>set.map(s=>s.id));
+assert.deepStrictEqual(formed(free), [['g1','s1']]);
+assert.deepStrictEqual(formed(free.slice(0,2)), [['g1','g2']]);
+assert.deepStrictEqual(formed(free,[['g1','g2']]), [['g1','g2','s1']]);
+assert.deepStrictEqual(R.formAll(free.slice(0,2), [free[2]], true, 'Formed').last, [], 'a later silver sheet cannot reopen a formed pair');
+
 // wouldStayValid
 const set = [gfDone('g1'), gfDone('g2'), ssDone('s1')];
 assert.strictEqual(R.wouldStayValid(set, ['g1'], []).ok, true, 'one of two GF can leave');
 let w = R.wouldStayValid(set, ['s1'], []);
-assert.deepStrictEqual([w.ok, w.missing], [false, ['SS']], 'the only completed SS cannot leave');
+assert.deepStrictEqual([w.ok, w.missing], [true, []], 'two completed GF remain even when the only SS leaves');
 w = R.wouldStayValid(set, ['s1'], [ssDone('s2')]);
 assert.strictEqual(w.ok, true, 'swapped for another completed SS');
-w = R.wouldStayValid(set, ['s1'], [sh('s3', 'silver')]);
+w = R.wouldStayValid(set, ['s1', 'g2'], [sh('s3', 'silver')]);
 assert.strictEqual(w.ok, false, 'a partial SS never takes the place of a completed one');
 w = R.wouldStayValid([gfDone('g1')], [], [ssDone('s1')]);
 assert.strictEqual(w.ok, true, 'a completed SS joining makes it valid'); assert.strictEqual(w.after.length, 2);

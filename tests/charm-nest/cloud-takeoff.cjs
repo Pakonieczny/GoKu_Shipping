@@ -12,7 +12,8 @@ const lib = F.load('charmNestLibrary.js'), spy = F.spy(lib), Drive = F.load('_ch
 const P = async body => { const r = await lib.handler({ httpMethod: 'POST', headers: { 'x-edit-passcode': 'test-pass' }, body: JSON.stringify(body) }); let o = {}; try { o = JSON.parse(r.body || '{}'); } catch (_) {} return Object.assign({}, o, { http: r.statusCode }); };
 const STEPS = Drive.RUN_STEPS, R = 'run-2026-11-20-tkoff';
 const A = '4100000001', B = '4100000002', Cx = '4100000003', H = '4100000004', K = '4100000005', Q = '4100000006', D = '4100000007', G = '4100000008';
-const id = (o, t, n) => `${o}_${t}_${n}`;
+const txId = t => String(t).padStart(10, "5");  // production accepts transaction IDs with at least five digits
+const id = (o, t, n) => `${o}_${txId(t)}_${n}`;
 const run = () => F.doc('Charm_Nest_Runs/' + R) || {};
 const lineOf = k => { const r = run(); if (r.lines && r.lines[k]) return r.lines[k]; const parts = F.list('Charm_Nest_Run_Live').filter(p => p.runId === R); for (const p of parts) { const j = JSON.parse(p.json || '{}'); if (j[k]) return j[k]; } return null; };
 function setDrive(mode, steps) { if (mode == null) F.store.delete('Charm_Nest_Open/drive'); else F.seed('Charm_Nest_Open/drive', { mode, runMode: 'auto', cloudSteps: steps || STEPS.concat(['takeoff']) }); lib._driveForget(); }
@@ -32,7 +33,7 @@ function seedWorld() {
   F.reset(); F.clock.set(T0); setDrive('standby');
   F.seed('Charm_Nest_Open/run', { runId: R, at: T0 });
   F.seed('Charm_Nest_Run_Carrier/' + R, { runId: R, carrier: { dev: 'cloud', by: 'Cloud', at: T0, since: T0 } });
-  const L = (o, t, ids, extra) => [`${o}_${t}`, Object.assign({ orderId: o, state: 'written', poolIds: ids }, extra || {})];
+  const L = (o, t, ids, extra) => [`${o}_${txId(t)}`, Object.assign({ orderId: o, state: 'written', poolIds: ids }, extra || {})];
   F.seed('Charm_Nest_Runs/' + R, { runId: R, status: 'processed', step: 'complete', mode: 'auto', day: '2026-11-20', errors: [], orders: [A, B, Cx, H, K, Q],
     lines: Object.fromEntries([L(A, 11, [id(A, 11, 1)]), L(B, 21, [id(B, 21, 1), id(B, 21, 2)]), L(Cx, 31, [id(Cx, 31, 1)]), L(H, 41, [id(H, 41, 1)]), L(K, 51, [id(K, 51, 1)]), L(Q, 61, [id(Q, 61, 1)])]) });
   const row = (pid, o, sheetId, metal, extra) => F.seed('Charm_Pool/' + pid, Object.assign({ poolId: pid, orderId: o, lineKey: pid.replace(/_\d+$/, ''), state: 'written', sheetId, material: metal, runId: R, quantity: 1 }, extra || {}));
@@ -67,7 +68,7 @@ function seedWorld() {
   const b1 = F.doc('Charm_Pool/' + id(B, 21, 1));
   ok('1 · B\'s piece record says it was taken off (abandoned, no sheet, removedBy Etsy, cancelled)', b1.state === 'abandoned' && b1.sheetId === null && b1.removedBy === 'Etsy' && b1.removedReason === 'cancelled' && b1.removedAt > 0, b1);
   ok('1 · the cut sheet SS-1 and B\'s piece on it are unchanged', JSON.stringify(F.doc('Charm_Nest_Sheets/ss-1')) === JSON.stringify(before.ss) && F.doc('Charm_Pool/' + id(B, 21, 2)).state === 'written');
-  const bl = lineOf(`${B}_21`);
+  const bl = lineOf(`${B}_5555555521`);
   ok('1 · B\'s run line is gone (cancelled on Etsy) and names only the piece kept on the cut sheet', bl && bl.state === 'gone' && bl.reason === 'cancelled on Etsy' && JSON.stringify(bl.poolIds) === JSON.stringify([id(B, 21, 2)]) && bl._lp && bl._lp.dev === 'cloud', bl);
   const share = F.doc('Charm_Nest_Shared/autocancel-production') || {}, nKey = `n:${B}:${T0 - 60000}`, notice = share.f && share.f[nKey] ? JSON.parse(share.f[nKey].j) : null;
   ok('1 · a set-aside notice for B is in the shared store, in the shape every page reads (n:<order>:<at>), naming the cut sheet', !!notice && /already cut on SS/.test(notice.text) && notice.sheets.length === 1, notice);
@@ -76,7 +77,7 @@ function seedWorld() {
   const jb = F.doc('Charm_Nest_TakeOff/' + B) || {}, jobB = jb.jobs && jb.jobs['cancel-' + (T0 - 60000)];
   ok('1 · B\'s journal job is done and the journal is no longer due', jobB && jobB.status === 'done' && jb.due === false, jb);
   const jc = F.doc('Charm_Nest_TakeOff/' + Cx) || {}, jobC = jc.jobs && jc.jobs['cancel-' + (T0 - 90000)];
-  ok('1 · C (restored before its job ran) is "restored" and nothing of it moved', jobC && jobC.status === 'restored' && F.doc('Charm_Pool/' + id(Cx, 31, 1)).state === 'written' && gf.poolIds.includes(id(Cx, 31, 1)) && lineOf(`${Cx}_31`).state === 'written', jobC);
+  ok('1 · C (restored before its job ran) is "restored" and nothing of it moved', jobC && jobC.status === 'restored' && F.doc('Charm_Pool/' + id(Cx, 31, 1)).state === 'written' && gf.poolIds.includes(id(Cx, 31, 1)) && lineOf(`${Cx}_5555555531`).state === 'written', jobC);
   // P10: the protected Rose Gold sheet gave its piece up in the same commit, and its green lines no longer name it
   const rg = F.doc('Charm_Nest_Sheets/rg-1'), g2 = JSON.parse(rg.roseProtectedJson || 'null');
   ok('1 · RG-1: K came off and its green line kept the other piece (the guard rewritten in the same commit; the line stays as saved)', JSON.stringify(rg.poolIds) === JSON.stringify([id(Q, 61, 1)]) && g2 && g2.placements.map(p => p.id).join() === 'c-q' && JSON.stringify(g2.lines) === JSON.stringify(JSON.parse(before.rg.roseProtectedJson).lines) && rg.layoutRev === 8, { poolIds: rg.poolIds, guard: g2 });
@@ -101,21 +102,38 @@ function seedWorld() {
   ok('3 · the press kicked the cloud driver (driveSoon)', !!kn, F.net.kicks);
   const p3 = kn ? { pass: await Drive.pass({ db: F.db, Lib: lib, nonce: kn, sleep: async () => {}, renewMs: 0, budgetMs: 3600e3 }) } : await pass({ force: true });
   ok('3 · the pass did the press', !!p3.pass && p3.pass.takeoff && p3.pass.takeoff.jobs >= 1, p3.pass && p3.pass.takeoff);
-  const h1 = F.doc('Charm_Pool/' + id(H, 41, 1)), hl = lineOf(`${H}_41`), gf3 = F.doc('Charm_Nest_Sheets/gf-1');
+  const h1 = F.doc('Charm_Pool/' + id(H, 41, 1)), hl = lineOf(`${H}_5555555541`), gf3 = F.doc('Charm_Nest_Sheets/gf-1');
   ok('3 · H\'s piece is held by Ann (heldAt, heldReason), off GF-1', h1.state === 'abandoned' && h1.heldBy === 'Ann' && h1.heldReason === 'the customer asked' && !gf3.poolIds.includes(id(H, 41, 1)), h1);
   ok('3 · H\'s line is held with the sheet window\'s words', hl && hl.state === 'held' && /^Taken off .+ by Ann: the customer asked$/.test(hl.hold || ''), hl);
   const jh = F.doc('Charm_Nest_TakeOff/' + H) || {};
   ok('3 · the press is marked taken and its job done', Object.values(jh.asks || {}).every(a => a.state === 'taken') && Object.values(jh.jobs || {}).every(j => j.status === 'done') && jh.due === false, jh);
 
-  /* ═══ 4 · green lines that cannot give up only part of a group refuse in words, and nothing is written ═══ */
+  /* A quantity is not a group. Confirm both sides of the rule on the same protected sheet. */
   {
-    F.seed('Charm_Pool/' + id(Q, 61, 2), { poolId: id(Q, 61, 2), orderId: Q, lineKey: `${Q}_61`, state: 'written', sheetId: 'rg-1', material: 'rose' });
-    const s = F.doc('Charm_Nest_Sheets/rg-1');
-    F.seed('Charm_Nest_Sheets/rg-1', Object.assign(s, { poolIds: s.poolIds.concat([id(Q, 61, 2)]), charms: s.charms.concat([Object.assign(charm('c-q2', id(Q, 61, 2), Q), { groupKey: `${Q}:61` })]), placements: s.placements.concat([place('c-q2', 70, 10)]) }));
-    const was = JSON.stringify(F.doc('Charm_Nest_Sheets/rg-1'));
-    // (the rows say no group, so only c-q is named; the green lines read c-q and c-q2 as one line of the order: part of it would leave → refused, the order held with words)
-    const r = await lib.call({ op: 'cloudTakeOff', orderId: Q, sheetId: 'rg-1', ids: [id(Q, 61, 1)], kind: 'sheetOff', at: Date.now(), who: 'Ann' }, { unit: 'test|group' });
-    ok('4 · part of a group: refused in words (roseGroups), the sheet as it was', r.status === 409 && r.refused === 'roseGroups' && /group/.test(r.error || '') && JSON.stringify(F.doc('Charm_Nest_Sheets/rg-1')) === was, r);
+    const key = 'Charm_Nest_Sheets/rg-1', q1 = id(Q, 61, 1), q2 = id(Q, 61, 2), s = F.doc(key);
+    const pooled = F.doc('Charm_Pool/' + q1);
+    const two = { ...s, poolIds: [q1,q2], charms: [...s.charms, charm('c-q2', q2, Q)], placements: [...s.placements,place('c-q2',70,10)] };
+    const remove = unit => lib.call({op:'cloudTakeOff', orderId:Q, sheetId:s.id, ids:[q1], kind:'sheetOff', at:Date.now(), who:'Ann'}, {unit});
+    const seed = grouped => {
+      const meta = grouped ? {groupKey: Q + ':' + txId(61), groupSize: 2} : {};
+      F.seed(key, {...two, charms:two.charms.map(c=>({...c,...meta}))});
+      for(const poolId of [q1,q2]) F.seed('Charm_Pool/'+poolId,{...pooled, poolId, ...meta});
+    };
+    seed(false);
+    const single = await remove('test|single'), left = F.doc(key);
+    ok('4 · a quantity line loses just the named copy, keeping the other pose', single.status===200 && !single.extended.length && left.poolIds.join()===q2 && JSON.stringify(left.placements)===JSON.stringify(two.placements.slice(1)),single);
+    seed(false);
+    const stray=F.doc(key);
+    stray.charms.find(c=>c.poolId===q2).groupKey=Q + ':' + txId(61);
+    F.seed(key,stray);
+    const unpaired=await remove('test|stray');
+    ok('4 · a key on one copy without a group size does not bind an ordinary quantity', unpaired.status===200 && !unpaired.extended.length && F.doc(key).poolIds.join()===q2, unpaired);
+    seed(true);
+    const pair = await remove('test|group'), empty = F.doc(key);
+    ok('4 · both members of a real group leave together', pair.status===200 && pair.extended.join()===q2 && !empty.poolIds.length && !empty.charms.length && !empty.placements.length, pair);
+    seed(true); F.seed(key,{...F.doc(key),laserDoneAt:T0});
+    const cut = F.doc(key), kept=await remove('test|cut');
+    ok('4 · a laser-completed sheet retains both copies', kept.status===200 && !kept.removed.length && JSON.stringify(F.doc(key))===JSON.stringify(cut),kept);
   }
 
   /* ═══ 5 · with a live page carrying, the cloud makes no cancel write ═══ */
@@ -152,23 +170,27 @@ function seedWorld() {
     ok('7 · its persistSheet with layoutBase still succeeds', w.http === 200 && w.layoutRev === lr + 1, w);
   }
 
-  /* ═══ 8 · the freshness gate (E7, P11): revalidate waits for summary.mirrorBefore, not summary.at ═══ */
+  /* ═══ 8 · NORECEIPTWAIT: only the Etsy switch and the shop daily limit hold this step ═══ */
   {
     F.reset(); F.clock.set(T0);
     const at = T0 - 1000, set = (m, s, y) => { F.seed('EtsyMail_Config/receiptsMirrorState', m); F.seed('Charm_World/summary', s); F.seed('EtsyMail_Config/syncState', y || {}); F.seed('EtsyApi_Config/stop', { stopped: false }); };
     set({ lastSyncOutcome: 'rate_limited', lastSyncCompletedAt: T0 }, { at: T0, mirrorBefore: T0, toReadIds: [] });
     let g = await Drive.freshnessGate(F.db, { stepStartedAt: at, receipts: [A] });
-    ok('8 · an outcome "rate_limited" with a fresh lastSyncCompletedAt holds', !g.ok && /rate_limited/.test(g.why.join()), g);
+    ok('8 · an outcome "rate_limited" with a fresh lastSyncCompletedAt does not block revalidation', g.ok && !g.hold, g);
     set({ lastSyncOutcome: 'ok', lastSyncCutByClock: true, lastSyncCompletedAt: T0 }, { at: T0, mirrorBefore: T0, toReadIds: [] });
     g = await Drive.freshnessGate(F.db, { stepStartedAt: at, receipts: [A] });
-    ok('8 · a sync cut by its clock holds', !g.ok, g);
+    ok('8 · a sync cut by its clock does not block revalidation', g.ok && !g.hold, g);
     set({ lastSyncOutcome: 'ok', lastSyncCompletedAt: T0 }, { at: T0 + 5000, mirrorBefore: T0 - 60000, toReadIds: [] });
     g = await Drive.freshnessGate(F.db, { stepStartedAt: at, receipts: [A] });
-    ok('8 · a build newer than the sync (summary.at) that read an older copy (mirrorBefore) holds', !g.ok && /built from that copy/.test(g.why.join()), g);
+    ok('8 · a build newer than the sync (summary.at) that read an older copy (mirrorBefore) does not block revalidation', g.ok && !g.hold, g);
     set({ lastSyncOutcome: 'ok', lastSyncCompletedAt: T0 }, { at: T0, mirrorBefore: T0, toReadIds: [A] });
     g = await Drive.freshnessGate(F.db, { stepStartedAt: at, receipts: [A] });
-    ok('8 · a receipt of the run still to be read holds', !g.ok && /still to be read/.test(g.why.join()), g);
+    ok('8 · a receipt of the run still to be read does not block revalidation', g.ok && !g.hold, g);
     set({ lastSyncOutcome: 'ok', lastSyncCompletedAt: T0 }, { at: T0, mirrorBefore: T0, toReadIds: [] });
+    F.seed('EtsyMail_Config/syncState', {etsyDailyLimitResetAt:T0+60000});
+    g=await Drive.freshnessGate(F.db,{stepStartedAt:at,receipts:[A]});
+    ok('8 · the daily limit still holds',!g.ok && g.hold,g);
+    F.seed('EtsyMail_Config/syncState',{});
     F.hooks.failRead = /EtsyApi_Config\/stop/;
     g = await Drive.freshnessGate(F.db, { stepStartedAt: at, receipts: [A] });
     F.hooks.failRead = null;
@@ -183,21 +205,21 @@ function seedWorld() {
     F.store.delete('Charm_Nest_Cancelled/' + B); F.store.delete('Charm_Nest_Cancelled/' + K); F.store.delete('Charm_Nest_TakeOff/' + Cx); F.seed('Charm_Nest_Rev/cancel', { n: 2 });
     const r0 = F.doc('Charm_Nest_Runs/' + R);
     r0.status = 'running'; r0.step = 'revalidate';
-    r0.lines[`${D}_71`] = { orderId: D, state: 'written', poolIds: [id(D, 71, 1)] };
-    r0.lines[`${G}_81`] = { orderId: G, state: 'written', poolIds: [id(G, 81, 1)] };
+    r0.lines[`${D}_5555555571`] = { orderId: D, state: 'written', poolIds: [id(D, 71, 1)] };
+    r0.lines[`${G}_5555555581`] = { orderId: G, state: 'written', poolIds: [id(G, 81, 1)] };
     F.seed('Charm_Nest_Runs/' + R, r0);
     F.seed('Charm_Pool/' + id(D, 71, 1), { poolId: id(D, 71, 1), orderId: D, state: 'written', sheetId: null });
     F.seed('Charm_Pool/' + id(G, 81, 1), { poolId: id(G, 81, 1), orderId: G, state: 'written', sheetId: null });
     F.seed('Charm_Nest_Drive/state', { takeoff: { cancelCursor: { s: Math.floor(T0 / 1000), n: 0, id: '9' }, cancelGen: 2, lookAt: T0 } });
     // the world: every order open but D (Etsy closed it, not cancelled); G changed after the pull (its change mark)
     F.seed('Charm_World/state', { open: Object.fromEntries([A, B, Cx, H, K, Q, G].map(o => [o, 1])) });
-    F.seed('Charm_World/changed', { marks: { [`${G}_81`]: { at: T0 - 500, ts: 2, shape: true, words: false, why: `Etsy updated order ${G} after the pull · SKU changed` } } });
+    F.seed('Charm_World/changed', { marks: { [`${G}_5555555581`]: { at: T0 - 500, ts: 2, shape: true, words: false, why: `Etsy updated order ${G} after the pull · SKU changed` } } });
     F.seed('EtsyMail_Config/receiptsMirrorState', { lastSyncOutcome: 'ok', lastSyncCompletedAt: T0 + 60000 });
     F.seed('Charm_World/summary', { at: T0 + 60000, mirrorBefore: T0 + 60000, toReadIds: [], live: 8 });
     F.seed('EtsyMail_Config/syncState', {}); F.seed('EtsyApi_Config/stop', { stopped: false });
     setDrive('standby', STEPS.concat(['takeoff']));
     const m = marked().length; await pass({ force: true }); await pass({ force: true });
-    const dl = lineOf(`${D}_71`), gl = lineOf(`${G}_81`);
+    const dl = lineOf(`${D}_5555555571`), gl = lineOf(`${G}_5555555581`);
     ok('9 · D (closed on Etsy, not cancelled) is only marked etsyClosed: it stays where it is', dl && dl.etsyClosed > 0 && dl.state === 'written' && F.doc('Charm_Pool/' + id(D, 71, 1)).state === 'written', dl);
     ok('9 · G (changed after the pull) has changePending and repoolChanged; nothing of it moved', gl && gl.changePending === true && gl.repoolChanged === true && gl.changedAt === T0 - 500 && F.doc('Charm_Pool/' + id(G, 81, 1)).state === 'written', gl);
     ok('9 · revalidate made no take-off of its own', writesOf(marked().slice(m)).filter(o => o.op === 'cloudTakeOff').length === 0);

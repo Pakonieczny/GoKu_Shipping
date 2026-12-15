@@ -72,7 +72,7 @@ for (const layer of ['Isolation Mode', null]) {
   assert.deepEqual(rec.fills, ['rgb(0,0,255)'], 'only the engraving is filled');
 }
 
-// 6 · DXF: the filled silhouette is one closed cut polyline on its layer, with no SOLID hatch; real fills still hatch
+// 6 · DXF: the filled silhouette is one closed cut spline on its layer, with no SOLID hatch; real fills still hatch
 {
   const a = letter('CUT', 20, 20), b = path('CUT', [blob(50, 20, 14, 17)]), twin = letter('CUT', 50, 20, { subpaths: [blob(50, 20, 14, 17)], bbox: bboxOf([blob(50, 20, 14, 17)]) });
   const hatch = path('HATCH', [blob(50, 20, 5, 5)], { stroke: false, fill: true, fillRGB: [0, 0, 1], paintOp: 'f' });
@@ -80,8 +80,9 @@ for (const layer of ['Isolation Mode', null]) {
   const out = E.dxf(E.productionPaths(parsed));
   const count = (re) => (out.text.match(re) || []).length;
   assert.equal(count(/AcDbHatch/g), 1, 'only the blue engraving fill is a hatch');
-  // the letter 'a' contributes two closed polylines (outer and counter), the stroked body one, the twin none
-  assert.equal(count(/AcDbPolyline/g), 3, 'the cut silhouette is a polyline; its twin adds no second cut line');
-  assert(/AcDbPolyline\r\n90\r\n\d+\r\n70\r\n1\r\n/.test(out.text), 'the cut polylines are closed');
+  // Three cut curves. The SPLINE on the HATCH layer only bounds the blue fill.
+  const cuts=out.text.split(/\r\n *0\r\n(?=[A-Z]+\r\n)/).filter(e=>e.startsWith('SPLINE\r\n') && /\r\n *8\r\nCUT\r\n/.test(e));
+  assert.equal(cuts.length,3,'the silhouette and counter plus the stroked body, with no extra twin');
+  assert(cuts.every(e=>/\r\n *70\r\n *9\r\n/.test(e)),'all three cut splines are closed');
 }
 console.log('cut-fill-outline: ok');

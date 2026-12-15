@@ -1376,10 +1376,10 @@ async function op_putSheet(b) {
     }
     /* A sheet whose cut line is recorded: its layout is the record's own (a piece taken off it, or made again in its place, is written there by those acts alone). The cloud's own writer writes its files with every piece
        exactly where the record has it; its line, its physical sheet and its leftover are not touched. Any other layout over a recorded cut is refused. */
-    if(old.roseCutAt && (s.placements || s.stock || s.sources) && !(FENCE&&!(num(old.laserDoneAt)>0)&&!s.sources&&sameLayout(old.placements,s.placements)&&(!s.stock||(Math.abs(num(s.stock.wPt)-num((old.stock||{}).wPt))<0.01&&Math.abs(num(s.stock.hPt)-num((old.stock||{}).hPt))<0.01))))throw new Error('This layout was already cut. Start a new sheet to use its remnant');
+    if(old.roseCutAt && (s.placements || s.stock || s.sources) && !(FENCE&&!(num(old.laserDoneAt)>0)&&!s.sources&&sameLayout(old.placements,s.placements)&&(!s.stock||(Math.abs(num(s.stock.wPt)-num((old.stock||{}).wPt))<0.01&&Math.abs(num(s.stock.hPt)-num((old.stock||{}).hPt))<0.01))))throw require('./_charmNestRoseStock').protectedConflict('This layout was already cut. Start a new sheet to use its remnant');
     const protection=require('./_charmNestRoseStock'),guard=old.roseCutAt?null:protection.protectedLayout(old);
     if(Object.prototype.hasOwnProperty.call(s,'placements'))protection.assertProtected(guard,s.placements,old.metal||s.metal);
-    if(guard&&Object.prototype.hasOwnProperty.call(s,'charms')&&(!Array.isArray(s.charms)||guard.placements.some(p=>!s.charms.some(c=>c?.id===p.id))))throw new Error('The protected '+CutLine.cutWord(old.metal||s.metal)+' charms cannot be removed');
+    if(guard&&Object.prototype.hasOwnProperty.call(s,'charms')&&(!Array.isArray(s.charms)||guard.placements.some(p=>!s.charms.some(c=>c?.id===p.id))))throw require('./_charmNestRoseStock').protectedConflict('The protected '+CutLine.cutWord(old.metal||s.metal)+' charms cannot be removed');
     // (CESAVE: pieces whose artwork alone changed, each where it lay: the drawn green line stays. A changed outline is put inside it where it is seated: finishSeat)
     if(!old.roseCutAt && old.rosePlanJson && s.placements && protection.fingerprint(s)!==old.roseFingerprint)Object.assign(doc,protection.drawnAlike(s,old)?{roseFingerprint:protection.fingerprint(s)}:{rosePlanJson:null,rosePlanHash:null,roseFingerprint:null});
     /* (Paul, 7 Oct) the sheets of a committed set are added and taken out by flowApply's set edit alone (charm-nest-set-edit.js): a page
@@ -1935,7 +1935,7 @@ async function op_deleteSheet(b) {
     splits = [];
     const snap = await tx.get(ref); if (!snap.exists) return null;
     const sheet = snap.data();
-    if (!sheet.roseCutAt && (sheet.rosePlanJson || sheet.roseProtectedJson)) throw new Error('A planned or protected ' + CutLine.cutWord(sheet.metal) + ' contour cannot be deleted');
+    if (!sheet.roseCutAt && (sheet.rosePlanJson || sheet.roseProtectedJson)) throw require('./_charmNestRoseStock').protectedConflict('A planned or protected ' + CutLine.cutWord(sheet.metal) + ' contour cannot be deleted');
     // the record goes in the SAME commit as every pointer to it: the pieces whose rows name this sheet become "on no sheet" (their
     // state and take-off marks are theirs and stay), and an open set stops listing it. A sheet gone with its pointers left behind
     // read "on sheet X" from the pool row and from the set, for a sheet nobody could open (the sheet-gone drift).
@@ -4128,7 +4128,7 @@ async function op_archiveEmptySheet(b) {
     if (!sheet.exists || sheet.data().runId !== b.runId) return { error: "sheet does not belong to this run" };
     const run = await tx.get(col(RUNS).doc(b.runId));
     if (!run.exists || ["complete", "abandoned"].includes(run.data().status)) return { error: "finished sheets cannot be changed by intake" };
-    if (!sheet.data().roseCutAt && (sheet.data().rosePlanJson || sheet.data().roseProtectedJson)) throw new Error('A planned or protected ' + CutLine.cutWord(sheet.data().metal) + ' contour cannot be archived');
+    if (!sheet.data().roseCutAt && (sheet.data().rosePlanJson || sheet.data().roseProtectedJson)) throw require('./_charmNestRoseStock').protectedConflict('A planned or protected ' + CutLine.cutWord(sheet.data().metal) + ' contour cannot be archived');
     // (CLOUD STEP 10a: the cloud's checkpoint archives only a sheet that is empty as it reads it here, in this transaction: a piece put on it since the cloud looked keeps it. A page's call is as before)
     if (MARKED && ((sheet.data().charms || []).length || (sheet.data().poolIds || []).length || (sheet.data().placements || []).length)) return { error: `${Placement.labelOf(sheet.data()) || "This sheet"} has pieces on it again: it is not archived`, status: 409, notEmpty: true };
     // its files go only if it was never cut or released: a cut Rose Gold contour or a sheet of a committed set keeps them
@@ -7720,6 +7720,12 @@ async function answer(event) {
     if (named.length) res.headers = Object.assign({}, res.headers, { "X-CN-Feed": feedHeader(named, counts), "Access-Control-Expose-Headers": "X-CN-Feed" });   // (FEED: what it named, for the other tabs of the computer that wrote)
     return res;
   } catch (e) {
+    // A protected contour rejects the transaction before any change lands. Do not trigger a
+    // global refresh, retry a permanent refusal as an outage, or hide other exceptions.
+    if (e && e.code === "CN_PROTECTED_LAYOUT") {
+      await Mutations.drop(ledger);
+      return json(409, { error: e.message, refused: "protectedLayout" });
+    }
     await bumpPlacementGen(body.op);   // (a failed op may have written some of what it meant to)
     if (DONE_TOUCH || DONE_BUMP_OPS.has(body.op)) await bumpDoneRev(body.op);
     if (!(marked && e && e.fenced)) console.error("[charmNestLibrary]", body.op, e);

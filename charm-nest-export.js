@@ -58,10 +58,25 @@
     if (!engine.Execute(C.ClipType.ctIntersection, tree, C.PolyFillType.pftNonZero, rule)) return [];
     return C.Clipper.OpenPathsFromPolyTree(tree).map(p => p.map(q => [q.X / S, q.Y / S])).filter(p => p.length >= 2);
   }
+  function insideFrame(q, path) {
+    const [a,b,,d] = q, ux=b[0]-a[0], uy=b[1]-a[1], vx=d[0]-a[0], vy=d[1]-a[1], det=ux*vy-uy*vx;
+    if (!det) return false;
+    for (const sub of path.subpaths || []) for (const cmd of sub) for (let i=1;i<cmd.length;i++) {
+      const dx=cmd[i][0]-a[0], dy=cmd[i][1]-a[1], u=(dx*vy-dy*vx)/det, v=(dy*ux-dx*uy)/det;
+      if (u < -1e-9 || u > 1+1e-9 || v < -1e-9 || v > 1+1e-9) return false;
+    }
+    return true;
+  }
   /** One path cut to the clips over it: [] when none of it shows, [path] (unchanged) when all of it does, else the parts that show. */
-  function clipPath(path) {
-    const ks = (path.clips || []).map(clipShape), {clips, ...plain} = path;
-    if (!ks.length) return [plain];
+  function clipPath(path, frames) {
+    // A convex frame containing every control point contains the curves too.
+    // The common case needs no extra path copies or polygon intersections.
+    let ks;
+    for (const c of frames) if (!insideFrame(c.frame, path)) (ks ||= []).push(clipShape(c));
+    if (!ks && !path.clips) return [path];
+    const {clips, ...plain} = path;
+    if (clips) for (const c of clips) (ks ||= []).push(clipShape(c));
+    if (!ks) return [plain];
     const flat = subpathPts(plain);
     const inside = flat.every(f => f.points.every(p => ks.every(k => inClip(k, p))));
     if (inside && ks.every(k => k.convex)) return [plain];
@@ -87,16 +102,22 @@
     const seen = new Set(), out = [];
     // (LASERSTAR, Paul 12 Nov 2026: "the layers of the engraving, the blue hatching and the red engraving lines are not saved in the file as layers under each individual charm"): every path keeps
     //  the charm it belongs to, the sheet's top-level placed form ("4229616128  GOLD_7478  1/2"), so the DXF can put its cut, engraving and hatching on that charm's own layers
-    function visit(s, parent, owner) {
+    function visit(s, parent, owner, frames) {
       if (seen.has(s)) return; seen.add(s);
       const layer = s.layer || parent || 'Artwork', own = owner ? owner : (s.kind === 'xobj' && s.layer ? s.layer : null);   // (the first NAMED form from the top: a downloaded sheet (compose) wraps the whole sheet in one unnamed form)
-      if (s.kind === 'xobj' && s.children?.length) s.children.forEach(k => visit(k,layer,own));
-      else if (s.kind === 'path') out.push(...clipPath(own ? {...s, layer, charm: own} : {...s, layer}));
+      if (s.kind === 'xobj' && s.children?.length) {
+        const q = s.formFrame;
+        const nested = q ? frames.concat([{ frame:q, rule:'nonzero', subpaths:[[['m',q[0]],['l',q[1]],['l',q[2]],['l',q[3]],['h']]] }]) : frames;
+        s.children.forEach(k => visit(k,layer,own,nested));
+      } else if (s.kind === 'path') {
+        const p = own ? {...s, layer, charm: own} : {...s, layer};
+        out.push(...clipPath(p, frames));
+      }
       else if (s.kind === 'clip' || s.kind === 'noop') return;
       else if (s.kind === 'xobj' && !s.children?.length && !s.bbox) return;   // (an empty form draws nothing)
       else throw new Error(`Cannot export ${s.kind === 'xobj' ? 'a picture (raster image)' : s.kind} on ${layer} to vector DXF. Outline text and trace or remove raster artwork first.`);
     }
-    parsed.segments.forEach(s => visit(s));
+    parsed.segments.forEach(s => visit(s,null,null,[]));
     return out;
   }
   function productionPaths(parsed) {
@@ -169,7 +190,7 @@
          22 Nov). Such a front's parts are in the sheet's drawing: there is nothing in its file to lay on, and the download goes on. A front with words and no ENGRAVE paths is still an error. */
       if (!ink.length && f.artOnly) {
         const { form } = parentForm(front, sheet, f, 'Front engraving');
-        if (!(form.children || []).some(p => p.editorArt && p.kind === 'path' && (p.fill || p.stroke) && p.subpaths?.length && !/^CUT/i.test(p.layer || '')))
+        if (!leaves({segments:[form]}).some(p => p.editorArt && p.kind === 'path' && (p.fill || p.stroke) && p.subpaths?.length && !/^CUT/i.test(p.layer || '')))
           throw new Error('Front engraving contains no engraving paths on this charm. Rebuild the engraving before exporting.');
         entries.push({poolId:f.poolId, face:'front', ...(side?{side,groupKey:groupOfBack(f)}:{}), placed:true, inDrawing:true, reason:'its Charm Editor parts are in the sheet drawing (approved before 25 Nov 2026)', parentSheetId:sheet.id || sheet.sheetId}); continue; }
       if (!ink.length) throw new Error('Front engraving contains no engraving paths.');
@@ -189,7 +210,7 @@
       if (!why) {
         /* FRONTLIKEBACK: a front file written since 25 Nov 2026 carries the Charm Editor's parts with its words. On a sheet drawn before that day the same parts are in the charm's own drawing too:
            a part of the file drawn exactly where the sheet already draws one on this charm is left out, so the laser engraves it once. Words are never in a sheet's drawing, so they always stay. */
-        const drawn = (parent.form.children || []).filter(k => k && k.kind === 'path' && Array.isArray(k.bbox) && !/^CUT$|CUT OUTLINE|^SHEET(?: |$)/i.test(k.layer || ''));
+        const drawn = leaves({segments:[parent.form]}).filter(k => k && k.kind === 'path' && Array.isArray(k.bbox) && !/^CUT$|CUT OUTLINE|^SHEET(?: |$)/i.test(k.layer || ''));
         if (drawn.length) {
           const take = P.pathMatcher(drawn), kept = ink.filter(p => {
             const placed = { ...p, subpaths:p.subpaths.map(sub => sub.map(([op,...points]) => [op,...points.map(([x,y]) => apM(X,x,y))])) };
@@ -373,7 +394,7 @@
     const hatchMm=Math.max(0.005,+(opts.hatchMm||root.CN_DXF_HATCH_MM||0.02));   // (kept in the answer for the callers that show it; no hatch lines are written any more)
     const rgb=v=>(v||[0,0,0]).map(n=>Math.max(0,Math.min(255,Math.round(n*255))));
     const ascii=s=>String(s).replace(/[^\x20-\x7e]/g,c=>'\\U+'+c.charCodeAt(0).toString(16).toUpperCase().padStart(4,'0'));
-    const names=new Map(),used=new Set(['0','defpoints']),order=[];
+    const names=new Map(),used=new Set(['0','defpoints']),order=[],frontJobs=new Map();
     const layer=s=>{if(!names.has(s)){let n=ascii(String(s).replace(/[<>/\\":;?*|=]/g,'_')).replace(/\s+/g,' ').trim().slice(0,180)||'Artwork',i=2,base=n;while(used.has(n.toLowerCase()))n=base+'_'+i++;used.add(n.toLowerCase());names.set(s,n);order.push(n);}return names.get(s);};
     for(const n of AI_LAYERS)layer(n);
     const ownerOf=path=>{let ow=path.charm||null;{const f2=ow&&FACE_OWNER.exec(ow);if(f2)ow=f2[1];}const fo=FACE_OWNER.exec(path.layer||'');return ow||(fo&&fo[1])||null;};
@@ -381,7 +402,12 @@
     const target=(path,role)=>{
       const lay=path.layer||'Artwork',owner=ownerOf(path),back=!!owner&&/^BACK /.test(owner);
       if(REF_LAYER.test(lay))return layer(lay.split(' / ').pop()||lay);
-      return layer(back?'BACK ENG':role);
+      const job=layer(back?'BACK ENG':role);
+      if (!opts.collectOnly && FRONT_LAYER.test(lay)) {
+        if (!frontJobs.has(lay)) frontJobs.set(lay, new Set());
+        frontJobs.get(lay).add(job);
+      }
+      return job;
     };
     /** A subpath as Bezier points: [P0, c1, c2, P1, c1, c2, P2, ...]; a straight piece has its handles on its ends. closed: it returns to its start. */
     const bez=(sub,forceClosed)=>{
@@ -481,7 +507,8 @@
     if(!sk)throw new Error('The DXF frame (charm-nest-dxf-skeleton.js) is not loaded.');
     const values={LAYERS:layerText,ENTITIES:entityText,LAYER_COUNT:String(order.length+1).padStart(6),HANDSEED:handle.toString(16).toUpperCase()};
     const text=sk.text().replace(/\{\{(\w+)\}\}/g,(_,key)=>values[key]);
-    return {text,entityCount:count,layers:[...names.entries()],colors:[...colours],hatchMm};
+    const frontLayers=[...frontJobs].flatMap(([layer,jobs])=>[...jobs].map(dxfLayer=>({layer,dxfLayer})));
+    return {text,entityCount:count,layers:[...names.entries()],colors:[...colours],hatchMm,...(frontLayers.length?{frontLayers}:{})};
   }
   /* AIMATCH (Paul, 17 Nov 2026: "The .ai file has to match the .dxf NOT the other way around" · "I need you to fix the missing layers in the .ai" · "both need the back engraving fixed"). The .dxf is the file the engraving software reads
      perfectly, so the .ai is made from the SAME entities the .dxf is written from (dxf() with collectOnly: every path's layer, colour, line weight, every fill and its holes, the back engravings laid above the sheet in BACK ENG):

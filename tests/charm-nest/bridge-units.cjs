@@ -379,7 +379,10 @@ const pass = (name) => console.log('  ✓', name);
       const p2 = await P.parseSource(new Uint8Array(built.bytes), 'back.ai'); const g2 = P.groupCharms(p2, { minPt: 4 });
       const back = g2.charms.reduce((a, b) => (b.bbox[2] - b.bbox[0]) * (b.bbox[3] - b.bbox[1]) > (a.bbox[2] - a.bbox[0]) * (a.bbox[3] - a.bbox[1]) ? b : a);
       const cut = back.members.filter(m => m === back.outline || G.isCutLine(m)); assert.strictEqual(cut.length, 2, 'outline + hole in the back file');
-      assert(!back.members.some(m => m.fill && !m.stroke && m.fillRGB && m.fillRGB[2] > 0.5), 'the blue front fill never reaches the back file');
+      // Both faces use blue. Only the engraved text belongs on this back.
+      const fills = back.members.filter(m => m.fill && !m.stroke);
+      assert.deepStrictEqual(fills.map(m => [m.layer, m.fillRGB]), rel.map(() => ['ENGRAVE', [0, 0, 1]]),
+        'only the engraving paths reach the back, never the tinted blue front fill');
       const bbW = cut.reduce((a, s) => [Math.min(a[0], s.bbox[0]), Math.min(a[1], s.bbox[1]), Math.max(a[2], s.bbox[2]), Math.max(a[3], s.bbox[3])], [Infinity, Infinity, -Infinity, -Infinity]);
       const bbV = v.members.reduce((a, s) => [Math.min(a[0], s.bbox[0]), Math.min(a[1], s.bbox[1]), Math.max(a[2], s.bbox[2]), Math.max(a[3], s.bbox[3])], [Infinity, Infinity, -Infinity, -Infinity]);
       const frame = G.makeFrame([0, 0, bbV[2] - bbV[0], bbV[3] - bbV[1]], 6, (bbV[2] - bbV[0]) / 2, 1);

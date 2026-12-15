@@ -19,13 +19,15 @@ function stagesOf(guard){
 //  Its place and its cut line stay exactly as they were (artPut refuses a cut-line change on a piece already on a sheet), so the protected layout is the same layout: the write of the sheet's files
 //  that the edit owes was refused here, the record kept "filesOwed" for good and the page held the sheet out of its set)
 const masterHash=h=>h==null?h:String(h).replace(/~ae[0-9a-z]+$/,'');
+// Expected refusal before a protected write. Keep this distinct from a storage or data error.
+const protectedConflict = message => Object.assign(new Error(message), {code:'CN_PROTECTED_LAYOUT'});
 function assertProtected(guard,placements,metal){
   if(!guard)return;
   const word=Rose.cutWord(metal||'rose');
-  if(!Array.isArray(placements))throw new Error('The protected '+word+' layout cannot be moved or removed');
+  if(!Array.isArray(placements))throw protectedConflict('The protected '+word+' layout cannot be moved or removed');
   for(const p of guard.placements){
     const rows=placements.filter(x=>x?.id===p.id),q=rows[0];
-    if(rows.length!==1||['cxPt','cyPt','angle'].some(k=>!Number.isFinite(q[k])||Math.abs(q[k]-p[k])>.001)||Math.abs((q.scale||1)-(p.scale||1))>.00001||(p.hash!=null&&masterHash(q.hash)!==masterHash(p.hash)))throw new Error('The protected '+word+' layout cannot be moved or removed');
+    if(rows.length!==1||['cxPt','cyPt','angle'].some(k=>!Number.isFinite(q[k])||Math.abs(q[k]-p[k])>.001)||Math.abs((q.scale||1)-(p.scale||1))>.00001||(p.hash!=null&&masterHash(q.hash)!==masterHash(p.hash)))throw protectedConflict('The protected '+word+' layout cannot be moved or removed');
   }
 }
 /* Pairs and groups (PAIRPARTIAL, Paul 9 Oct: "every piece of an order line is tracked at every step"). A group = one order line, receipt:transaction (the pool id is
@@ -166,7 +168,7 @@ module.exports=function({db,col,FV,Readiness,decisionsOfRun,productionReadiness,
       // a recorded cut (Paul, 7 Oct: "This sheet is already in use so why can't I choose to use it?"): only a re-seat (an exact claim with swap) may set it aside, and only while the
       // metal is not really cut. Cut Sheet records the cut and draws the green line; the metal is cut for good when the laser marks the sheet (or its set) Completed (laserDoneAt).
       const reseat=b.exact===true&&b.swap===true,wasCut=!!(own&&own.roseCutAt);
-      if(wasCut&&!reseat)throw new Error("This layout was already cut; start a new sheet");
+      if(wasCut&&!reseat)throw protectedConflict("This layout was already cut; start a new sheet");
       if(wasCut){
         if(+own.laserDoneAt>0)throw new Error(COMPLETED);
         const cutSet=id(own.setId)?await tx.get(col('Charm_Nest_Sets').doc(own.setId)):null;
@@ -233,7 +235,7 @@ module.exports=function({db,col,FV,Readiness,decisionsOfRun,productionReadiness,
     if(!id(b.stockId)||!id(b.sheetId))throw new Error('Invalid stock reservation');
     await db.runTransaction(async tx=>{const ref=stocks().doc(b.stockId),d=await tx.get(ref);if(!d.exists||d.data().owner!==b.sheetId)throw new Error('This stock reservation changed');
       const sheet=await tx.get(sheets().doc(b.sheetId));if(sheet.exists&&sheet.data().setId&&!sheet.data().draft)throw new Error('Remove the sheet from its current set before releasing its stock');
-      if(sheet.exists&&(sheet.data().rosePlanJson||sheet.data().roseProtectedJson))throw new Error('A planned or protected Rose Gold contour cannot be released');
+      if(sheet.exists&&(sheet.data().rosePlanJson||sheet.data().roseProtectedJson))throw protectedConflict('A planned or protected Rose Gold contour cannot be released');
       // the partial sheet's record (a read, before the first write): it is available again when the stock is
       const rem=remnantSync?await remnantSync.read(tx,b.stockId,d.data().revision,null,d.data().made):null;
       // a 10K or 14K sheet nobody has cut lets go of its fresh physical sheet by deleting it: an uncut sheet is no leftover (Rose Gold's stays as it was)
@@ -262,13 +264,13 @@ module.exports=function({db,col,FV,Readiness,decisionsOfRun,productionReadiness,
       // Saved placements are rounded to 3 decimals, so a reloaded layout
       // rebuilds its protected outlines a few thousandths of a point away.
       // The stored outlines stay authoritative; only a real move is refused.
-      if(guard&&(protectedShapes.size!==fixed.size||shapes.some(s=>fixed.has(s.id)&&!sameOutline(s,protectedShapes.get(s.id)))))throw new Error('The protected '+metalWord(sheet.metal)+' charm outlines cannot be changed');
+      if(guard&&(protectedShapes.size!==fixed.size||shapes.some(s=>fixed.has(s.id)&&!sameOutline(s,protectedShapes.get(s.id)))))throw protectedConflict('The protected '+metalWord(sheet.metal)+' charm outlines cannot be changed');
       const prior=parse(stock.profileJson);
       // Recheck physical exclusions at the persistence boundary, too. This
       // catches a stale rectangular layout attached to a previously cut sheet.
       for(const shape of shapes){const exclusion=!fixed.has(shape.id)&&guard?guard.profile:prior;if(!exclusion)continue;for(const path of shape.paths||[])for(let i=0;i<path.length;i++){
         const a=path[i],z=path[(i+1)%path.length],n=Math.max(1,Math.ceil(Math.hypot(z[0]-a[0],z[1]-a[1])*4));
-        for(let j=0;j<=n;j++){const x=a[0]+(z[0]-a[0])*j/n,y=a[1]+(z[1]-a[1])*j/n;if(Rose.intersects(exclusion,x,y,0,0))throw new Error('A charm crosses protected or previously cut material. Nest again on this remnant');}
+        for(let j=0;j<=n;j++){const x=a[0]+(z[0]-a[0])*j/n,y=a[1]+(z[1]-a[1])*j/n;if(Rose.intersects(exclusion,x,y,0,0))throw protectedConflict('A charm crosses protected or previously cut material. Nest again on this remnant');}
       }}
       const fresh=guard?shapes.filter(s=>!fixed.has(s.id)):shapes;
       const plan=fresh.length?Rose.plan(fresh,stock.wPt,stock.hPt,guard?.profile||prior,b.allowanceMm):{version:1,profile:guard.profile,lines:[],shapes:[],allowanceMm:b.allowanceMm,remainingPt2:stock.wPt*stock.hPt-Rose.area(guard.profile)};
@@ -417,7 +419,7 @@ module.exports=function({db,col,FV,Readiness,decisionsOfRun,productionReadiness,
       if(!sd.exists)return {ok:true,changed:false,missing:true};
       const sheet=sd.data();
       if(!Rose.cuts(sheet.metal))return {ok:true,changed:false};
-      if(+sheet.laserDoneAt>0)throw new Error('This sheet is marked laser cut: its pieces stay');
+      if(+sheet.laserDoneAt>0)throw protectedConflict('This sheet is marked laser cut: its pieces stay');
       const upd=lineKeeps(sheet,gone),parts=partialGroups(sheet,gone),more=parts.length?{partialGroups:parts}:{};   // (groups of which only some pieces were asked to leave: the answer says so)
       if(!('roseProtectedJson' in upd))return {ok:true,changed:false,protectedJson:sheet.roseProtectedJson||null,planned:!!sheet.rosePlanJson,...more};
       tx.update(sr,{...upd,updatedAt:FV.serverTimestamp()});
@@ -532,6 +534,7 @@ module.exports.stagesOf=stagesOf;
 module.exports.cutGroups=cutGroups;
 module.exports.partialGroups=partialGroups;
 module.exports.fitCheck=fitCheck;
+module.exports.protectedConflict=protectedConflict;
 module.exports.assertProtected=assertProtected;
 module.exports.lineKeeps=lineKeeps;
 /* RGHAND (Paul, 27 Nov 2026: "There should be nothing preventing the user from moving the pieces around on a given RG sheets even if the green cut line has already been marked" ... "the pieces must

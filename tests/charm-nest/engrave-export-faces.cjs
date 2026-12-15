@@ -1,15 +1,15 @@
 /* ENGEXPORT (11 Oct 2026): front + back engraving in the laser / export files. Offline: pdf-lib, JSZip and the repo's own modules only, no network, no paid AI, no live write.
  *
- *  A  GOLDEN. A sheet with only back records exports BYTE FOR BYTE as it did before front engraving existed. The digests below were taken from the files of main f2e00d9 (the
- *     commit before this work, with a frozen clock and a seeded Math.random, the only two things pdf-lib varies a file by) and are compared with what the code produces now:
+ *  A  GOLDEN. Compare deterministic fixtures for the shared Illustrator production layers and current engraving colours.
+ *     Dates and random names are fixed. The layout, back frame, index and manifest digests retain their original values.
  *     the per-piece back files (left ear, mirrored right ear, "front coordinates" setting), the composed sheet and its layout, the DXF, back-index.pdf, and the multi-sheet
- *     download (its .ai files, sheet-manifest.json and IMPORT.txt). Run with ENGEXPORT_PRINT_GOLDEN=1 and ENGEXPORT_ROOT=<a checkout of the old files> to print them again.
+ *     download (its .ai files, sheet-manifest.json and IMPORT.txt). ENGEXPORT_PRINT_GOLDEN=1 prints the digests for review.
  *  B  the front file: layer names, view, unmirrored cut outline, words as laid, the frame it records; the back file beside it is mirrored; the engraver setting does not touch it
  *  C  the front file ON its charm: the charm's own placement (angle, scale, shrink) at the exact point, for a single charm, the Left ear and the mirrored Right ear (its mirror is in its view),
  *     three discs; layer "FRONT <poolId>[ Left|Right] / ENGRAVE"; backs still above the sheet; sheet height not changed by a front
- *  D  the fallback: a front file that cannot be put on its charm is laid above the sheet like a back, and every surface says so
+ *  D  a front file that cannot be placed is left out and reported. Only backs sit above the cut sheet.
  *  E  the five sheets Paul named: back only, front only, front and back on one piece, an earring pair with both on both ears, a counted-disc necklace with both on every disc
- *  F  DXF layers name the FRONT layers and the front art never becomes charm art; IMPORT.txt and the manifest name them; the download flow
+ *  F  production files combine the per-piece layers into shared jobs. The manifest identifies the original records.
  *  G  front-index.pdf / front-report.json / file names; the back report row is exactly today's
  *  H  the wording of the files this work owns
  */
@@ -217,8 +217,8 @@ const GOLDEN = PRINT ? null : JSON.parse(fs.readFileSync(path.join(__dirname, 'e
   {
     const g = await goldenCapture(), want = GOLDEN;
     const imp = g.flowImport, man = g.flowManifest; g.flowImportSha = shaText(imp); g.flowManifestSha = shaText(man);
-    for (const k of Object.keys(want)) { if (k === 'flowImport') continue; ok(g[k] === want[k], 'A: ' + k + ' is byte for byte what main produced before front engraving (' + String(g[k]).slice(0, 16) + ' vs ' + String(want[k]).slice(0, 16) + ')'); }
-    ok(imp === want.flowImport, 'A: a back-only download\'s IMPORT.txt is word for word what it was');
+    for (const k of Object.keys(want)) { if (k === 'flowImport') continue; ok(g[k] === want[k], 'A: ' + k + ' matches the reviewed production fixture (' + String(g[k]).slice(0, 16) + ' vs ' + String(want[k]).slice(0, 16) + ')'); }
+    ok(imp === want.flowImport, 'A: a back-only download\'s IMPORT.txt matches the reviewed instructions');
     ok(!/FRONT/.test(imp) && !/FRONT/.test(man), 'A: nothing about FRONT in a back-only download');
     ok(JSON.parse(man).every(m => !('fronts' in m)), 'A: no "fronts" key in the manifest of a back-only sheet');
     ok(Object.keys(want).length >= 30, 'A: the golden covers the back file (4 views), 3 composed sheets, 3 Rose Gold sheets, their DXF, the index and the download');
@@ -344,7 +344,7 @@ async function rest() {
 
   /* ═════════════════════════ D · the fallback ═════════════════════════ */
   {
-    // a front file with no frame (an older build, or another program's file) cannot be placed: it is laid above the sheet like a back, and the layout says so
+    // A front file with no frame cannot be placed. Its back can still be placed.
     const s = await fixture(MITTEN, 'fallback', [{ id: 'c1', poolId: POOL(4195966060, 7, 1), x: 100, y: 100, angle: 0, upAngle: 90 }], [['front', 'back']]);
     const d = await L.PDFDocument.load(s.files['front:' + s.pieces[0].poolId]); d.getInfoDict().delete(L.PDFName.of('BritesFrontFrame'));
     s.files['front:' + s.pieces[0].poolId] = await d.save({ useObjectStreams: false });
@@ -352,11 +352,11 @@ async function rest() {
     eq(made.frontLayout.map(f => f.placed), [false], 'D1 not placed');
     ok(/does not say how it sits/.test(made.frontLayout[0].reason), 'D2 the reason is in plain words: ' + made.frontLayout[0].reason);
     const fnames = [...new Set(lay.paths.filter(p => p.layer.startsWith('FRONT ')).map(p => p.layer))];
-    ok(fnames.length === 2 && fnames.every(x => x.startsWith(`FRONT ${s.pieces[0].poolId} / `)) && fnames.includes(`FRONT ${s.pieces[0].poolId} / ENGRAVE`), 'D3 above the sheet, in the two layers of the file (the engraving and the charm\'s reference outline), named FRONT: ' + fnames.join(' | '));
-    ok(made.heightPt > made.cutHeightPt + 10, 'D4 the page grew for it');
-    ok(Array.isArray(made.frontLayout[0].boundsPt) && made.frontLayout[0].boundsPt[1] >= made.cutHeightPt, 'D5 and its box is in the strip above the sheet');
-    const fb = made.frontLayout[0].boundsPt, bb = made.layout[0].boundsPt;
-    ok(fb[0] >= bb[2] - 1e-9 || fb[1] >= bb[3] - 1e-9, 'D6 it is laid after the back, never over it');
+    eq(fnames, [], 'D3 no front added above the sheet');
+    const backOnly = await E.compose(s.bytes,s.rec,withBytes(s,recordsOf(s,'back')));
+    eq(made.heightPt, backOnly.heightPt, 'D4 no room allocated for a missing front');
+    ok(made.frontLayout[0].leftOut && !made.frontLayout[0].boundsPt, 'D5 omitted front identified without a position');
+    eq(made.layout,backOnly.layout,'D6 its back stays placed');
     // a record whose charm is not on the sheet fails the export like a back does
     await assert.rejects(() => E.compose(s.bytes, { ...s.rec, charms: [], placements: [] }, [], [{ ...s.rec.backPool[0], bytes: s.files['front:' + s.pieces[0].poolId] }]), /Front engraving .*: no matching placed front charm\./); n++;
     await assert.rejects(() => E.compose(s.bytes, { ...s.rec, charms: [], placements: [] }, [{ ...s.rec.backPool[1], bytes: s.files['back:' + s.pieces[0].poolId] }], []), /Back .*: no matching placed front charm\./); n++;
@@ -370,12 +370,12 @@ async function rest() {
   {
     const dxf = E.dxf(E.productionPaths(layP.parsed), layP.names);
     const dxfLayers = dxf.layers.map(([orig, cad]) => cad);
-    ok(dxfLayers.includes(`FRONT ${ears[0].poolId} Left _ ENGRAVE`) && dxfLayers.includes(`FRONT ${ears[1].poolId} Right _ ENGRAVE`), 'F1 the DXF names the FRONT layers (a slash is not a CAD layer character): ' + dxfLayers.filter(x => /FRONT/.test(x)).join(', '));
-    ok(dxfLayers.includes(`BACK ${ears[0].poolId} Left _ ENGRAVE`), 'F2 and still the BACK ones');
+    ok(dxfLayers.includes('HATCH') && dxfLayers.includes('ENGRAVE'), 'F1 shared front layers');
+    ok(dxfLayers.includes('BACK ENG'), 'F2 shared back layer');
     const hatches = (dxf.text.match(/AcDbHatch/g) || []).length;
     ok(hatches >= 4, 'F3 the front engraving is a solid hatch on its layer, one per ear and one per back: ' + hatches);
-    const fh = [...dxf.text.matchAll(/0\r\nHATCH\r\n5\r\n[0-9A-F]+\r\n330\r\n17\r\n100\r\nAcDbEntity\r\n8\r\n(FRONT [^\r]*)\r\n62\r\n(\d+)\r\n420\r\n(\d+)/g)];
-    ok(fh.length === 2 && fh.every(m => +m[3] === 0), 'F3b each front engraving is a solid BLACK hatch on its FRONT layer (engraving ink, as the back\'s): ' + fh.map(m => m[1] + '=' + m[3]).join(', '));
+    const fh = [...dxf.text.matchAll(/\r\n *0\r\nHATCH\r\n *5\r\n[0-9A-F]+\r\n *330\r\n[0-9A-F]+\r\n *100\r\nAcDbEntity\r\n *8\r\n(HATCH|BACK ENG)\r\n *62\r\n *(\d+)\r\n *420\r\n *(\d+)/g)];
+    eq(fh.map(m=>[m[1],+m[3]]).sort(),[['BACK ENG',255],['BACK ENG',255],['HATCH',255],['HATCH',255]],'F3b both faces engrave blue, one fill each');
     // the front art never becomes charm art: grouping the same sheet with and without the FRONT layers gives the same charms
     const all = E.productionPaths(layP.parsed);
     ok(all.length === E.productionPaths({ ...layP.parsed, segments: layP.parsed.segments.filter(s => !(s.layer && E.FRONT_LAYER.test(s.layer))) }).length + layP.paths.filter(p => E.FRONT_LAYER.test(p.layer)).length, 'F4 FRONT layers pass through productionPaths untouched and take no part in the charm grouping');
@@ -389,19 +389,20 @@ async function rest() {
     ok(by['pair-both'].pairPieces === 2 && by['pair-both'].backs.length === 2, 'F7 the earring manifest is as before (pairPieces, backs) beside the fronts');
     ok(by['discs-both'].fronts.every(f => f.placed === true && /^FRONT .* \/ ENGRAVE$/.test(f.layer)), 'F8 each front names its layer');
     const imp = d.flowImport;
-    ok(imp.startsWith(GOLDEN.flowImport.replace(/A layer ending Left or Right[^]*$/, '').slice(0, 200)), 'F9 the first paragraph of IMPORT.txt is the old one');
-    ok(/FRONT engravings: a layer named FRONT <order number> \/ ENGRAVE/.test(imp) && /ON its charm in the cut sheet/.test(imp) && /not mirrored: do not flip it/.test(imp), 'F10 IMPORT.txt names the FRONT layers and says they sit on their charm, unmirrored');
-    ok(!/could NOT be put on their charm/.test(imp), 'F11 and says nothing about a fallback when every front is placed');
-    ok(imp.includes('A layer ending Left or Right is one ear of an earring pair.'), 'F12 the earring paragraph is still there');
+    ok(imp.includes('SPLINE') && imp.includes('SOLID HATCH') && !imp.includes('crosshatch lines'), 'F9 accurate DXF instructions');
+    ok(imp.includes('FRONT engravings are on their charms') && imp.includes('shared production layers'), 'F10 front placement and layer instructions');
+    ok(!imp.includes('NOT in these files'), 'F11 every front is placed');
+    ok(imp.includes('Earring pairs are already oriented'), 'F12 the earring paragraph is still there');
     for (const nm of ['back-only-base.ai', 'one-front-base.ai', 'one-both-base.ai', 'pair-both-base.ai', 'discs-both-base.ai']) ok(d._zip.file(nm), 'F13 the zip holds ' + nm);
     const aiOf = async nm => d._zip.file(nm).async('uint8array');
     const lp = await layersOf(await aiOf('pair-both-base.ai'));
-    ok(lp.names.some(x => x === `FRONT ${ears[0].poolId} Left / ENGRAVE`) && lp.names.some(x => x === `BACK ${ears[1].poolId} Right / ENGRAVE`), 'F14 the downloaded pair sheet has the Left front layer and the Right back layer');
+    const fills=(sheet,name)=>sheet.paths.filter(p=>p.fill && p.layer===name).length;
+    eq([fills(lp,'HATCH'),fills(lp,'BACK ENG')],[2,2], 'F14 front and back engravings of both ears in the downloaded AI');
     const ln = await layersOf(await aiOf('discs-both-base.ai'));
-    eq(ln.names.filter(x => x.startsWith('FRONT ')).length, 3, 'F15 the downloaded necklace sheet has three FRONT layers');
+    eq([fills(ln,'HATCH'),fills(ln,'BACK ENG')],[3,3], 'F15 one front and back per disc');
     const lb = await layersOf(await aiOf('back-only-base.ai'));
-    ok(!lb.names.some(x => x.startsWith('FRONT ')), 'F16 the back-only sheet has none');
-    eq(d._notices.filter(x => /above the sheet, not on/.test(x[0])).length, 0, 'F17 no warning when every front is on its charm');
+    eq([fills(lb,'HATCH'),fills(lb,'BACK ENG')],[0,1], 'F16 back only');
+    eq(d._notices.filter(x => /NOT in this download/.test(x[0])).length, 0, 'F17 no warning when every front is on its charm');
     // the same five by DXF: the zip's manifest lists the FRONT layers of every sheet that has them
     // (the DXF zip by hand)
     const got = [], notices = [];
@@ -409,9 +410,9 @@ async function rest() {
     await window.ProductionExports.run(['back-only', 'pair-both', 'discs-both'], 'dxf');
     const zip = await JSZip.loadAsync(got.at(-1).data), manifest = JSON.parse(await zip.file('sheet-manifest.json').async('string'));
     const mp = manifest.find(m => m.sheetId === 'pair-both'), mb = manifest.find(m => m.sheetId === 'back-only');
-    ok(mp.frontLayers.length === 2 && mp.frontLayers.every(x => /^FRONT .* _ ENGRAVE$/.test(x.dxfLayer)) && mp.layers.some(([o]) => o === `FRONT ${ears[0].poolId} Left / ENGRAVE`), 'F18 the DXF manifest lists the FRONT layers of the sheet (and the layers list holds them)');
+    eq(mp.frontLayers,ears.map((e,i)=>({layer:`FRONT ${e.poolId} ${i?'Right':'Left'} / ENGRAVE`,dxfLayer:'HATCH'})), 'F18 map each front to its actual production layer');
     ok(!('frontLayers' in mb) && !('fronts' in mb), 'F19 and a back-only sheet\'s DXF manifest is as before');
-    const dxfText = await zip.file('pair-both-base.dxf').async('string'); ok(dxfText.includes('FRONT ' + ears[0].poolId + ' Left _ ENGRAVE'), 'F20 the .dxf itself carries the FRONT layer table');
+    const dxfText = await zip.file('pair-both-base.dxf').async('string'); ok(dxfText.includes('BACK ENG') && !dxfText.includes('FRONT '+ears[0].poolId), 'F20 shared layers in DXF');
     // a single sheet is still a bare file (no zip), front or not
     const got2 = []; global.CN.download = (data, name, type) => got2.push({ data, name, type });
     await window.ProductionExports.run(['pair-both'], 'ai'); eq(got2.at(-1).name, 'pair-both-base.ai', 'F21 a single sheet downloads as the bare .ai it always did'); ok(got2.at(-1).type === 'application/illustrator', 'F22');
@@ -423,10 +424,10 @@ async function rest() {
     const bytes = await dd.save({ useObjectStreams: false }); blobs.set(s.rec.backPool[0].outputs.ai.url, bytes);
     const other = await fixture(MITTEN, 'fb-other', [{ id: 'c1', poolId: POOL(4195966071, 9, 1), x: 100, y: 100, angle: 0, upAngle: 90 }], [['back']]);
     const d = await downloads([s, other]);
-    ok(/could NOT be put on their charm/.test(d.flowImport) && d.flowImport.includes(POOL(4195966070, 8, 1)) && /does not say how it sits/.test(d.flowImport), 'F23 IMPORT.txt lists the front that is above the sheet, its piece and why');
-    ok(d._notices.some(x => /1 front engraving is above the sheet, not on its charm/.test(x[0]) && x[1] === 'bad'), 'F24 a toast says it at once');
+    ok(d.flowImport.includes('NOT in these files') && d.flowImport.includes(POOL(4195966070, 8, 1)) && /does not say how it sits/.test(d.flowImport), 'F23 IMPORT.txt identifies the omitted front and reason');
+    ok(d._notices.some(x => /1 front engraving is NOT in this download/.test(x[0]) && x[1] === 'bad'), 'F24 a toast says it at once');
     const one1 = [], notes = []; global.CN = { toast: (t, k) => notes.push([t, k]), download: (data, name) => one1.push(name), api: async (fn, b) => ({ sheet: structuredClone(s.rec) }) };
-    await window.ProductionExports.run(['fb-sheet'], 'ai'); ok(one1.length === 1 && /above the sheet/.test(notes.map(x => x[0]).join('|')), 'F25 a single-file download says it by toast');
+    await window.ProductionExports.run(['fb-sheet'], 'ai'); ok(one1.length === 1 && /NOT in this download/.test(notes.map(x => x[0]).join('|')), 'F25 a single-file download says it by toast');
   }
 
   {
@@ -485,5 +486,5 @@ async function rest() {
     ok(/Download the sheet with its engravings/.test(ui), 'H2');
     ok(/Front engraving contains no engraving paths/.test(ex) && /what\+' engraving is wider than its sheet/.test(ex), 'H3 the export errors name the face');
   }
-  console.log('PASS ' + n + ' checks: ENGEXPORT front + back files: back-only exports byte for byte; the front file (unmirrored, FRONT layers, frame); on the charm for a single, both ears of a pair and three discs; the fallback above the sheet; DXF, IMPORT.txt, manifest; front index, report and names');
+  console.log('PASS ' + n + ' checks for front and back placement, omitted fronts, shared production layers, manifest and reporting');
 }

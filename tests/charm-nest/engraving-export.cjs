@@ -4,7 +4,7 @@ global.window=global;global.PDFLib=require('../../vendor/pdf-lib-1.17.1.min.js')
 const P=global.CharmNestPDF,font=ot.loadSync('vendor/fonts/SourceSans3-Regular.otf');
 const fonts={Regular:font,Semibold:ot.loadSync('vendor/fonts/SourceSans3-Semibold.otf')};
 const source=fs.readFileSync('charm-nest-bridge.js','utf8'),start=source.indexOf('  async function verifyBackFile('),end=source.indexOf('  /** back/back-index',start);
-const S={settings:{backFileView:'asSeenFromBack'}},ctx=vm.createContext({P,G,S});vm.runInContext(source.slice(start,end),ctx);
+const S={settings:{backFileView:'asSeenFromBack'}},ctx=vm.createContext({P,G,S,window:{CharmNestBackFile:require('../../charm-nest-back-file.js')}});vm.runInContext(source.slice(start,end),ctx);
 const rect=(x,y,w,h)=>[['m',[x,y]],['l',[x+w,y]],['l',[x+w,y+h]],['l',[x,y+h]],['h']];
 const path=subpaths=>({kind:'path',layer:'CUT',closed:true,stroke:true,synthetic:true,strokeRGB:[1,0,0],subpaths,bbox:(pts=>[Math.min(...pts.map(p=>p[0])),Math.min(...pts.map(p=>p[1])),Math.max(...pts.map(p=>p[0])),Math.max(...pts.map(p=>p[1]))])(subpaths.flatMap(s=>s.filter(c=>c[1]).map(c=>c[1])))});
 // An asymmetric charm's rotated bounds do not share the original raster centre.
