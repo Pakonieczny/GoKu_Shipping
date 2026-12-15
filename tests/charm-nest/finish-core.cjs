@@ -129,7 +129,7 @@ check('4a persistSheet takes its membership from membershipOf and builds its rec
   assert(/shapeFieldOf\(/.test(ps), 'the shapes are still made once per save, by the page');
 });
 check('4b the page\'s membershipOf, buildJob, sheetSpec, buildReport, layoutKey and exactFix hand their work to the module; fixOverlaps plans through it', () => {
-  for (const re of [/function membershipOf\(sh\) \{\s*return CharmNestFinishCore\.membershipOf\(sh,/, /function buildJob\(sh\) \{\s*return CharmNestFinishCore\.buildJob\(sh,/, /function sheetSpec\(sh, byId, st, result\) \{\s*return CharmNestFinishCore\.sheetSpec\(/,
+  for (const re of [/function membershipOf\(sh\) \{\s*return CharmNestFinishCore\.membershipOf\(sh,/, /function buildJob\(sh\) \{\s*return CharmNestNestPlan\.buildJob\(sh,/, /function sheetSpec\(sh, byId, st, result\) \{\s*return CharmNestFinishCore\.sheetSpec\(/,
     /function buildReport\(sh, result, items\) \{\s*return CharmNestFinishCore\.buildReport\(/, /const layoutKey = \(sh, byId\) => CharmNestFinishCore\.layoutKey\(sh, byId\);/, /async function exactFix\(sh, o\) \{\s*return CharmNestFinishCore\.exactFix\(sh, o,/,
     /FC\.overlapRound\(sh,/, /FC\.applyOverlapFixes\(plan, step\.byLayer, saved, done, res\)/]) assert(re.test(html), String(re));
   for (const gone of ['const OVF_MIN_SCALE', 'async function exactOverlaps(', 'function exactShared(', 'function exactMoved(', 'function unionArea(', 'function exchangeHeld(']) assert(!html.includes(gone), 'still in the page: ' + gone);
@@ -143,8 +143,11 @@ check('4c the module reads no page global, no DOM, no network: everything comes 
   assert(/root\.CharmNestFinishCore = api/.test(core) && /module\.exports = api/.test(core), 'UMD: the page and node');
 });
 check('4d one CHARM_SCALE and one CAREFUL_ANGLES: the module\'s are the page\'s', () => {
-  const scale = +(/const CHARM_SCALE = ([\d.]+);/.exec(html) || [])[1]; assert.equal(FC.CHARM_SCALE, scale);
-  const at = html.indexOf('const CAREFUL_ANGLES = '), angles = vm.runInNewContext(html.slice(at + 'const CAREFUL_ANGLES = '.length, html.indexOf(';', at))); assert.deepEqual(FC.CAREFUL_ANGLES, [...angles]);
+  const plan = require('../../charm-nest-nest-plan.js');
+  assert(html.includes('const CHARM_SCALE = CharmNestNestPlan.CHARM_SCALE;'));
+  assert(html.includes('const CAREFUL_ANGLES = CharmNestNestPlan.CAREFUL_ANGLES;'));
+  assert.equal(FC.CHARM_SCALE, plan.CHARM_SCALE);
+  assert.deepEqual(FC.CAREFUL_ANGLES, plan.CAREFUL_ANGLES);
 });
 check('4e buildJob in node with a node host: no page, no navigator needed', () => {
   const items = [{ id: 'p1', w: 4, h: 4, scale: 1, bits: new Uint8Array(16), areaPt2: 4, order: '1', orderDate: 9, pinned: { cxPt: 1, cyPt: 2, angle: 0 } }];

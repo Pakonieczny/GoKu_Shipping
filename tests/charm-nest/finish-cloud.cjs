@@ -171,7 +171,7 @@ const nestCalls = (X, id) => X.calls.filter(b => b.op === 'nestStart' && b.sheet
   const viewer = fs.readFileSync(path.join(root, 'charm-nest-viewer.js'), 'utf8'), sheetwin = fs.readFileSync(path.join(root, 'charm-nest-sheetwin.js'), 'utf8'), html = fs.readFileSync(path.join(root, 'charm-nest-1.html'), 'utf8');
   const cutFrom = (src, from, to) => { const a = src.indexOf(from), b = src.indexOf(to, a + from.length); if (a < 0 || b < 0) throw new Error('missing ' + from); return src.slice(a, b); };
   const mcBlock = cutFrom(sheetwin, '  const MCF = new Map(), MCF_TRIED = new Map();', '  setInterval(() => tryDo(mcFilesResume), 10000);');
-  const standalone = cutFrom(sheetwin, '  async function mcWriteStandalone(sh, st, paint) {', '  /** ARTUNCUT');
+  const standalone = cutFrom(sheetwin, '  async function mcWriteStandalone(sh, st, paint) {', '  async function mcToggle(o0)');
   const wap = cutFrom(html, 'function writeAsPlaced(sh) {', '/* A big batch goes onto a sheet a few orders at a time');
   async function page(o) {
     const cloud = { calls: [], owedReads: 0 };

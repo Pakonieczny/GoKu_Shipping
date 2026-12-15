@@ -21,6 +21,10 @@
 const FINISH = "Charm_Nest_Finish", SHEETS = "Charm_Nest_Sheets", CARRIER = "Charm_Nest_Run_Carrier", JOBS = "Charm_Nest_Jobs";
 const PoolPieces = require("../../charm-nest-pool-pieces.js");   // (SRCLIST: carrySources, the design files of pieces that move go with them)
 
+// A stale nest finished without a usable layout. The writer can use the saved
+// placements, but must still wait for a queued or running replacement job.
+const nestEnded = status => ["done", "error", "stopped", "superseded", "stale"].includes(status);
+
 function install(L) {
   const { OPS, NO_GEN_BUMP, SANDBOXED, db, col, FV, fenceTx, revTouch, driveDoc, driveModeOf, marked, fenced, prefix, str, num, isId } = L;
   if (SANDBOXED && SANDBOXED.add) SANDBOXED.add(FINISH);
@@ -93,10 +97,11 @@ function install(L) {
         if (num(s.laserDoneAt) > 0) return { error: `${label(s)} has been cut on the laser: its files are not written again`, status: 409, refused: "cut" };
         // (one heavy task a sheet at a time: a nest of it still running that is not the one this job writes)
         const nj = s.nestJob && typeof s.nestJob === "object" ? s.nestJob : null, njId = nj ? str(nj.jobId || nj.id, 120) : "";
+        // For a stale summary, still read the job in case a replacement is active.
         if (njId && njId !== str(b.nestJobId, 120) && !nj.endedAt && !nj.done && !["done", "error", "stopped", "superseded"].includes(String(nj.state || nj.status || ""))) {
           const js = await tx.get(db.collection(JOBS).doc(njId)), j = js.exists ? js.data() || {} : null;
           // (SAVEFIRST: a nest that only stands queued holds no save of the one that ended: it starts after it, _charmNestNest.js unsaved)
-          if (j && !(str(b.nestJobId, 120) && String(j.status || j.state || "") === "queued") && !["done", "error", "stopped", "superseded"].includes(String(j.status || j.state || ""))) return { error: `${label(s)} is being nested: its files wait for the nest`, status: 409, busy: "nesting" };
+          if (j && !(str(b.nestJobId, 120) && String(j.status || j.state || "") === "queued") && !nestEnded(String(j.status || j.state || ""))) return { error: `${label(s)} is being nested: its files wait for the nest`, status: 409, busy: "nesting" };
         }
         const owed = num(s.filesOwed) > 0 ? num(s.filesOwed) : now;
         tx.set(sref, { filesJob: { jobId, at: now }, filesOwed: owed, updatedAt: FV.serverTimestamp() }, { merge: true });
@@ -238,4 +243,4 @@ async function startWriter(db, sheetId, w) {
   } catch (e) { console.warn("[finish] not started at once:", sheetId, e && e.message); }
 }
 
-module.exports = { install, kickWriter, startWriter, FINISH };
+module.exports = { install, kickWriter, startWriter, nestEnded, FINISH };

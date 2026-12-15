@@ -70,8 +70,30 @@
   const pressedNow=()=>lastPress&&Date.now()-lastPress.at<2500&&lastPress.el&&lastPress.el.isConnected?lastPress.el:null;
   const fileSize=n=>n>=1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB';
   const get=id=>CN.api('charmNestLibrary',{op:'getSheet',id},{label:'Preparing export'}).then(r=>{if(!r.sheet)throw new Error('Sheet not found: '+id);return r.sheet;});
+  // A manual edit saves the layout first. Never combine it with yesterday's
+  // drawing, even when the moved piece has no engraving to trigger parentScale.
+  const pendingDrawing=s=>!s.laserDoneAt && (+s.filesOwed>0 || +s.artOwed>0 || !!s.filesJob);
+  async function readySheet(id,report){
+    let sheet=await get(id);
+    if(!pendingDrawing(sheet))return sheet;
+    const name=sheet.fileBase||id;
+    report('get',0,'Waiting for the updated drawing');
+    const viewer=window.CNViewer;
+    if(!sheet.filesJob && viewer && typeof viewer.filesGate==='function'){
+      // Reawaken a previously stalled request on this download only. An active writer
+      // owns its revision until it finishes. Do not change its outstanding timestamp.
+      const asked=await viewer.filesGate(sheet,{reason:'download after layout changes',again:Date.now()-Math.max(+sheet.filesOwed||0,+sheet.artOwed||0)>60000});
+      if(asked===false)throw new Error(name+' could not start its drawing update. Check the sheet and try again.');
+    }
+    for(const delay of [2000,3000,5000,7000,10000]){
+      await new Promise(resolve=>setTimeout(resolve,delay));
+      sheet=await get(id);
+      if(!pendingDrawing(sheet))return sheet;
+    }
+    throw new Error(name+' still needs its updated drawing. Download again once it is saved.');
+  }
   const bytes=output=>CharmNestAssets.bytes(output);
-  const revision=sheet=>JSON.stringify({updatedAt:sheet.updatedAt,rosePlanHash:sheet.rosePlanHash,front:sheet.outputs?.ai,poolIds:sheet.poolIds,placements:sheet.placements,backs:(sheet.backPool||[]).map(b=>[b.poolId,b.approvedAt,b.outputs?.ai?.url])});
+  const revision=sheet=>JSON.stringify({updatedAt:sheet.updatedAt,pending:pendingDrawing(sheet),layoutRev:sheet.layoutRev,contentRev:sheet.contentRev,rosePlanHash:sheet.rosePlanHash,front:sheet.outputs?.ai,poolIds:sheet.poolIds,placements:sheet.placements,backs:(sheet.backPool||[]).map(b=>[b.poolId,b.approvedAt,b.outputs?.ai?.url])});
   // (front + back engraving, 11 Oct 2026: the sheet's flat list holds the records of both faces; a front record says face:"front", a back says nothing)
   const isFront=r=>!!r&&r.face==='front';
   /* BACKSMISSING (Paul, 16 Nov 2026: a downloaded DXF "does not save some of the back engraving that was already approved on the sheet"). A download holds the sheet's saved drawing and the engraving
@@ -160,7 +182,7 @@
         const id=live.sheetId||live.recalled?.id;
         const hasLocal = live.outputs?.ai instanceof Uint8Array;
         reportFor(0)('get',0,'Reading the sheet');
-        const saved=id && (!hasLocal || live.cloud || live.recalled)?await get(id):null;
+        const saved=id && (!hasLocal || live.cloud || live.recalled)?await readySheet(id,reportFor(0)):null;
         const sheet=saved || (hasLocal?{...live,id,poolIds:undefined,backPool:window.Engrave?Engrave.sheetBacks(live):live.backPool}:null);
         if(!sheet)throw new Error('Nest this sheet before downloading it.');
         sheetMeta(0,sheet);
@@ -170,7 +192,7 @@
         let i=0;
         for(const id of [...new Set(ids)]) {
           reportFor(i)('get',0,n>1?'Reading sheet '+(i+1)+' of '+n:'Reading the sheet');
-          const sheet=await get(id),rev=revision(sheet);sheetMeta(i,sheet);files.push(await build(sheet,format,reportFor(i)));
+          const sheet=await readySheet(id,reportFor(i)),rev=revision(sheet);sheetMeta(i,sheet);files.push(await build(sheet,format,reportFor(i)));
           reportFor(i)('check',0,'Checking nobody changed the sheet meanwhile');
           if(revision(await get(id))!==rev)throw new Error('A selected sheet changed during export. Please download again.');
           i++;

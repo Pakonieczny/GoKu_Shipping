@@ -116,5 +116,24 @@ const s8 = (id, n) => ({ job: { jobId: 'fin-' + id + '-' + n, step: 'S8', steps:
     X.task.want = { reason: 'nest', retake: true, nestJobId: 'nest-jamdraft', at }; X.task.lastDone = { nestJobId: 'nest-jamdraft', at: Date.now() }; X.task.job = null; let w = null; try { w = await Finish.STEP.S0(X); } catch (e) { w = e.kind; }
     ok('4 · a retake already answered is spent', w === 'skipped' || w === 'S1' && !(X.nest), { w, nest: X.nest });
   }
+  // A released sheet can be edited after its last nest became stale.
+  // Both an explicit request and an owed-files retry must use the saved layout.
+  for (const [i, [summary, status, named, expected]] of [
+    ['stale','stale',false,'S1'], ['stale','stale',true,'S1'], ['running','stale',false,'S1'],
+    ['stale','running',false,'waiting'], ['queued','queued',false,'waiting'],
+    ['running','running',true,'waiting'], ['running','unknown',false,'waiting']
+  ].entries()) {
+    const id = 'retry' + i, jobId = 'nest-' + id;
+    const rec = seedSheet(id, { placed:['81_1'], rec:{ draft:false, releaseFull:true, setId:'set-y', filesOwed:T0,
+      outputs:{...OUT,report:{path:id+'.json'}}, nestJob:{id:jobId,status:summary} } });
+    await F.bucket.file(id+'.json').save(Buffer.from(JSON.stringify({placements:[{...rec.placements[0],scale:0.97096}]})));
+    nestDoc(jobId,rec,{ job:{status,state:status}, more:[pl('82_1',200)] });
+    const X = writerX(id,{want:{reason:'owed',nestJobId:named?jobId:null,at:T0}});
+    let result;
+    try { result = await Finish.STEP.S0(X); } catch(e) { if(e.kind!=='waiting')throw e; result=e.kind; }
+    ok('5 · '+summary+'/'+status+' '+(named?'named':'owed')+' → '+expected,result===expected,result);
+    if(expected==='S1')ok('5 · stale results ignored, current drawing claimed',!X.nest && !!sheetNow(id).filesJob && !X.task.job.nestJobId);
+    else ok('5 · active job still holds the sheet',!sheetNow(id).filesJob);
+  }
   console.log(failed ? `FAIL no-block: ${failed}` : 'PASS no-block'); process.exit(failed ? 1 : 0);
 })().catch(e => { console.log('FAIL no-block: ' + ((e && e.stack) || e)); process.exit(1); });

@@ -41,5 +41,23 @@ require('../../charm-nest-export-ui.js');
  const dxfZip=await JSZip.loadAsync(downloads.at(-1).data);
  assert.match(await dxfZip.file('same-name.dxf').async('string'),/ENDSEC/);
  assert.match(await dxfZip.file('two_same-name.dxf').async('string'),/EOF/);
+ // Pending drawings, including unengraved pieces, must never reach the file reader.
+ const delay=global.setTimeout, before=downloads.length, readBefore=reads.length;
+ let asked=0, polls=0;
+ global.CNViewer={filesGate:async(s,o)=>{asked++;assert.equal(s.id,'one');assert.equal(o.again,true);return true;}};
+ global.setTimeout=(f,ms,...args)=>delay(f,ms>=2000?0:ms,...args);
+ try{
+   CN.api=async()=>({sheet:{...sheet,filesOwed:1}});
+   await ProductionExports.run(['one'],'ai');
+   assert.equal(downloads.length,before);assert.equal(asked,1);assert.equal(reads.length,readBefore);
+   assert(notices.some(t=>t.includes('updated drawing')));
+   CN.api=async()=>({sheet:++polls===1?{...sheet,filesJob:{jobId:'active'}}:sheet});
+   await ProductionExports.live({...sheet,sheetId:'one',cloud:true},'dxf');
+   assert.equal(asked,1,'active writer left untouched');assert.equal(downloads.length,before+1);
+   polls=0;
+   CN.api=async()=>({sheet:++polls===1?sheet:{...sheet,artOwed:1}});
+   await ProductionExports.run(['one'],'ai');
+   assert.equal(downloads.length,before+1,'new edit during export prevents the download');
+ }finally{global.setTimeout=delay;delete global.CNViewer;}
  console.log('Export download flow OK: saved URLs, single DXF, deduplicated ZIP, offline local AI, concurrent-edit protection');
 })().catch(e=>{console.error(e);process.exitCode=1;});

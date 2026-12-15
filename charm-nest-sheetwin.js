@@ -5945,8 +5945,23 @@ dialog.sheetWin.swBack::backdrop{animation:swFadeOut .44s ease .04s both}
   // (CUSTOMPOOL, Paul 28 Oct 2026: "the sanctity of the designed charm. It's exact dimensions": a custom design sent to the sheet at its exact size is moved and turned here, never resized; the words say why)
   const frozenWhy = c => (window.CharmNestCustomPool && typeof CharmNestCustomPool.sizeWhy === "function" ? CharmNestCustomPool.sizeWhy(c) : "");
   const normDeg = a => { const v = (((+a || 0) % 360) + 360) % 360; return Math.round(v * 1000) / 1000 % 360; };
-  const clampSize = v => Math.max(MC_MIN, Math.min(MC_MAX, Math.round((+v || 1) * 100) / 100));
-  const mcChanged = (a, b) => !a || !b || Math.abs(a.cxPt - b.cxPt) > 1e-3 || Math.abs(a.cyPt - b.cyPt) > 1e-3 || Math.abs(normDeg(a.angle) - normDeg(b.angle)) > 1e-3 || Math.abs((a.size || 1) - (b.size || 1)) > 1e-4;
+  // Only a resize gesture snaps to whole percentages. Automatic clearance
+  // adjustments can be fractional and may exist only on the saved placement.
+  const boundSize = v => Math.max(MC_MIN, Math.min(MC_MAX, +v || 1));
+  const clampSize = v => boundSize(Math.round((+v || 1) * 100) / 100);
+  function mcPlacedSize(c, p) {
+    if (c && (c.frozen || frozenWhy(c))) return 1;
+    const size = sizeOf(c), scale = +(p && p.scale);
+    if (!scale || scale === scaleOf(size)) return size;
+    const ratio = scale / drawScale();
+    return ratio >= MC_MIN && ratio <= MC_MAX ? ratio : size;
+  }
+  function mcPlacedScale(c, p, size) {
+    if (c && (c.frozen || frozenWhy(c))) return 1;
+    return p && +p.scale > 0 && size === mcPlacedSize(c, p) ? +p.scale : scaleOf(size);
+  }
+  const mcPercent = size => +(size * 100).toFixed(2);
+  const mcChanged = (a, b) => !a || !b || Math.abs(a.cxPt - b.cxPt) > 1e-3 || Math.abs(a.cyPt - b.cyPt) > 1e-3 || Math.abs(normDeg(a.angle) - normDeg(b.angle)) > 1e-3 || Math.abs((a.size || 1) - (b.size || 1)) > 1e-8;
   // (MCLIBRARY, Paul 9 Nov 2026: Manual Control on any 10K / 14K sheet not cut on the laser, from ANY screen: the run's own live sheet where this sorter holds it, else the sheet loaded from
   //  its saved record (mcStandalone), so a sheet opened from the Library, on a station without its run, after the run closed, or recalled onto the cards, is moved by hand all the same)
   const mcLive = () => (W.id ? mcHeld(W.id) || mcStandalone() : null);   // (SHEETLIVE: mcHeld, the carrier's own page; in cloud mode the one copy's record and the window's pieces)
@@ -6084,7 +6099,7 @@ dialog.sheetWin.swBack::backdrop{animation:swFadeOut .44s ease .04s both}
     const B = G && G.band; if (!B || !c) return "";
     const s = B.shapes.get(c.id), f = B.from.get(c.id), p = B.sh.placements.find(z => z.id === c.id);
     if (!s || !f || !p) return "This charm is not one its sheet's green line was drawn for, so it stays where it is.";
-    const size = q.size == null ? sizeOf(c) : +q.size, scale = Math.abs(size - sizeOf(c)) < 1e-9 ? +p.scale || 1 : frozenWhy(c) ? 1 : scaleOf(size);
+    const size = q.size == null ? mcPlacedSize(c, p) : +q.size, scale = mcPlacedScale(c, p, size);
     const r = CharmNestRose.inside([CharmNestRose.moved(s, f, { cxPt: +q.cxPt, cyPt: +q.cyPt, angle: +q.angle || 0, scale })], B.cut, B.prior, B.allowanceMm);
     return r.past.length ? `No room there: it would cross this sheet's green line. The line stays where it was drawn, so its charms stay ${B.cut.axis === "y" ? "above" : "to the left of"} it.` : "";
   }
@@ -6092,7 +6107,7 @@ dialog.sheetWin.swBack::backdrop{animation:swFadeOut .44s ease .04s both}
   function mcPoseOf(sh, id, poses) {
     if (poses && poses.has(id)) return poses.get(id);
     const p = sh.placements.find(q => q.id === id); if (!p) return null;
-    return { cxPt: +p.cxPt, cyPt: +p.cyPt, angle: normDeg(p.angle), size: sizeOf(sh.charms.find(q => q.id === id)) };
+    return { cxPt: +p.cxPt, cyPt: +p.cyPt, angle: normDeg(p.angle), size: mcPlacedSize(sh.charms.find(q => q.id === id), p) };
   }
   /** The sheet as the nest sees it, every placed charm but `exceptId` stamped where it stands (kept for the same layout: the cross-sheet drag asks often). */
   function mcGrid(sh, exceptId, poses) {
@@ -6153,7 +6168,7 @@ dialog.sheetWin.swBack::backdrop{animation:swFadeOut .44s ease .04s both}
    *  (the drag asks it so, at most every 90 ms). */
   function mcCheck(G, c, pose, snapPt, full) {
     if (!c || !c.bits || !c.w) return { ok: false, why: "drawing", reason: "This charm's drawing is not loaded here, so it cannot be checked." };
-    const angle = normDeg(pose.angle), size = clampSize(pose.size == null ? 1 : pose.size);
+    const angle = normDeg(pose.angle), size = boundSize(pose.size);
     const v = mcVariant(c, angle, size, G.clearancePt); if (!v) return { ok: false, why: "drawing", reason: "This charm's outline could not be measured." };
     const x0 = Math.round(pose.cxPt * 2 - v.solid.cx), y0 = Math.round(pose.cyPt * 2 - v.solid.cy);
     if (![x0, y0].every(Number.isFinite)) return { ok: false, why: "pose", reason: "That position is not on the sheet." };
@@ -6196,7 +6211,7 @@ dialog.sheetWin.swBack::backdrop{animation:swFadeOut .44s ease .04s both}
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (b[y * w + x] && Sv.boxInCorner(tris, (x0 + x) / 2, (y0 + y) / 2, (x0 + x + 1) / 2, (y0 + y + 1) / 2, 0)) return true;
     return !!(G.edge.cornersBlock && G.edge.cornersBlock(v.fine.pm, x0, y0));   // (an eroded mask clear of it, its whole outline not)
   }
-  const mcAsPut = q => ({ cxPt: +(+q.cxPt).toFixed(3), cyPt: +(+q.cyPt).toFixed(3), angle: normDeg(q.angle), size: clampSize(q.size == null ? 1 : q.size) });
+  const mcAsPut = q => ({ cxPt: +(+q.cxPt).toFixed(3), cyPt: +(+q.cyPt).toFixed(3), angle: normDeg(q.angle), size: boundSize(q.size) });
   const mcFlagged = t => /^Verification flagged/.test(String(t || ""));
   const mcFlagOnly = sh => !!sh && mcFlagged(sh.problem) && (!sh.runHold || mcFlagged(sh.runHold));
   const mcClashWords = reason => { const t = String(reason || "").replace(/^No room there: /, "").replace(/\.$/, "") || "it overlaps another charm"; return t.replace(/^it would (\w+)/, (m, v) => "it " + (v === "run" ? "runs" : v === "go" ? "goes" : v + "s")); };
@@ -6369,12 +6384,12 @@ dialog.sheetWin.swBack::backdrop{animation:swFadeOut .44s ease .04s both}
   function mcSizePaint(t) {
     const n = W.el && W.el.mcSize; if (!n) return;
     const x = MC.sel, dr = MC.drag, q = t && x ? (dr && dr.moved && dr.show) || mcDraftOf(x) : null, size = q ? +q.size || 1 : 1;
-    if (!q || (Math.abs(size - 1) < 0.005 && !(dr && dr.moved && dr.mode === "size"))) { if (!n.hidden) n.hidden = true; return; }
+    if (!q || (mcPercent(size) === 100 && !(dr && dr.moved && dr.mode === "size"))) { if (!n.hidden) n.hidden = true; return; }
     // (MCINSTANT: where it goes is read before anything in it changes, so a frame lays the window out once)
     const fast = !n.hidden && n._host && n._host.isConnected, hr0 = fast ? n._host.getBoundingClientRect() : null;
-    const pct = Math.round((size - 1) * 100), txt = pct === 0 ? "100%" : (pct > 0 ? "+" : "\u2212") + Math.abs(pct) + "%", v = n.querySelector("[data-mcsz=v]"), r = n.querySelector("[data-mcsz=reset]");
+    const pct = +((size - 1) * 100).toFixed(2), txt = pct === 0 ? "100%" : (pct > 0 ? "+" : "\u2212") + Math.abs(pct) + "%", v = n.querySelector("[data-mcsz=v]"), r = n.querySelector("[data-mcsz=reset]");
     if (v.textContent !== txt) v.textContent = txt;
-    const title = `${Math.round(size * 100)}% of its original size`; if (n.title !== title) n.title = title;
+    const title = `${mcPercent(size)}% of its original size`; if (n.title !== title) n.title = title;
     if (r.hidden !== (pct === 0)) r.hidden = pct === 0;
     if (!r._wired) { r._wired = true; r.onpointerdown = e => e.stopPropagation(); r.onclick = e => { e.stopPropagation(); mcOriginalSize(); }; }
     if (n.hidden) n.hidden = false;
@@ -6444,7 +6459,7 @@ dialog.sheetWin.swBack::backdrop{animation:swFadeOut .44s ease .04s both}
     if (text) toast(text, tone === "bad" ? "bad" : "", tone === "bad" ? 4200 : 2200);
   }
   const NO_MC_BAR = true;   // (NOMCBAR, Paul 19 Oct 2026)
-  const mcDraftOf = x => MC.edits.get(x.id) || MC.from.get(x.id) || { cxPt: x.p.cxPt, cyPt: x.p.cyPt, angle: normDeg(x.p.angle), size: 1 };
+  const mcDraftOf = x => MC.edits.get(x.id) || MC.from.get(x.id) || { cxPt: x.p.cxPt, cyPt: x.p.cyPt, angle: normDeg(x.p.angle), size: mcPlacedSize(x.c, x.p) };
   const movedCount = () => [...MC.edits].filter(([id, q]) => mcChanged(MC.from.get(id), q)).length;
   function mcRender() {
     const bar = W.el && W.el.mcBar; if (!bar) return;
@@ -6452,7 +6467,7 @@ dialog.sheetWin.swBack::backdrop{animation:swFadeOut .44s ease .04s both}
     if (!MC.on || NO_MC_BAR) { bar.hidden = true; bar.innerHTML = ""; return; }
     const x = MC.sel, q = x && (MC.drag && MC.drag.show || mcDraftOf(x)), n = movedCount();
     const hint = x ? "Drag to move · round handle turns (15°, Shift: free) · a corner resizes (80–120%)" : n ? "Press Manual Control again when you are done" : "Press a charm to move, turn or resize it";
-    bar.innerHTML = `<span class="t"><b>${esc(x ? x.rid || x.name || "Charm" : "Manual Control")}</b><small>${x ? `<span data-mc="deg">${fmtDeg(q.angle)}</span> · <span data-mc="pct">${Math.round(q.size * 100)}%</span>` : `${n ? `${n} charm${n === 1 ? "" : "s"} moved` : "Nothing moved yet"}`}</small></span>` +
+    bar.innerHTML = `<span class="t"><b>${esc(x ? x.rid || x.name || "Charm" : "Manual Control")}</b><small>${x ? `<span data-mc="deg">${fmtDeg(q.angle)}</span> · <span data-mc="pct">${mcPercent(q.size)}%</span>` : `${n ? `${n} charm${n === 1 ? "" : "s"} moved` : "Nothing moved yet"}`}</small></span>` +
       `<span class="k${MC.tone === "bad" ? " bad" : MC.tone === "ok" ? " ok" : ""}" data-mc="k">${esc(MC.msg || hint)}</span>` +
       (x && mcChanged(MC.from.get(x.id), mcDraftOf(x)) ? `<button type="button" class="btn ghost xs" data-mc="back" title="Put this charm back where it stood when Manual Control was turned on">Put back</button>` : "");
     bar.hidden = false;
@@ -6460,7 +6475,7 @@ dialog.sheetWin.swBack::backdrop{animation:swFadeOut .44s ease .04s both}
   }
   function mcReadout(q) {
     const bar = W.el.mcBar, d = bar && bar.querySelector("[data-mc=deg]"), p = bar && bar.querySelector("[data-mc=pct]");
-    if (d) d.textContent = fmtDeg(q.angle); if (p) p.textContent = Math.round(q.size * 100) + "%";
+    if (d) d.textContent = fmtDeg(q.angle); if (p) p.textContent = mcPercent(q.size) + "%";
   }
   const mcNotify = () => { const e = { on: MC.on, sheetId: MC.id, sheet: MC.sh }; for (const fn of [...MC.subs]) tryDo(() => fn(e)); };
   const mcClaim = (id, release) => api("charmNestLibrary", Object.assign({ op: "manualClaim", id, tab: MC_TAB, by: whoAmI() || "" }, release ? { release: true } : {}), { quiet: true, timeoutMs: 12000 });
@@ -6907,7 +6922,7 @@ dialog.sheetWin.swBack::backdrop{animation:swFadeOut .44s ease .04s both}
     tryDo(() => mcRecolour(null));   // (MCFREE)
     mcRender();
   }
-  function mcShow(x, q) { x.p = Object.assign({}, x.p, { cxPt: q.cxPt, cyPt: q.cyPt, angle: q.angle, scale: frozenWhy(x.c) ? 1 : scaleOf(q.size) }); }   // (CUSTOMPOOL: drawn at the 100 % it is written at)
+  function mcShow(x, q) { x.p = Object.assign({}, x.p, { cxPt: q.cxPt, cyPt: q.cyPt, angle: q.angle, scale: mcPlacedScale(x.c, x.p, q.size) }); }   // (CUSTOMPOOL: drawn at the 100 % it is written at)
   function mcSelect(x) {
     if (MC.sel === x) return;
     cancelAnimationFrame(MC.spring); MC.spring = 0; MC.springBad = false;
@@ -7066,7 +7081,7 @@ dialog.sheetWin.swBack::backdrop{animation:swFadeOut .44s ease .04s both}
     if (!x.c || !x.c.bits || !x.c.w) return mcApply(x, q, false);   // (a drawing not loaded here is checked, and refused, as before)
     if (MC.keyRun && MC.keyRun.x !== x) mcNudgeRest(MC.keyRun.x);   // (another charm's run of arrows: its check first)
     const run = MC.keyRun && MC.keyRun.x === x ? MC.keyRun : (MC.keyRun = { x, from: mcDraftOf(x), t: 0 });
-    const p = { cxPt: +q.cxPt, cyPt: +q.cyPt, angle: normDeg(q.angle), size: clampSize(q.size == null ? 1 : q.size) };   // (exact, as THE check keeps a pose that passes: a 0.05 mm step is one)
+    const p = { cxPt: +q.cxPt, cyPt: +q.cyPt, angle: normDeg(q.angle), size: boundSize(q.size) };   // (exact, as THE check keeps a pose that passes: a 0.05 mm step is one)
     if (mcChanged(MC.from.get(x.id), p)) MC.edits.set(x.id, p); else MC.edits.delete(x.id);
     mcDraftSave();
     MC.valid = p; mcShow(x, p); mcPaintSoon();   // (MCINSTANT, 28 Oct 2026: drawn once a frame, however fast the key repeats: a held key never queues paints)
@@ -7353,9 +7368,10 @@ dialog.sheetWin.swBack::backdrop{animation:swFadeOut .44s ease .04s both}
         const c = sh.charms.find(z => z.id === id), p = sh.placements.find(z => z.id === id), v = mcVariant(c, q.angle, q.size, clr);
         undo.push({ p, was: Object.assign({}, p), c, pinned: c.pinned, arrivalPin: c.arrivalPin, manual: c.manual });
         base[id] = { cxPt: +p.cxPt, cyPt: +p.cyPt, angle: normDeg(p.angle), scale: +p.scale || 1 };
-        Object.assign(p, { cxPt: q.cxPt, cyPt: q.cyPt, angle: q.angle, scale: frozenWhy(c) ? 1 : scaleOf(q.size) }, v ? { wPt: v.solid.w / 2, hPt: v.solid.h / 2 } : {});   // (CUSTOMPOOL: written at 100 %)
+        Object.assign(p, { cxPt: q.cxPt, cyPt: q.cyPt, angle: q.angle, scale: mcPlacedScale(c, p, q.size) }, v ? { wPt: v.solid.w / 2, hPt: v.solid.h / 2 } : {});   // (CUSTOMPOOL: written at 100 %)
         c.pinned = Object.assign({ cxPt: q.cxPt, cyPt: q.cyPt, angle: q.angle }, q.size !== 1 ? { size: q.size } : {}); delete c.arrivalPin;
-        c.manual = Object.assign({ by: who, at }, q.size !== 1 ? { size: q.size } : {});
+        c.manual = Object.assign({ by: who, at }, q.size !== 1 ? { size: q.size } : {},
+          c.manual && c.manual.fit === "inplace" && +c.manual.size === q.size ? { fit: "inplace" } : {});
         poses[id] = Object.assign({ cxPt: p.cxPt, cyPt: p.cyPt, angle: p.angle, scale: p.scale }, v ? { wPt: p.wPt, hPt: p.hPt } : {});
         pins[id] = { pinned: c.pinned, manual: c.manual };
       }
@@ -7450,7 +7466,7 @@ dialog.sheetWin.swBack::backdrop{animation:swFadeOut .44s ease .04s both}
       if (!pose || !Number.isFinite(+pose.cxPt) || !Number.isFinite(+pose.cyPt)) return { ok: false, why: "pose", reason: "No position was given." };
       if (pose.size != null && !(+pose.size >= MC_MIN && +pose.size <= MC_MAX)) return { ok: false, why: "size", reason: "A charm can be sized from 80% to 120% of its design size." };
       if (pose.size != null && Math.abs(+pose.size - 1) > 1e-9 && frozenWhy(c)) return { ok: false, why: "size", reason: frozenWhy(c) };   // (CUSTOMPOOL)
-      const r = mcCheck(mcGrid(sh, c.id, MC.on && MC.sh === sh ? MC.edits : null), c, { cxPt: +pose.cxPt, cyPt: +pose.cyPt, angle: +pose.angle || 0, size: pose.size == null ? sizeOf(c) : +pose.size }, +opts.snapPt || 0, true);
+      const r = mcCheck(mcGrid(sh, c.id, MC.on && MC.sh === sh ? MC.edits : null), c, { cxPt: +pose.cxPt, cyPt: +pose.cyPt, angle: +pose.angle || 0, size: pose.size == null ? mcPlacedSize(c, sh.placements.find(p => p.id === c.id)) : +pose.size }, +opts.snapPt || 0, true);
       return Object.assign({ ok: r.ok, why: r.why, reason: r.reason }, r.ok && r.pose ? { pose: r.pose } : {});
     },
     /* INPLACE (Paul, 20 Oct 2026: a replaced charm goes into the spot the old one left, "if the new updated charm does not fit into the spot of the previously removed charm/charms then leave that

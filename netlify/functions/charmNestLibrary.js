@@ -1614,7 +1614,8 @@ async function op_sheetLayoutPatch(b) {
       Object.assign(p, { cxPt: +q.cxPt, cyPt: +q.cyPt, angle: +q.angle || 0 }, q.scale != null ? { scale: +q.scale } : {}, Number.isFinite(+q.wPt) && +q.wPt > 0 ? { wPt: +q.wPt } : {}, Number.isFinite(+q.hPt) && +q.hPt > 0 ? { hPt: +q.hPt } : {});
       const c = charms.find(z => z && z.id === id), pin = pins[id] && typeof pins[id] === "object" ? pins[id] : null;
       if (pin && pin.pinned && typeof pin.pinned === "object") { c.pinned = { cxPt: +pin.pinned.cxPt, cyPt: +pin.pinned.cyPt, angle: +pin.pinned.angle || 0, ...(Number.isFinite(+pin.pinned.size) && +pin.pinned.size !== 1 ? { size: +pin.pinned.size } : {}) }; delete c.arrivalPin; }
-      if (pin && pin.manual && typeof pin.manual === "object") c.manual = { by: str(pin.manual.by, 80) || by, at: num(pin.manual.at) || now, ...(Number.isFinite(+pin.manual.size) && +pin.manual.size !== 1 ? { size: +pin.manual.size } : {}) };
+      if (pin && pin.manual && typeof pin.manual === "object") c.manual = { by: str(pin.manual.by, 80) || by, at: num(pin.manual.at) || now, ...(Number.isFinite(+pin.manual.size) && +pin.manual.size !== 1 ? { size: +pin.manual.size } : {}),
+        ...(c.manual && c.manual.fit === "inplace" && +c.manual.size === +pin.manual.size ? { fit: "inplace" } : {}) };
     }
     if (band) {
       const past = protection.pastLine(band, placements, ids);

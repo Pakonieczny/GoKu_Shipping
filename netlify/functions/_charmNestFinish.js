@@ -39,6 +39,7 @@
 const crypto = require("crypto");
 const zlib = require("zlib");
 const Lease = require("./_charmNestLease");
+const { nestEnded } = require("./_charmNestFinishOps");
 
 const FINISH = "Charm_Nest_Finish", SHEETS = "Charm_Nest_Sheets", SETS = "Charm_Nest_Sets", JOBS = "Charm_Nest_Jobs", OPEN = "Charm_Nest_Open", CARRIER = "Charm_Nest_Run_Carrier";
 const BUDGET_MS = 12 * 60000, TAIL_MS = 90000, RENEW_MS = 20000, WORK = "charmnest/_work/finish";
@@ -202,7 +203,7 @@ STEP.S0 = async X => {
     const frontLost = !!report && !(num(report.frontInSheet) >= 1) && (rec.placements || []).some(p => p && /~ae[0-9a-z]+$/.test(String(p.hash || "")));
     // (RGHAND, 27 Nov 2026: a Rose Gold sheet whose cut is recorded may have a charm resized by hand where it stands: its size is a change of its files too, read where its files say a size)
     const sized = new Map(((report && report.placements) || []).filter(p => p && p.id != null && p.scale != null && Number.isFinite(+p.scale)).map(p => [String(p.id), +p.scale]));
-    const resized = (rec.placements || []).some(p => p && p.id != null && sized.has(String(p.id)) && Math.abs((+p.scale || 1) - sized.get(String(p.id))) > 1e-4);
+    const resized = (rec.placements || []).some(p => p && p.id != null && sized.has(String(p.id)) && Math.abs((+p.scale || 1) - sized.get(String(p.id))) > 1e-5);
     return { report, changed: !report || art || redrawn || frontLost || resized || was.size !== now.size || [...now].some(k => !was.has(k)) };
   };
   const filesCurrent = async () => {
@@ -221,7 +222,7 @@ STEP.S0 = async X => {
   if (!rec.roseCutAt && want.nestJobId && (retake || !(task.lastDone && task.lastDone.nestJobId === String(want.nestJobId)))) {
     const js = await db.collection(JOBS).doc(String(want.nestJobId)).get(), j = js.exists ? js.data() || {} : null;
     const st = j ? String(j.status || j.state || "") : "";
-    if (j && st !== "done" && !["error", "stopped", "superseded"].includes(st)) throw new Stop("waiting", `the nest ${want.nestJobId} has not ended: its files wait for it`);
+    if (j && !nestEnded(st)) throw new Stop("waiting", `the nest ${want.nestJobId} has not ended: its files wait for it`);
     const result = j && st === "done" && (!retake || require("./_charmNestFinishLane").keepsLayout(rec, j)) ? j.result || j.best || null : null;
     if (result && Array.isArray(result.placements)) {
       const base = j.layoutRev != null ? num(j.layoutRev) : j.input && j.input.layoutRev != null ? num(j.input.layoutRev) : null;
