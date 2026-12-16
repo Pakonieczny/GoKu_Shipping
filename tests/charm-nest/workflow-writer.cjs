@@ -75,6 +75,10 @@ const prove=async(name,kind='gold',opts={})=>{
 (async()=>{
  for(const metal of ['gold','silver']){
   await prove(metal+' current',metal,{expected:'S8'});
+  // A crash after report.json and before preview.png must not promote the earlier picture.
+  for(const noNest of [true,false])await prove(metal+' interrupted thumbnail upload',metal,{
+   noNest,edit:(_p,_report,row)=>{row.saving=true;row.previewRev=2;}
+  });
   await prove(metal+' layout changed during shortcut',metal,{race:true,expected:'superseded'});
   await prove(metal+' layout changed during confirmation',metal,{race:true,noNest:true,expected:'superseded'});
   await prove(metal+' moved',metal,{edit:p=>p.cxPt+=5});

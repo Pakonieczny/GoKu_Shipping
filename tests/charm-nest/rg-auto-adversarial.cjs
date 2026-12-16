@@ -115,6 +115,18 @@ for(const draft of [false,true])test('automatic cut for '+(draft?'an associated 
   F.clock.advance(120000);await pass(w);await checkResult(w);
   assert.equal(w.calls.filter(b=>b.op==='roseRecordCut').length,1);
 });
+test('one required RG piece waits for the last SS member, then only that section joins the set',async()=>{
+  const w=setup({draft:true,one:true,incomplete:true});
+  await pass(w);
+  assert.equal(F.list(STOCK).length,0);
+  assert.ok(!read(SHEETS,rg).roseCutAt);
+  const ss=read(SHEETS,'11102');
+  seed(SHEETS,ss.id,{...ss,releaseFull:true});
+  F.clock.advance(120000);
+  await pass(w);await checkResult(w);
+  assert.equal(read(SHEETS,rg).placements.length,1);
+  assert.equal(w.calls.filter(c=>c.op==='roseRecordCut').length,1);
+});
 for(const flag of ['incomplete','missing','duplicate'])test(flag+' blocks cutting before physical reservation',async()=>{
   const w=setup({[flag]:true});await pass(w);
   assert.equal(F.list(STOCK).length,0);assert.ok(!read(SHEETS,rg).roseCutAt);

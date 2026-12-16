@@ -14812,7 +14812,7 @@ const LaserReview = window.LaserReview = (()=>{
   /* PICNOW (Paul, 24 Nov 2026, the Charm Editor test: the sheet's picture was made again in the cloud, the Library's card kept the old one: its link never changes and the browser keeps it a year): a sheet read with a
      newer picture shows it at once, under a link that carries the picture's own time */
   function picNow(s,id){try{const at=+s.previewAt || 0,url=s.preview || (s.outputs && s.outputs.preview && s.outputs.preview.url);if(!id || !at || !url)return;const row=((S.library && S.library.rows) || []).find(r=>r && r.id===id);if(row && +row.previewAt>at)return;if(row){row.previewAt=at;row.preview=url;}
-    const want=window.picUrl({preview:url,previewAt:at}),mine=window.CardNow && typeof window.CardNow.urlOf==='function'?window.CardNow.urlOf(id):'';let live=false;for(const img of document.querySelectorAll('img[data-sheet-preview]'))if(img.dataset.sheetPreview===String(id)){if(img.dataset.livePreview || mine){live=true;continue;}if(img.getAttribute('src')!==want)img.src=want;}   // (CARDNOW: a card this page draws from its newer record keeps that drawing: LIVEPV puts it on a card drawn anew)
+    const want=window.picUrl({preview:url,previewAt:at}),mine=window.CardNow && typeof window.CardNow.urlOf==='function'?window.CardNow.urlOf(id):'';let live=false;for(const img of document.querySelectorAll('img[data-sheet-preview]'))if(img.dataset.sheetPreview===String(id)){if(img.dataset.livePreview || mine){live=true;continue;}if(img.getAttribute('src')!==want && !(img.dataset.assetSource===want && img.getAttribute('src')?.startsWith('data:'))){delete img.dataset.assetSource;delete img.dataset.assetFailed;img.classList?.remove?.('assetFailed');img.src=want;}}   // (CARDNOW: a card this page draws from its newer record keeps that drawing: LIVEPV puts it on a card drawn anew)
     if(live)window.LivePreview?.tick?.();}catch(e){console.warn('sheet picture',e);}}   // (SHEETFRESH: a picture this page draws itself is looked at now: the cloud's newer one takes its place when this page's copy is behind, charm-nest-1.html LIVEPV)
   /* NEWERWINS (Paul, 27 Nov 2026: "I have also seen sheets update and reverse back to their previous incorrect state"): a record of a sheet replaces the one the Library holds only when it is at least
      as new (charm-nest-store.js newerOf: the record's counters, updatedAt, layoutRev, contentRev, previewRev, previewAt). Two reads can be out at once (the live read beside a person's own, the sheet
@@ -15141,7 +15141,7 @@ i.flowDot::before{content:"";position:absolute;inset:-7px}
   }
   /* The Library's list rows are the page's copy of the sheets for everything else that reads them (OrderPieces' libIndex, the shared-orders window, the readiness lines): a sheet the
      live read found different is changed in the row too (the placement fields only), and S.library.patchedAt says so, so no other reader keeps the older copy. */
-  const ROW_FIELDS=['poolIds','orders','charmCount','placedCount','rejectCount','density','freePt2','updatedAt','setId','setSeq','sheetIndex','draft','solidIncluded','laserDoneAt','laserDoneBy','roseCutAt','archived'];
+  const ROW_FIELDS=['previewAt','previewRev','layoutRev','contentRev','saving','poolIds','orders','charmCount','placedCount','rejectCount','density','freePt2','updatedAt','setId','setSeq','sheetIndex','draft','solidIncluded','laserDoneAt','laserDoneBy','roseCutAt','archived'];
   function patchRow(rec){
     const rows=S.library?.rows;if(!rows || !rec)return;
     // (SHEETLIVE: the list's row takes the row fields of the one copy's newest record, as below, into a NEW row object: a row is never changed in place, it may be what another list holds)
@@ -29875,7 +29875,10 @@ const CardNow = window.CardNow = (() => {
     const L = SL(); if (!L) return;
     let rec = L.get(id), e = E.get(id);
     if (!rec || rec.archived) { if (e) drop(id); return; }
-    if (!e && !behind(rec)) return;   // (its saved picture shows its layout)
+    // While files are being copied, draw an available full record immediately.
+    // A list-only view can wait for the existing completion event without an extra read.
+    if (!e && rec.saving && !isFull(rec)) return;
+    if (!e && !behind(rec) && !(rec.saving && isFull(rec) && rec.placements.length)) return;   // (its saved picture shows its layout)
     if (e && (e.rec === rec || e.tried === rec)) { if (e.rec === rec) show(id); return; }   // (drawn at this version; or this version could not be drawn: the next one is tried)
     const imgs = imgsOf(id); if (!imgs.length) { if (e) drop(id); return; }   // (its card is gone)
     if (!imgs.some(i => i.offsetParent)) return;   // (its card is not on screen: drawn when it is shown, LIVEPV's next look)
@@ -29965,10 +29968,10 @@ const CardNow = window.CardNow = (() => {
     id = sid(id); const L = SL(); if (!L || !id) return;
     const r = L.get(id), e = E.get(id);
     if (e) { if (e.url && e.rec && e.landed !== landed() && frontsOf(e.rec).length) { e.rec = null; e.tried = null; } if (e.rec !== r && e.tried !== r) look(id); return; }
-    if (behind(r)) look(id);
+    if (r?.saving ? isFull(r) && r.placements.length : behind(r)) look(id);
   }
   // (every newer record the one copy takes, from any read of this page: the Library's own, the sheet window's, a Nest card's)
-  const follow = () => { const L = window.CNSheetLive; if (off || !L || typeof L.subscribe !== "function") return; off = L.subscribe("*", ev => { if (!ev || !ev.id || ev.why === "order" || ev.why === "set") return; if (!ev.rec) { drop(ev.id); return; } if (E.has(sid(ev.id)) || behind(ev.rec)) look(ev.id); }); };
+  const follow = () => { const L = window.CNSheetLive; if (off || !L || typeof L.subscribe !== "function") return; off = L.subscribe("*", ev => { if (!ev || !ev.id || ev.why === "order" || ev.why === "set") return; if (!ev.rec) { drop(ev.id); return; } if (E.has(sid(ev.id)) || behind(ev.rec) || (ev.rec.saving && isFull(ev.rec))) look(ev.id); }); };
   follow();
   return { look, seen, urlOf, drop, state: () => Object.assign({ cards: E.size }, st), _entry: id => E.get(sid(id)) || null };
 })();
@@ -31721,7 +31724,7 @@ async function keepPictures() {
   pictureKeepAt = Date.now(); pictureKeepBusy = true; let n = 0;
   try {
     const ls = await api("charmNestLibrary", { op: "listSheets", limit: 200, runId: B.run.runId }, { quiet: true, all: "sheets" });
-    const stale = (ls.sheets || []).filter(x => x && x.id && !x.archived && x.preview && (x.previewRev != null ? (+x.layoutRev || 0) > +x.previewRev : (+x.updatedAt || 0) - (+x.previewAt || 0) > 180000));
+    const stale = (ls.sheets || []).filter(x => x && x.id && !x.archived && !x.saving && x.preview && (x.previewRev != null ? (+x.layoutRev || 0) > +x.previewRev : (+x.updatedAt || 0) - (+x.previewAt || 0) > 180000));
     for (const x of stale.slice(0, 3)) {
       const pg = allSheets().find(p => p.sheetId === x.id); if (!pg || pg.recalled) continue;
       let r = null; try { r = await Recall.repicture(x.id); } catch (e) { r = { ok: false, why: String((e && e.message) || e) }; }

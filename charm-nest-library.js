@@ -1045,7 +1045,7 @@
   }
 
   /* ── Completed: the rows ── */
-  const thumb = url => `<span class="ldThumb">${url ? `<img alt="" loading="lazy" decoding="async" crossorigin="anonymous" src="${esc(cors(url))}">` : ''}</span>`;
+  const thumb = r => `<span class="ldThumb">${r.preview ? `<img alt="" loading="lazy" decoding="async" crossorigin="anonymous" src="${esc(window.picUrl ? window.picUrl(r) : cors(r.preview))}">` : ''}</span>`;
   function who(r) {
     const t = r.at ? new Date(r.at) : null;
     return `<span class="ldWho" title="${t ? esc('Completed ' + t.toLocaleString()) : ''}${r.by ? esc(' by ' + r.by) : ''}">${ICON.done}<span>${esc(r.by || '—')}</span>${t ? `<time datetime="${t.toISOString()}">${t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>` : ''}</span>`;
@@ -1055,7 +1055,7 @@
       const sheets = r.sheets || [], per = new Map(); for (const s of sheets) per.set(s.metal, (per.get(s.metal) || 0) + 1);
       const mats = (r.materials && r.materials.length ? r.materials : [...per.keys()]).filter(Boolean);
       return `<div class="ldItem" data-kind="set" data-set="${esc(r.setId)}"><div class="ldLine" role="button" tabindex="0" aria-expanded="false" aria-label="${esc(`Set ${r.seq || ''}, ${plural(sheets.length, 'sheet')}: open`)}">`
-        + `<span class="ldThumbs">${(sheets.length ? sheets.slice(0, 3) : [{}]).map(s => thumb(s.preview)).join('')}</span>`
+        + `<span class="ldThumbs">${(sheets.length ? sheets.slice(0, 3) : [{}]).map(thumb).join('')}</span>`
         + `<span class="ldName"><b>Set ${esc(r.seq || '—')}</b><span class="sws">${mats.map(k => swatch(metalOf({ metal: k }), per.get(k) || 0)).join('')}</span><span class="ldDate" title="Set day">${esc(dayShort(r.day))}</span></span>`
         + `<span class="ldNums"><span><b>${sheets.length}</b> ${sheets.length === 1 ? 'sheet' : 'sheets'}</span><span><b>${+r.orders || 0}</b> orders</span><span data-ld-pcs="${esc((Array.isArray(r.sheetIds) && r.sheetIds.length ? r.sheetIds : sheets.map(s => s.id || s.sheetId)).filter(Boolean).slice(0, 12).join(','))}"><b>${+r.pieces || 0}</b> pcs</span><span><b>${pct(r.fill)}</b> full</span></span>`
         + who(r) + `<button type="button" class="ldBack" data-ld-back="set:${esc(r.setId)}" title="Reopen set · back to Laser cutting">Reopen</button>${ICON.chev}`+'</div>'
@@ -1063,7 +1063,7 @@
     }
     const sn = !r.draft && r.setSeq ? r.setSeq : 0, cutWord = window.CharmNestSheetName ? window.CharmNestSheetName.short(Object.assign({}, r, { laserDoneAt: r.at || 1 })) : `Sheet ${r.sheetIndex || 1}`;   // (a row in Completed is a cut sheet: it keeps the number its file and label carry)
     return `<div class="ldItem" data-kind="sheet" data-id="${esc(r.id)}"><div class="ldLine" role="button" tabindex="0" data-m="${esc(r.metal || '')}" title="${esc(r.fileBase || r.id)}" aria-label="${esc(`${CODE[r.metal] || ''} ${cutWord}${sn ? ', Set ' + sn : ''}: open`)}">`
-      + thumb(r.preview)
+      + thumb(r)
       + `<span class="ldName">${swatch(metalOf(r), 0)}<b>${esc(cutWord)}</b>${sn ? `<span class="ldSet">Set ${esc(sn)}</span>` : ''}<span class="ldDate" title="Sheet day">${esc(dayShort(r.day))}</span></span>`
       + `<span class="ldNums"><span><b>${+r.orders || 0}</b> ${r.orders === 1 ? 'order' : 'orders'}</span><span data-ld-pcs="${esc(r.id)}"><b>${+r.pieces || 0}</b> pcs</span><span><b>${pct(r.fill)}</b> full</span></span>`
       + who(r) + `<button type="button" class="ldBack" data-ld-back="sheet:${esc(r.id)}" title="Reopen sheet · back to Laser cutting">Reopen</button>${ICON.chev}`+processHtml(r,'sheet:'+r.id,true)+'</div></div>';   // (LASERWORDS, Paul, 11 Nov 2026: both rows' Reopen titles use the cards' words)

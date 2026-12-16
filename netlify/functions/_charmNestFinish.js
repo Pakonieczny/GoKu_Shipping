@@ -197,7 +197,8 @@ STEP.S0 = async X => {
   let checked;
   const filesNow = () => checked || (checked = (async () => {
     const different = { report: null, changed: true };
-    if (art || rec.verification?.ok !== true || !rec.outputs?.ai?.url || !rec.outputs?.preview?.url || !rec.outputs?.report?.path) return different;
+    // An interrupted writer can have copied the report but not the PNG yet.
+    if (rec.saving || art || rec.verification?.ok !== true || !rec.outputs?.ai?.url || !rec.outputs?.preview?.url || !rec.outputs?.report?.path) return different;
     let report;
     try {
       const [bytes] = await X.bucket.file(rec.outputs.report.path).download();
@@ -573,7 +574,10 @@ STEP.S7 = async X => {
     sh.outputs = { report: JSON.parse(reportJson.toString("utf8")) };
     const member = { draft: !!rec.draft, setId: rec.setId || null, setSeq: rec.setSeq || null, sheetIndex: rec.sheetIndex || null };
     const full = FC.record(sh, { items: sh.charms.filter(c => !c.excluded), byId: X.byId, day: names.day, name: names.name, member, shapes: new Map(), sheetName: () => rec.metalLabel || X.Host.labelOf(rec.metal), sourceOf: () => null }, null);
-    const sheet = { id: X.sheetId, metal: rec.metal, runId: rec.runId || null, saving: true, dirty: !!W.dirty, outputs };
+    // Keep the previous preview and its revision together until the copy succeeds.
+    const staged = { ...outputs };
+    if (W.preview) delete staged.preview;
+    const sheet = { id: X.sheetId, metal: rec.metal, runId: rec.runId || null, saving: true, dirty: !!W.dirty, outputs: staged };
     for (const k of WRITER_FIELDS) if (full[k] !== undefined) sheet[k] = full[k];
     sheet.status = W.allPlaced && sh.verification.ok ? "complete" : "partial";
     if (!rec.fileBase) { sheet.fileBase = names.name; sheet.folder = names.name; sheet.day = names.day; }   // (a sheet with no file name yet takes the one its files are written under; an existing one is never changed)
@@ -612,7 +616,8 @@ STEP.S7 = async X => {
   }
   if (W.save.phase === "copy") {
     // (each final file written in ONE save that carries its kept token, as op_put does: a link already stored never stops working, not even for a moment)
-    for (const [k, work, path, type] of files) {
+    for (const [k, work, , type] of files) {
+      const path = W.save.paths[k]; // resume at the same destinations the record names
       const buf = await getWork(bucket, X.dir + "/" + work); if (!buf) throw new Error(`${work} is not in the work folder: the job writes it again`);
       await X.nonceHeld();
       await bucket.file(path).save(buf, { resumable: false, contentType: type, metadata: { cacheControl: "public, max-age=31536000", metadata: { firebaseStorageDownloadTokens: W.save.tokens[k], uploadedBy: "charmNestSheet-background" } } });
@@ -620,9 +625,13 @@ STEP.S7 = async X => {
     W.save.phase = "final"; await saveW(X);
   }
   if (W.save.phase === "final") {
-    const fin = await X.call({ op: "putSheet", sheet: { id: X.sheetId, saving: false, filesOwed: null, artOwed: null, filesJob: null }, contentBase: job.written.contentRev, filesOwedBase: job.owedAt, layoutBase: job.written.layoutRev, filesJobBase: job.jobId }, "final");
+    // Publish the image in the existing fenced completion write. Reusing the
+    // path/token is safe only if the browser learns the version AFTER the upload.
+    const completed = { id: X.sheetId, saving: false, filesOwed: null, artOwed: null, filesJob: null };
+    if (W.preview) completed.outputs = { preview: outputs.preview };
+    const fin = await X.call({ op: "putSheet", sheet: completed, contentBase: job.written.contentRev, filesOwedBase: job.owedAt, layoutBase: job.written.layoutRev, filesJobBase: job.jobId }, "final");
     if (!fin || fin.status >= 400 || !fin.ok) {
-      // (the files are at their paths and the record names them; only the clear was refused: they stay owed, and the driver asks again)
+      // The files were copied but completion lost its claim. Do not publish a preview version for a newer layout.
       throw new Stop("superseded", (fin && fin.error) || "the sheet changed as its files were written: they stay owed");
     }
     if (fin.filesOwedKept) X.notes.push("the files were asked for again while they were written: they stay owed");

@@ -1316,7 +1316,8 @@ async function op_putSheet(b) {
   // a hold back from Laser cutting and the Library's move history are server-owned too (op_flowApply): a stale page cannot clear them
   delete doc.laserHold; delete doc.flowHistory; delete doc.laserOverride;
   // the time the picture was saved is the server's: a record that carries a picture (the save after its upload) stamps it, nothing else does
-  delete doc.previewAt; delete doc.previewRev; if (s.outputs && s.outputs.preview && s.outputs.preview.url) doc.previewAt = Date.now();
+  delete doc.previewAt; delete doc.previewRev;
+  const publishesPreview = s.saving !== true && !!s.outputs?.preview?.url;
   // the short list of the sheet's sources that its Library entry reads (see withSources); the sources themselves stay as they were
   delete doc.sourcesLite; if (Array.isArray(s.sources)) doc.sourcesLite = s.sources.slice(0, 500).filter(x => x && typeof x === "object").map(x => ({ ...(x.name == null ? {} : { name: String(x.name).slice(0, 300) }), hash: x.hash ? String(x.hash).slice(0, 80) : null }));
   // the listings its pieces were bought from, as the Library's listing search reads them (array-contains)
@@ -1371,7 +1372,10 @@ async function op_putSheet(b) {
     { const carries = Object.prototype.hasOwnProperty.call(s, "placements"), lr = num(old.layoutRev) || 0;
       if ((carries || b.filesOwedBase != null) && typeof b.layoutBase === "number" && Number.isFinite(b.layoutBase) && b.layoutBase !== lr) return { error: `${Placement.labelOf(old) || "Sheet " + s.id} was changed on another computer since this one read it: it is read again, nothing was overwritten`, status: 409, conflict: true, layoutRev: lr };
       if (carries) doc.layoutRev = lr + 1; layoutRevOut = carries ? lr + 1 : lr; }
-    if (doc.previewAt) doc.previewRev = layoutRevOut;   // (PICTUREREV: the picture this save carries stands for the layout as it is after it)
+    if (publishesPreview) {
+      doc.previewAt = Math.max(Date.now(), num(old.previewAt) + 1);
+      doc.previewRev = layoutRevOut;
+    }
     // (OUTBOX: a patch of the sheet's own fields that no placement answer reads (PIECE_SHEET_FIELDS), its release mark or its label, moves no piece: it names no order, and
     //  the placement counter stays: only a save that carries what an order's pieces are read from names their orders)
     if (ex.exists && !old.archived && Object.keys(s).every(k => k === "id" || !PIECE_SHEET_FIELDS.includes(k) || ["refit", "nestJob", "previewAt"].includes(k))) PLACE_QUIET = true;   // (REFIT: the three fields the order window shows, not where a piece is)

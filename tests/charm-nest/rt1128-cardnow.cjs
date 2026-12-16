@@ -215,7 +215,33 @@ const tally = ops => ops.reduce((m, x) => (m[x.op] = (m[x.op] || 0) + 1, m), {})
 
   /* ── code text: the wiring that only the whole page shows ── */
   ok('W1 the page loads charm-nest-bridge.js under a new token (-cw1)', /charm-nest-bridge\.js\?v=[^"]*-cw1(?:-\w+)*"/.test(page));
-  ok('W2 LIVEPV asks CardNow for a card it does not draw itself, and before putting back an older saved picture', !!LIVEPV && /if \(!sh \|\| !\(sh\.placements \|\| \[\]\)\.length\) \{ cardNow\(img, null, rowsOf\); continue; \}/.test(LIVEPV) && /if \(!localOk\(sh, c\)\) \{ if \(cardNow\(img, c, rowsOf\)\) continue;/.test(LIVEPV));
+  // Exercise both branches with real record changes instead of matching source text.
+  for (const local of [false, true]) {
+    const P = world({}), id = 'ss-draft-2', b = P.card(id);
+    const old = sheet(id, 3, 1, { metal:'silver', previewRev:3 });
+    if (local) P.win.allSheets = () => [{...old,sheetId:id}];
+    const during = sheet(id, 4, 9, {metal:'silver',previewRev:3,saving:true});
+    let count=0;
+    const seen = P.win.CardNow.seen;
+    P.win.CardNow.seen = key => { if(key===id) count++; return seen(key); };
+    P.SL.put(id,rowOf(during),{rev:'101.1',from:'list'});
+    P.win.LivePreview.tick(); await P.settle();
+    ok('W2a the card checks for a live drawing while saving without an extra read, local='+local, count>0 && !P.ops.length);
+    const saved = {...during,previewAt:T0+3370,previewRev:4,saving:false,updatedAt:T0+8000};
+    P.SL.put(id,rowOf(saved),{rev:'102.1',from:'list'});
+    P.win.LivePreview.tick();
+    const expected=P.win.picUrl(saved);
+    ok('W2b list-only completion replaces the one-piece URL even on a reused card, local='+local,b.img.src===expected,b.img.src);
+    const writes=b.img.srcWrites;
+    P.SL.put(id,rowOf(old),{rev:'100.1',from:'sheetwin'});
+    P.win.LivePreview.tick();await P.settle();
+    ok('W2c a late response cannot restore the older thumbnail, local='+local,b.img.src===expected && b.img.srcWrites===writes && !P.ops.length);
+    P.win.SheetWin={_W:{id,rec:saved,pieces:saved.charms.map(c=>({id:c.id,poolId:c.poolId,c:{...c,outline:{},members:[],centerPt:[0,0]}}))}};
+    const newer = {...saved,layoutRev:5,contentRev:5,previewRev:4,updatedAt:T0+9000};
+    P.SL.put(id,newer,{rev:'103.1',from:'sheetwin'});
+    await P.settle();P.win.LivePreview.tick();
+    ok('W2d prefer the current nine-piece drawing to an older file, local='+local, P.last().n===9 && b.img.dataset.cardNow==='1' && !P.ops.length);
+  }
   ok('W3 CardNow writes nothing and draws with the page\'s own paintPreview (clean)', !!CARDNOW && /paintPreview\(cv, copy, true\)/.test(CARDNOW) && !/op: "(?:putSheet|poolPut|poolUpdate|sheetLayoutPatch)"/.test(CARDNOW) && !/uploadBytes/.test(CARDNOW));
 
   console.log(`\nrt1128-cardnow: ${passed} passed, ${failed} failed`);

@@ -4060,7 +4060,7 @@ dialog.mdGrow{background:transparent!important;box-shadow:none!important}
 <script src="charm-nest-pool-make.js?v=1120-pmake1-all1-nb1-mc1-cb1-rt1-ep4"></script><!-- charm-nest-pool-make.js: the piece maker (a line's design read and traced, its pieces made), the one copy this page and the cloud both run; the bridge's Pool is its host (PMAKE, cloud plan v2 step 3) -->
 <script src="charm-nest-engrave-fit.js?v=20261019-wd1-rf1"></script>
 <script src="charm-nest-back-file.js?v=1120-cloud11-tw2-fx1-wf6"></script><!-- charm-nest-back-file.js: one piece's engraving file (the spec, the re-read check, the record), the one copy this page and the cloud both run (cloud plan v2 step 11) -->
-<script src="charm-nest-assets.js?v=20261007-imgcache-perf1-nv2"></script>
+<script src="charm-nest-assets.js?v=pv2-20261007-imgcache-perf1-nv2"></script>
 <script src="charm-nest-thumbs.js?v=20261009-th1-pb1-bp1"></script>
 <script src="charm-nest-pic-busy.js?v=20261028-pb1"></script><!-- charm-nest-pic-busy.js: one quiet "Updating…" ring on every picture that is being drawn again (PICBUSY, Paul 28 Oct 2026) -->
 <script src="charm-nest-ce-masters.js?v=1117-8cfd9400-rt1-ce1"></script><!-- charm-nest-ce-masters.js: a charm DESIGNED in the Charm Editor, opened from the charm library or started from nothing, saved as a design version (DESIGN & ENGRAVE, Paul 28 Oct 2026) -->
@@ -4205,7 +4205,9 @@ const TRAY = "#efe9de";   // the part of the 100 × 50 mm frame a smaller sheet 
 const fmt = { pct: v => Math.round(v * 100) + "%", area: v => Math.round(v * MM_PER_PT * MM_PER_PT).toLocaleString() + " mm²", mm: v => (v * MM_PER_PT).toFixed(1) + " mm", mmN: v => +(v * MM_PER_PT).toFixed(1), s: ms => { const t = Math.round(ms / 1000); return t < 60 ? t + "s" : Math.floor(t / 60) + "m " + (t % 60) + "s"; } };   // (whole seconds first: 539.6 s read "8m 60s")
 /* Storage redirects are read through the same-origin production asset route. */
 const cors = u => CharmNestAssets.url(u);
-window.picUrl = r => { if (r.preview?.startsWith("data:image/svg+xml;base64,")) return r.preview; const v = +r.previewAt || (r.previewRev != null && Number.isFinite(+r.previewRev) ? "r" + +r.previewRev : ""); return cors(v ? r.preview + (r.preview.includes("?") ? "&" : "?") + "v=" + v : r.preview); };   // (PICNOW: a sheet's picture under the time it was made; SHEETFRESH, 27 Nov 2026: else under the layout it was drawn for, previewRev: the file is kept a year at one link, so a link with no version is never trusted)
+// Isolate thumbnails cached before the writer published images after upload.
+// The cache key stays stable across changes to counts, seals and unrelated records.
+window.picUrl = r => { if (r.preview?.startsWith("data:")) return r.preview; const v = +r.previewAt || (r.previewRev != null && Number.isFinite(+r.previewRev) ? "r" + +r.previewRev : ""); return cors(v ? r.preview + (r.preview.includes("?") ? "&" : "?") + "v=" + v + "&pv=2" : r.preview); };   // (PICNOW: a sheet's picture under the time it was made; SHEETFRESH, 27 Nov 2026: else under the layout it was drawn for, previewRev: the file is kept a year at one link, so a link with no version is never trusted)
 /* A stored design picture (charm-nest-thumbs.js): kept on this computer and asked for only near the screen. The tag carries the address and a
    key; mountPics(host) fills the images in. Without the module it is the plain lazy image it always was. */
 const picTag = (url, id) => !url ? "" : window.CharmNestThumbs ? `<img crossorigin="anonymous" data-pic="${esc(cors(url))}" data-pic-key="${esc(CharmNestThumbs.weeklyKey("c|" + id))}" alt="">` : `<img crossorigin="anonymous" src="${cors(url)}" loading="lazy" alt="">`;
@@ -7140,7 +7142,7 @@ async function previewPng(sh) {
   const r1 = v => Math.round((+v || 0) * 10) / 10;
   const sigOf = sh => JSON.stringify([
     Object.keys(shippedOf(sh) || {}).length, sh.sheetId, sh.metal, !!sh.dirty, sh.status || "", !!sh.draft, sh.setId || "", sh.persistedAt || sh.savedAt || sh.updatedAt || 0,
-    (sh.placements || []).map(p => [p.id, r1(p.xPt != null ? p.xPt : p.x), r1(p.yPt != null ? p.yPt : p.y), r1(p.angle), p.scale || 1]),
+    (sh.placements || []).map(p => [p.id, r1(p.cxPt ?? p.xPt ?? p.x), r1(p.cyPt ?? p.yPt ?? p.y), r1(p.angle), p.scale || 1]),
     (sh.charms || []).filter(c => c.excluded).length, (sh.charms || []).length,
     sh.roseStock ? [sh.roseStock.id, sh.roseStock.revision] : 0, sh.roseCutAt || 0, sh.rosePlanHash || "",
     (sh.roseHistory || []).map(c => [c.revision, c.sheetId, c.setAsideAt ? 1 : 0]),
@@ -7172,6 +7174,8 @@ async function previewPng(sh) {
     const base = sh && sh.recalled && typeof sh.recalled === "object" ? sh.recalled : null, seen = (sh && sh.cloudSeen) || null;
     const ml = revN(sh && sh.layoutRev) ?? revN(base && base.layoutRev), mc = revN(sh && sh.contentRev) ?? revN(base && base.contentRev);
     const cl = Math.max(revN(c && c.layoutRev) ?? -1, revN(seen && seen.layoutRev) ?? -1), cc = Math.max(revN(c && c.contentRev) ?? -1, revN(seen && seen.contentRev) ?? -1);
+    // A refreshed header can reach a local page before the placements do.
+    if (c && c.placedCount != null && ml === cl && !ownWork(sh) && +c.placedCount !== (sh.placements || []).length) return false;
     if (cl < 0 && cc < 0) return true;   // (no revision known on the cloud's side: as before)
     if (ml === null) return ownWork(sh);
     if (cl >= 0 && ml < cl) return false;
@@ -7190,11 +7194,32 @@ async function previewPng(sh) {
   /* SHEETFRESH end */
   /* CARDNOW (Paul, 28 Nov 2026: "Why aren't you just updating the changes?"): a card of a sheet this page does not hold built, or holds behind the cloud, shows the card's own drawing of the sheet's newest
      record (charm-nest-bridge.js CardNow: only what changed is made again), never a picture older than the cloud's own; a card drawn anew gets it back at once */
+  // A reused card without a built local sheet must follow saved pictures too.
+  // Previously it only reset its URL when leaving a CardNow drawing.
+  const saved = new WeakMap();
   function cardNow(img, c, rowsOf) {
-    const C = window.CardNow; if (!C || typeof C.urlOf !== "function") return false;
-    const id = img.dataset.sheetPreview; try { C.seen(id); } catch (_) { /* looked at again on the next beat */ }
-    const u = C.urlOf(id);
-    if (!u) { if (img.dataset.cardNow) { delete img.dataset.cardNow; delete img.dataset.livePreview; const want = cloudPic(c || cloudOf(id, rowsOf())); if (want && img.getAttribute("src") !== want) { img.src = want; delete img.dataset.assetFailed; } } return false; }
+    const C = window.CardNow, id = img.dataset.sheetPreview;
+    try { C?.seen?.(id); } catch (_) { /* looked at again on the next beat */ }
+    const u = C?.urlOf?.(id);
+    if (!u) {
+      const rec = c || cloudOf(id, rowsOf());
+      if (!rec) return;
+      const src = rec.preview || rec.outputs?.preview?.url;
+      if (!src) return;
+      let m = saved.get(img);
+      if (!m || m.src !== src || m.at !== rec.previewAt || m.rev !== rec.previewRev) {
+        m = { src, at: rec.previewAt, rev: rec.previewRev, url: cloudPic(rec) };
+        saved.set(img, m);
+      }
+      const want = m.url, current = img.getAttribute("src");
+      if (!want) return;
+      const recovered = img.dataset.assetSource === want && current?.startsWith("data:") && !img.dataset.livePreview;
+      if (current !== want && !recovered) {
+        delete img.dataset.assetSource; delete img.dataset.assetFailed;
+        img.classList?.remove?.("assetFailed"); img.src = want;
+      }
+      delete img.dataset.cardNow; delete img.dataset.livePreview; return;
+    }
     if (img.getAttribute("src") !== u) { img.removeAttribute("loading"); img.src = u; delete img.dataset.assetFailed; delete img.dataset.assetLoading; }
     img.dataset.livePreview = "1"; img.dataset.cardNow = "1"; return true;
   }
@@ -7207,7 +7232,7 @@ async function previewPng(sh) {
       const sh = by.get(img.dataset.sheetPreview); if (!sh || !(sh.placements || []).length) { cardNow(img, null, rowsOf); continue; }   // (CARDNOW)
       // (SHEETFRESH: the cloud's picture where the cloud's record is newer than this page's copy; the page's drawing comes back once its copy has followed)
       const c = cloudOf(sh.sheetId, rowsOf());
-      if (!localOk(sh, c)) { if (cardNow(img, c, rowsOf)) continue; const want = cloudPic(c); if (want) { if (img.getAttribute("src") !== want) { img.src = want; delete img.dataset.assetFailed; } delete img.dataset.livePreview; delete img.dataset.cardNow; } continue; }   // (CARDNOW: the card's own drawing of the newer record first)
+      if (!localOk(sh, c)) { cardNow(img, c, rowsOf); continue; }   // (CARDNOW: the card's own drawing of the newer record first)
       const sig = sigOf(sh); let m = memo.get(sh.sheetId);
       if (!m || m.sig !== sig) { let url; try { url = draw(sh); } catch (e) { console.warn("[livePreview]", sh.sheetId, e && e.message); continue; } m = { sig, url }; memo.set(sh.sheetId, m); }
       if (img.getAttribute("src") !== m.url) { img.removeAttribute("loading"); img.src = m.url; img.dataset.livePreview = "1"; delete img.dataset.assetFailed; delete img.dataset.assetLoading; }
@@ -9438,7 +9463,7 @@ boot();
 <script src="charm-nest-relink-flow.js?v=20261020-wc5-ep26-now-inst1"></script>
 <!-- the one line-icon set (charm-nest-icons.js: CharmNestIcons.svg(name, {size, title}), colour follows the text), used by the bridge's order window -->
 <script src="charm-nest-icons.js?v=20261012-ic1"></script>
-<script src="charm-nest-bridge.js?v=rg-sections2-rg1215b-1120-pair2-pmake1-apc1-place1-v14-dr1-dr2-sd1-sl1-or1-fa1-br1-sbc1-photo1-rm1-va1-it9-k14-it8-vi7-i16-cs1-g6-g9-s1-g4-s4-s3-s2-cd-now-nm1-lb1-lb2-se1-ia1-ts1-an1-rl1-ld1-ck1-src1-oa1-swh1-po1-lr1-rvl1-pf1-er1-sv1-ps1-ps2-mn1-ws1-la1-bp1-ub1-wc1-one1-an1-ac1-ah1-ia1-lc1-dp2-lbx1-ons1-inst1-ls1-dr1-dr2-fo1-nw1-na1-na2-lo1-ces1-ov1-tw2-tw3-n27-fx1-mc1-ra1-ra2-ro1-rf1-cb1-cb2-cb3-pp2-rt1-sb1-kl1-cs1-sl1-md1-nd1-ns1-cw1-ef1-ce1-hp1-ed1-ed3-sa1-ep4-et1-st1-nt1-wf6"></script>
+<script src="charm-nest-bridge.js?v=pv2-rg-sections2-rg1215b-1120-pair2-pmake1-apc1-place1-v14-dr1-dr2-sd1-sl1-or1-fa1-br1-sbc1-photo1-rm1-va1-it9-k14-it8-vi7-i16-cs1-g6-g9-s1-g4-s4-s3-s2-cd-now-nm1-lb1-lb2-se1-ia1-ts1-an1-rl1-ld1-ck1-src1-oa1-swh1-po1-lr1-rvl1-pf1-er1-sv1-ps1-ps2-mn1-ws1-la1-bp1-ub1-wc1-one1-an1-ac1-ah1-ia1-lc1-dp2-lbx1-ons1-inst1-ls1-dr1-dr2-fo1-nw1-na1-na2-lo1-ces1-ov1-tw2-tw3-n27-fx1-mc1-ra1-ra2-ro1-rf1-cb1-cb2-cb3-pp2-rt1-sb1-kl1-cs1-sl1-md1-nd1-ns1-cw1-ef1-ce1-hp1-ed1-ed3-sa1-ep4-et1-st1-nt1-wf6"></script>
 <script src="charm-nest-review-live.js?v=20261005-rl1-pf1-pf2-lb2b-cost18-nv1-sy1-sy2"></script>
 <script src="charm-nest-review-mark.js?v=20261012-rvm3-rh1-rd1-ho1-sc1-ss1-ob1-ed1"></script>
 <script src="charm-nest-review-hold.js?v=20261012-rh4-advreview1"></script>
@@ -9538,7 +9563,7 @@ try {
 <script src="charm-nest-partial-nest.js?v=20261007-ps2c-fit75-pso1-psc1-pp1-cg1-crn1-of1"></script>
 <script src="charm-nest-flow-rose.js?v=20261003-rg2-gc1-gf1-pp1-sn1-ov1"></script>
 <script src="charm-nest-export-ui.js?v=1117-59375914-dlp1-wf6-cr1"></script>
-<script src="charm-nest-library.js?v=rg1215-20261007-cutseal1-nm1-psw2-lo1-sn1-tz1-nv6-lbf1-ln1-lw1-on1-in1-ov1-ns1"></script>
+<script src="charm-nest-library.js?v=pv2-rg1215-20261007-cutseal1-nm1-psw2-lo1-sn1-tz1-nv6-lbf1-ln1-lw1-on1-in1-ov1-ns1"></script>
 <script src="charm-nest-set-override.js?v=1123-ov1-ncs1"></script><!-- OVERRIDE (Paul, 23 Nov 2026): a set approved for laser cutting as it stands, with the owner's password, every hold of its orders released -->
 <script src="charm-nest-flow.js?v=20261005-cardinal3-setgate1-five1-sa5-ls1-ls2-gc2-gf1-ps1-sf2-lf1-sn1-eu3-rh1-rh2-sp1-setfix1-cost18-sa25-tab1-lw1-gfp1-all1-i5-it4-g3-g4"></script>
 <script src="charm-nest-library-approval-ui.js?v=20261005-so2"></script>

@@ -67,11 +67,14 @@
   }
   const imageTasks=new WeakMap();
   function loadImage(img,source){
-    const prior=imageTasks.get(img);if(prior?.source===source)return prior.promise;
-    const state={source};imageTasks.set(img,state);
+    const prior=imageTasks.get(img),start=img.getAttribute?.('src');
+    if(prior && prior.source===source && prior.start===start)return prior.promise;
+    const state={source,start};imageTasks.set(img,state);
     state.promise=(async()=>{
       const data=await imageBytes(source);
       if(imageTasks.get(img)!==state)return;
+      // Another view can install a newer URL or a live drawing during this read.
+      if(img.getAttribute?.('src')!==state.start){imageTasks.delete(img);return;}
       let binary='';for(let i=0;i<data.length;i+=8192)binary+=String.fromCharCode(...data.subarray(i,i+8192));
       const type=data[0]===255&&data[1]===216?'image/jpeg':String.fromCharCode(...data.subarray(0,4))==='RIFF'?'image/webp':'image/png';
       img.src='data:'+type+';base64,'+btoa(binary);await img.decode();
@@ -79,15 +82,21 @@
     return state.promise;
   }
   async function sheetImage(img,id,source,known){
+    const start=img.getAttribute?.('src'),replaced=()=>img.getAttribute?.('src')!==start;
     try{if(!source)throw Error('Missing preview');await loadImage(img,source);return;}catch(error){
+      if(replaced())return;
       if(!id)throw error;
       const {sheet}=known?{sheet:known}:await CN.api('charmNestLibrary',{op:'getSheet',id},{label:'Restoring sheet preview'});   // (PERFSCALE: the record recover has just read is not read a second time)
+      if(replaced())return;
       if(!sheet)throw error;
-      try{if(!sheet.outputs?.preview?.url)throw error;await loadImage(img,sheet.outputs.preview.url);return;}catch{}
+      try{const preview=sheet.outputs?.preview?.url;if(!preview)throw error;
+        const url=typeof window!=='undefined' && window.picUrl?window.picUrl({preview,previewAt:sheet.previewAt,previewRev:sheet.previewRev}):preview;
+        await loadImage(img,url);return;}catch{}
+      if(replaced())return;
       await CN.ensurePdfJs();
       const data=await bytes(sheet.outputs?.ai),task=window.pdfjsLib.getDocument({data});
       const pdf=await task.promise;
-      try{const page=await pdf.getPage(1),base=page.getViewport({scale:1}),viewport=page.getViewport({scale:Math.min(3,1200/base.width)}),cv=document.createElement('canvas');cv.width=Math.ceil(viewport.width);cv.height=Math.ceil(viewport.height);await page.render({canvasContext:cv.getContext('2d'),viewport}).promise;img.src=cv.toDataURL('image/png');await img.decode();}finally{await pdf.destroy();}
+      try{const page=await pdf.getPage(1),base=page.getViewport({scale:1}),viewport=page.getViewport({scale:Math.min(3,1200/base.width)}),cv=document.createElement('canvas');cv.width=Math.ceil(viewport.width);cv.height=Math.ceil(viewport.height);await page.render({canvasContext:cv.getContext('2d'),viewport}).promise;if(replaced())return;img.src=cv.toDataURL('image/png');await img.decode();}finally{await pdf.destroy();}
     }
   }
   /** The Library list's record of a sheet, while that list was read under a minute ago (null otherwise). */
@@ -106,18 +115,22 @@
     async function recover(img,force){
       if(recovering.has(img))return;
       const sid=img.dataset.sheetPreview||img.dataset.labelSheet;
-      if(!force && sid && Date.now()-(noPicture.get(sid)||0)<NO_PICTURE_MS){img.dataset.assetFailed='1';img.classList.add('assetFailed');img.alt='Preview unavailable — click to retry';return;}
+      const src=img.getAttribute('src');
+      if(!force && sid && noPicture.get(sid)?.src===src && Date.now()-(noPicture.get(sid)?.at||0)<NO_PICTURE_MS){img.dataset.assetFailed='1';img.classList.add('assetFailed');img.alt='Preview unavailable — click to retry';return;}
+      const replaced=()=>img.getAttribute('src')!==src;
       recovering.add(img);
       img.dataset.assetLoading='1';
       try{
         try{await loadImage(img,img.dataset.assetSource||img.getAttribute('src'));}
         catch(error){
+          if(replaced())return;
           const id=img.dataset.sheetPreview||img.dataset.labelSheet;
           if(!id || !window.CN)throw error;
           // NAV (28 Oct 2026, Paul: "keep the API calls to the bare minimum"): a sheet picture the Library's own list (read under a minute ago, with the record's files: listSheets' SLIM_SHEET) says
           // the sheet has none of is not read again for it (a scroll of the Library read 82 sheets for pictures none of them had); a press on the picture still reads at once (force)
           if(!force && img.dataset.sheetPreview && !img.dataset.labelSheet){const row=libRow(id);if(row && !(row.outputs && (row.outputs.preview?.url || row.outputs.ai)) && !row.preview)throw error;}
           const {sheet}=await CN.api('charmNestLibrary',{op:'getSheet',id},{label:'Restoring preview'});
+          if(replaced())return;
           if(!sheet)throw error;
           if(img.dataset.labelSheet){
             const files=sheet.label?.files||[];
@@ -126,16 +139,18 @@
             if(f.payload && window.Sets){img.src=(await Sets.renderLabelPng(f.payload,f.label)).dataUrl;await img.decode();}
             else await loadImage(img,f.url);
           }else{
-            await sheetImage(img,id,sheet.outputs?.preview?.url,sheet);
+            const preview=sheet.outputs?.preview?.url;
+            const saved=preview && window.picUrl?window.picUrl({preview,previewAt:sheet.previewAt,previewRev:sheet.previewRev}):preview;
+            await sheetImage(img,id,saved,sheet);
           }
         }
         delete img.dataset.assetFailed;img.classList.remove('assetFailed');if(sid)noPicture.delete(sid);
-      }catch{if(sid)noPicture.set(sid,Date.now());img.dataset.assetFailed='1';img.classList.add('assetFailed');img.alt='Preview unavailable — click to retry';}
+      }catch{if(replaced())return;if(sid)noPicture.set(sid,{at:Date.now(),src});img.dataset.assetFailed='1';img.classList.add('assetFailed');img.alt='Preview unavailable — click to retry';}
       finally{delete img.dataset.assetLoading;recovering.delete(img);}
     }
     document.addEventListener('error',e=>{
       const img=e.target;if(img.tagName!=='IMG'||img.closest('.backThumb')||(!img.src.includes(endpoint)&&!img.dataset.sheetPreview&&!img.dataset.labelSheet))return;
-      e.stopImmediatePropagation();if(!img.dataset.assetSource)img.dataset.assetSource=img.getAttribute('src');void recover(img);
+      e.stopImmediatePropagation();if(!img.src.startsWith('data:'))img.dataset.assetSource=img.getAttribute('src');void recover(img);
     },true);
     document.addEventListener('click',e=>{const img=e.target.closest?.('img[data-asset-failed]');if(img){e.preventDefault();e.stopImmediatePropagation();void recover(img,true);}},true);
     const retry=()=>document.querySelectorAll('img[data-asset-failed]').forEach(img=>recover(img));
