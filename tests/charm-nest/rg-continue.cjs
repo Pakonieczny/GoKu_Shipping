@@ -153,8 +153,8 @@ this.api = { S, B, rows, attachPool, greenFits, greenResume, greenHeld, greenPag
     await w.cut(A.pagesOf('rose')[0]);
     const rC = w.line('C1'); w.place(rC);
     const pg = A.pagesOf('rose')[1];
-    ok('with Options set to a new sheet the order goes on a new sheet at once', rC.state !== 'waiting' && !!pg);
-    ok('and that layout is the brand-new sheet Paul set (no leftover is taken by itself)', pg && pg.charms.length === 1 && !pg.roseStock && !pg._partialId);
+    ok('a cut creates a separate working section even with the legacy new-sheet preference', rC.state !== 'waiting' && !!pg);
+    ok('the working section must use the right side of the same physical sheet', pg && pg.charms.length === 1 && pg.roseStock?.id === A.pagesOf('rose')[0].roseStock.id && pg.roseStock.revision === 1 && !!pg._partialId);
   }
 
   /* ── 4 · the server's automatic choice: the newest leftover with room first ── */

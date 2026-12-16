@@ -49,7 +49,16 @@ let img = null; try { const { loadImage, createCanvas } = (() => { try { return 
     ok('4 · the page\'s plate history the same: a lasered sheet\'s own cut is no history', /const own=sh\.roseCutAt\?cuts\.find\(c=>c\.sheetId===sh\.sheetId\):null;/.test(ui));
   }
   const fin = fs.readFileSync(path.join(root, 'netlify/functions/_charmNestFinish.js'), 'utf8');
-  ok('3 · the writer reads the stock and its cuts and hands them to the picture', /collection\("Charm_Nest_Rose_Stock"\)\.doc\(String\(X\.rec\.roseStockId\)\)[\s\S]{0,200}collection\("cuts"\)\.orderBy\("revision", "desc"\)/.test(fin) && /X\.Render\.previewPng\([\s\S]{0,300}X\.st, hist\)/.test(fin));
+  const source=fin.slice(fin.indexOf('async function stockHistory('),fin.indexOf('async function seatChanged('));
+  const read=require('node:vm').runInNewContext(source+';stockHistory');
+  const F=require('./_cloudFakes.cjs')({now:Date.UTC(2026,11,16)});
+  const sample='Charm_Nest_Rose_Stock/plate-test';
+  F.seed(sample,{revision:3});
+  for(const revision of [2,1,3])F.seed(sample+'/cuts/cut-'+revision,{revision});
+  const seen=await read({db:F.db},{roseStockId:'plate-test'});
+  ok('3 · the writer fetches the correct physical sheet and all three cuts, newest first',
+    seen?.stock?.revision===3 && seen.cuts.map(c=>c.revision).join()==='3,2,1');
+  ok('3 · the file writer passes the stock history to the picture generator',/X\.Render\.previewPng\([^;]*X\.st, hist\)/.test(fin));
   console.log(failed ? `FAIL rg-history-picture (${failed})` : 'PASS rg-history-picture'); process.exit(failed ? 1 : 0);
 })().catch(e => { console.log('FAIL rg-history-picture: ' + (e && e.stack || e)); process.exit(1); });
 /** A plain PNG decoder (8-bit RGBA or RGB, filter types 0–4), enough to read the renderer's own picture back. */

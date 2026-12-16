@@ -322,7 +322,7 @@ async function pictureOnly(X, rec) {
   const sh = sheetOf(X, made.charms), st = (X.st = X.Host.stockFor(rec.metal, sh, X.S));
   const backPool = rec.backPool || [];   // (FRONTPIC: the record holds the sheet's saved engravings, its saved fronts drawn on their charms as the .ai has them; sheetOf's copy holds none)
   await X.Render.previewFonts(backPool);
-  const png = X.Render.previewPng(Object.assign({}, sh, { id: rec.id, placements: rec.placements, rosePlanJson: rec.rosePlanJson || null, shippedOut: rec.shippedOut || null, backPool }), st, await stockHistory(X, rec));
+  const png = X.Render.previewPng(Object.assign({}, sh, { id: rec.id, placements: rec.placements, rosePlanJson: rec.rosePlanJson || null, roseProtectedJson: rec.roseProtectedJson || null, shippedOut: rec.shippedOut || null, backPool }), st, await stockHistory(X, rec));
   if (!png) throw new Stop("failed", `${rec.fileBase || rec.id}: its picture could not be drawn`);
   const now = await readSheetFields(X.db, X.sheetId, ["archived", "laserDoneAt", "layoutRev", "outputs", "pictureOwed"]);   // (READTRIM: the fields read here and sent back below)
   if (!now || now.archived || num(now.laserDoneAt) > 0 || num(now.layoutRev) !== num(rec.layoutRev)) throw new Stop("superseded", "the sheet changed while its picture was drawn: it is drawn again");
@@ -364,7 +364,7 @@ async function seatChanged(X, rec) {
     if (!r || !r.ok) throw new Error((r && r.error) || "the changed piece was not seated");
     const name = P.labelOf(rec) || "its sheet", base = num(rec.layoutRev); let to = "the next draft";
     rec = await readSheet(X.db, X.sheetId);
-    if (off.length) { const m = await moveOn(X, rec, rec.charms.filter(c => c && off.includes(String(c.id))), "its new shape did not fit", "seat"); if (m && m.ok && m.moved) to = P.labelOf(await readSheet(X.db, m.to.sheetId)) || to; rec = await readSheet(X.db, X.sheetId); }
+    if (off.length) { const m = await moveOn(X, rec, rec.charms.filter(c => c && off.includes(String(c.id))), "its new shape did not fit", "seat"); if (m && m.ok && m.moved) to = m.queued ? m.to.name : P.labelOf(await readSheet(X.db, m.to.sheetId)) || to; rec = await readSheet(X.db, X.sheetId); }
     await X.call({ op: "timelineAdd", events: said.map(z => ({ orderId: z.lineKey.split("_")[0], type: z.off ? "moved" : "note", id: `${z.lineKey}.ceseat.${z.at}`, at: Date.now(), by: z.by, station: "sorter", sheetId: X.sheetId, sheet: String(z.off ? to : name).slice(0, 80), lineKey: z.lineKey,
       text: `Charm Editor save · ${z.off ? `moved to ${to}: its new shape did not fit${z.mates ? `; the order's ${z.mates} other piece(s) on the sheet went with it` : ""}` : `on ${name}, ${z.here ? "in its place" : "in free room of the sheet"}${z.size < 1 ? `, resized to ${Math.round(z.size * 100)}% to fit` : ""}`}` })) }, `seat-tl|${base}|${Object.values(checked).join(",")}`).catch(e => { if (e && e.fenced) throw e; });
   }
@@ -436,7 +436,7 @@ async function moveOn(X, rec, moving, why, unit) {
   let r = await X.call(body, unit || "overflow");
   // (the sheet chosen changed or shut meanwhile: a new draft takes them, as the page opens one when the next sheet is shut or busy)
   if (r && r.status === 409 && r.conflict && body.to.sheetId && !/changed since its pieces were turned away/.test(String(r.error || ""))) r = await X.call(Object.assign({}, body, { to: fresh() }), (unit || "overflow") + "-new");
-  if (r && r.ok && r.moved) { const n = await X.call({ op: "nestStart", sheetId: r.to.sheetId, auto: true, why: `${r.moved} piece(s) moved on from ${rec.fileBase || rec.metalLabel || rec.id}` }, (unit || "nest") + "-next"); if (!n || n.status >= 400) X.notes.push("the next sheet's nest was not asked: " + ((n && n.error) || "no answer")); }
+  if (r && r.ok && r.moved && !r.queued) { const n = await X.call({ op: "nestStart", sheetId: r.to.sheetId, auto: true, why: `${r.moved} piece(s) moved on from ${rec.fileBase || rec.metalLabel || rec.id}` }, (unit || "nest") + "-next"); if (!n || n.status >= 400) X.notes.push("the next sheet's nest was not asked: " + ((n && n.error) || "no answer")); }
   else if (r && r.status >= 400) X.notes.push("what was turned away was not moved on: " + (r.error || r.status));
   return r;
 }
@@ -548,7 +548,7 @@ STEP.S6 = async X => {
   const hist = await stockHistory(X, X.rec);
   const backPool = (X.rec || sh).backPool || [];   // (FRONTPIC: the record holds the sheet's saved engravings, its saved fronts drawn on their charms as the .ai has them; sheetOf's copy holds none)
   await X.Render.previewFonts(backPool);
-  const png = X.Render.previewPng(Object.assign({}, sh, { id: X.rec ? X.rec.id : sh.id, roseCutAt: X.rec ? X.rec.roseCutAt : sh.roseCutAt, laserDoneAt: X.rec ? X.rec.laserDoneAt : sh.laserDoneAt, rosePlanJson: X.rec ? X.rec.rosePlanJson : null, shippedOut: X.rec ? X.rec.shippedOut : null, backPool }), X.st, hist);
+  const png = X.Render.previewPng(Object.assign({}, sh, { id: X.rec ? X.rec.id : sh.id, roseCutAt: X.rec ? X.rec.roseCutAt : sh.roseCutAt, laserDoneAt: X.rec ? X.rec.laserDoneAt : sh.laserDoneAt, rosePlanJson: X.rec ? X.rec.rosePlanJson : null, roseProtectedJson: X.rec?.roseProtectedJson || null, shippedOut: X.rec ? X.rec.shippedOut : null, backPool }), X.st, hist);
   await X.nonceHeld();
   await putWork(X.bucket, X.dir + "/report.json", JSON.stringify(report, null, 1), "application/json");
   if (png) await putWork(X.bucket, X.dir + "/preview.png", png, "image/png");
@@ -732,7 +732,7 @@ async function afterNestMarks(X, sh, result, items, o = {}) {
   // (FULLAFTER5, Paul 21 Nov 2026: "the same rule for all percentage sheets … all partial draft sheets only and moving forward": a DRAFT is full once 5 different orders in a row had no
   //  room on it, at any fill, or when it reaches the fill line; a new piece seated starts the count again. A sheet already marked full stays full: none is reopened)
   const missRun = rec.draft ? FC.noRoomRunOf(sh, result, rec.placements || [], items, rec.noRoomRun, env) : [];
-  const fiveMissed = !!rec.draft && missRun.length >= FC.FULL_AFTER_ORDERS && (sh.placements || []).length > 0 && !!(sh.verification && sh.verification.ok);
+  const fiveMissed = rec.metal !== "rose" && !!rec.draft && missRun.length >= FC.FULL_AFTER_ORDERS && (sh.placements || []).length > 0 && !!(sh.verification && sh.verification.ok);
   /* FIVEWINS (Paul, 22 Nov 2026: "out of those four completed sheets there can't be at least one set"; GF Draft 3, SS Draft 1 and SS Draft 2 had 9, 19 and 15 orders in a row with no room and
      were not full): the gap fill (topupSettle: the next 35 orders try a sheet past the fill line first) kept a draft open whatever FULLAFTER5 said. Five different orders in a row with no
      room make a draft full now, at any fill: no gap fill is started for it, and one under way is closed with that reason. */

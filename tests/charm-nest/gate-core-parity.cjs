@@ -6,7 +6,7 @@
 // Each scene also checks the owner's rule it is about, whatever the copy: SETSHUT, KEEPINSET, OWNEROVERRIDE, MINFLOOR, PAIR2, greenFits (R12), SPLITWAIT, and NOPARTIALSET / PERSONOUT.
 // GREEN scenes (GREENCORE, Paul 20 Nov 2026: the Rose Gold cut is one copy too): the page's Gate.autoCut (with its RoseStock, SheetWin and HoldUI faked: every cut, take-off, move and release it asks
 // is written down) against charm-nest-assembly-core.js autoCutPlan over the records, carried out the way netlify/functions/_charmNestGreenLine.js autoUnit does: RGREST (a finished Rose Gold sheet cut
-// into the newest open set), RGONE (one Rose Gold sheet per set: the smaller one's orders move onto the fullest; a set holding a cut one takes no second), RGCLEAR (an order of another set comes off
+// into the newest open set), RGONE (one Rose Gold sheet per set: each layout keeps its own orders; a set holding a cut one takes no second), RGCLEAR (an order of another set comes off
 // the sheet; an order held for a cut sheet is released), a 10K / 14K sheet (joins by its own press, never cut by itself) and a refused cut tried again only once something on the sheet changed.
 // --old <file>: the same scenes through an OLDER charm-nest-bridge.js (its own copy of the rules, before GATECORE): the page's decisions must be the same as before (OWNEROVERRIDE excepted: page sheets
 // never carry ownerSet, the server keeps the owner's set for them; the scene feeds it to show both copies now read it the same way).
@@ -230,15 +230,15 @@ const greenScenes = [
   { rule: 'RGREST', why: 'a FINISHED Rose Gold sheet (full) that no order ties to another sheet is cut automatically into the newest open set', sets: [formed(1, ['GF1', 'SS1'])],
     sheets: [G_('GF1', 'gold', 1, ['9001_1'], { setId: 'set-1' }), G_('SS1', 'silver', 1, ['9002_1'], { setId: 'set-1' }), G_('RG1', 'rose', 1, ['9003_1', '9004_1'])],
     expect: r => JSON.stringify(r[0].acts) === JSON.stringify([{ cut: 'RG1', set: 'set-1' }]) },
-  { rule: 'RGREST line', why: 'a Rose Gold sheet is finished when a LATER Rose Gold sheet of the run in the line has taken pieces (the page\'s line; the cloud reads the same line from its records)', sets: [formed(1, ['GF1', 'SS1'])],
+  { rule: 'RGREST line', why: 'a later draft is not evidence this one is full', sets: [formed(1, ['GF1', 'SS1'])],
     sheets: [G_('GF1', 'gold', 1, ['9011_1'], { setId: 'set-1' }), G_('SS1', 'silver', 1, ['9012_1'], { setId: 'set-1' }), G_('RG1', 'rose', 2, ['9013_1'], { full: false }), G_('RG2', 'rose', 1, ['9014_1'], { full: false })],
-    expect: r => JSON.stringify(r[0].acts) === JSON.stringify([{ cut: 'RG1', set: 'set-1' }]) },
-  { rule: 'RGONE', why: 'two uncut Rose Gold sheets of ONE set: the smaller one\'s orders move onto the fullest, neither is cut meanwhile', sets: [formed(1, ['GF1', 'SS1'])],
+    expect: r => r[0].acts.length===0 },
+  { rule: 'RGONE', why: 'conflicting destinations never move or cut any RG pieces', sets: [formed(1, ['GF1', 'SS1'])],
     sheets: [G_('GF1', 'gold', 1, ['9021_1', '9024_1'], { setId: 'set-1' }), G_('SS1', 'silver', 1, ['9022_1'], { setId: 'set-1' }), G_('RG1', 'rose', 1, ['9021_2', '9022_2', '9023_1'], { full: false }), G_('RG2', 'rose', 2, ['9024_2'], { full: false })],
-    expect: r => JSON.stringify(r[0].acts) === JSON.stringify([{ move: '9024', from: 'RG2', to: 'RG1' }]) && /has 2 Rose Gold sheets/.test(r[0].said.RG1 || '') },
+    expect: r => !r[0].acts.length && /has 2 Rose Gold sheets/.test(r[0].said.RG2 || '') && /has 2 Rose Gold sheets/.test(r[0].said.RG1 || '') },
   { rule: 'RGONE cut', why: 'a set that already holds a CUT Rose Gold sheet takes no second one by itself: it waits and says so', sets: [formed(1, ['GF1', 'SS1', 'RG3'])],
     sheets: [G_('GF1', 'gold', 1, ['9031_1'], { setId: 'set-1' }), G_('SS1', 'silver', 1, ['9032_1'], { setId: 'set-1' }), G_('RG3', 'rose', 3, ['9033_1'], { setId: 'set-1', roseCutAt: 5 }), G_('RG1', 'rose', 1, ['9031_2', '9032_2'], { full: false })],
-    expect: r => !r[0].acts.length && /already has .* cut: a set never takes two partial Rose Gold sheets by itself/.test(r[0].said.RG1 || '') },
+    expect: r => !r[0].acts.length && /already has a Rose Gold sheet/.test(r[0].said.RG1 || '') },
   { rule: 'RGCLEAR', why: 'an order of another set comes off the Rose Gold sheet before its cut; an order held for a cut sheet is released', sets: [formed(1, ['GF1', 'SS1']), formed(2, ['GF2', 'SS2', 'RG9'])],
     sheets: [G_('GF1', 'gold', 1, ['9041_1'], { setId: 'set-1' }), G_('SS1', 'silver', 1, ['9042_1'], { setId: 'set-1' }), G_('GF2', 'gold', 2, ['9043_1'], { setId: 'set-2' }), G_('SS2', 'silver', 2, ['9045_1'], { setId: 'set-2' }),
       G_('RG9', 'rose', 9, ['9046_1'], { setId: 'set-2', roseCutAt: 5 }), G_('RG1', 'rose', 1, ['9041_2', '9042_2', '9043_2'], { full: false })],

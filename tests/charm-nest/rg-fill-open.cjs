@@ -1,17 +1,4 @@
-// RGLINK (Paul, 23 Nov 2026: "The rose gold sheet should keep on nesting orders until Either: 1. The GF sheet that has the linked order is ready to be put into a [set] OR 2. another multi
-// piece mixed order arrives to the GF draft sheet and forces the Green Cut line to occure so as to not connect 2 GF or SS sheets to a single RG sheet" · "a rose gold sheet that doesn't already
-// have any existing links with other colour sheets should first nest the charm that links it to another coloured sheet and then add the green cut line, not before the part is nested" ·
-// "the RG had its own path. Do not fuck with [10K / 14K]"). Replaces RGFILL (an open RG draft took any order and mixed two sets' pieces before any line).
-// At 00:07 order 4244381926 (its Gold Filled pieces on GF Draft 21) came while RG Draft 1 (d-bfaa108fb9d28aa7) was tied to GF Draft 20 by order 4243151567. The fixture is the run as the
-// cloud saw it then (tests/charm-nest/fixtures/rg-fill-open.json: the records, read only).
-//   1  the second link: order 4244381926 does not go on RG Draft 1 and opens no new draft: it waits while RG Draft 1's green line is cut (cut: "link"), on RG Draft 1
-//   2  an RG-only order goes on RG Draft 1 (no cut); an order of RG Draft 1's own GF sheet (GF Draft 20) goes on it too
-//   3  the first link: RG Draft 1 with no GF / SS link takes order 4244381926 (nested first, nothing cut before)
-//   4  a draft owing its link cut takes nothing and no RG line opens a new draft meanwhile (it waits for the cut); another open RG draft that keeps the rule is used
-//   5  RG Draft 1 cut: the order goes on a new draft on the LEFTOVER of RG Draft 1's own plate (its green line's), not a fresh plate
-//   6  what a Rose Gold nest passes on keeps the rule: never onto a draft it would tie to a second GF sheet
-//   7  10K / 14K exactly as before: the same world turned 10K, Decision 2 still refuses the draft, and no link wait
-//   node tests/charm-nest/rg-fill-open.cjs
+// An incompatible mixed order waits. Only completed partners can trigger a cut.
 'use strict';
 const fs = require('fs'), path = require('path');
 const root = path.join(__dirname, '../..'), Place = require(path.join(root, 'charm-nest-place.js'));
@@ -19,7 +6,16 @@ const FX = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'rg-fill-
 let failed = 0; const ok = (n, c, d) => { console.log((c ? 'OK   ' : 'FAIL ') + n + (c || d === undefined ? '' : ' :: ' + JSON.stringify(d).slice(0, 500))); if (!c) failed++; };
 const clone = o => JSON.parse(JSON.stringify(o));
 const D1 = 'd-bfaa108fb9d28aa7', GF20 = 'd-1ff008d1c436435d', NOW = Date.UTC(2026, 10, 23, 5, 7, 0), PLATE = 'rgs-19c277c9-7607-4545-89a3-f0280e75ef3d';
-function host(records) { return Place.recordHost({ run: FX.run, records, sets: FX.sets, settings: {}, preset: 'A', partial: {}, now: NOW }); }
+function host(records) {
+  // The synthetic match below must exist on both sides, just as in the Library.
+  const sets = clone(FX.sets);
+  for (const r of records) if (r.setId && !r.draft && !FX.sets.some(s => s.setId === r.setId)) {
+    let s = sets.find(s => s.setId === r.setId);
+    if (!s) { s = { setId:r.setId, runId:r.runId, sheetIds:[] }; sets.push(s); }
+    s.sheetIds.push(r.id);
+  }
+  return Place.recordHost({ run: FX.run, records, sets, settings: {}, preset: 'A', partial: {}, now: NOW });
+}
 const pieces = (metal, order) => FX.rosePieces.map((c, i) => Object.assign({}, c, { metal }, order ? { order, poolId: `${order}_1_${i + 1}`, id: `pool:${order}_1_${i + 1}` } : {}));
 function choose(records, metal, order) {
   const W = host(records), rid = order || FX.order, list = pieces(metal, order);
@@ -47,7 +43,7 @@ function separated() {
 }
 /* 1 · the second link */
 { const r = choose(separated(), 'rose');
-  ok('1 · order 4244381926 (GF Draft 21) waits on RG Draft 1 (tied to GF Draft 20) while its green line is cut at once: not placed there, no new draft, no fresh plate', !!r.wait && r.wait.kind === 'green' && r.wait.cut === 'link' && r.waitOn === D1 && !r.fresh, { id: r.id, fresh: r.fresh, wait: r.wait && { kind: r.wait.kind, cut: r.wait.cut, on: r.waitOn } });
+  ok('1 · order 4244381926 (GF Draft 21) waits on RG Draft 1 (tied to GF Draft 20) without forcing its green line: not placed there, no new draft, no fresh plate', !!r.wait && r.wait.kind === 'green' && r.wait.cut === 'section' && r.waitOn === D1 && !r.fresh, { id: r.id, fresh: r.fresh, wait: r.wait && { kind: r.wait.kind, cut: r.wait.cut, on: r.waitOn } });
 }
 /* 2 · RG-only and the draft's own GF sheet */
 { const r = choose(clone(FX.records), 'rose', '9000000001');
@@ -64,14 +60,16 @@ function separated() {
 /* 4 · a draft owing its link cut */
 { const recs = withD1({ roseLinkCut: { at: NOW - 30e3, orderId: FX.order } });
   const r = choose(recs, 'rose', '9000000003');
-  ok('4 · RG Draft 1 owes its link cut: an RG-only order waits for the cut (not on it, no new draft, no fresh plate)', !!r.wait && r.wait.cut === 'link' && r.waitOn === D1 && !r.fresh, { id: r.id, wait: r.wait && r.wait.kind, on: r.waitOn });
+  ok('4 · RG Draft 1 has a stale link request: an RG-only order waits for it to clear (not on it, no new draft, no fresh plate)', !!r.wait && r.wait.cut === 'section' && r.waitOn === D1 && !r.fresh, { id: r.id, wait: r.wait && r.wait.kind, on: r.waitOn });
   const other = clone(recs.find(x => x.id === D1)); Object.assign(other, { id: 'd-other-open', page: 30, roseLinkCut: null, roseStockId: 'rgs-other', charms: other.charms.filter(c => !String(c.poolId).startsWith('4243151567')), createdAt: NOW, cardStartedAt: NOW });
   const r2 = choose(recs.concat([other]), 'rose', '9000000004');
   ok('4 · another open RG draft that keeps the rule takes it meanwhile', r2.id === 'd-other-open' && !r2.wait, { id: r2.id, wait: r2.wait && r2.wait.kind });
 }
 /* 5 · after the cut: the same plate's leftover */
 { const recs = withD1({ roseCutAt: NOW - 10e3, roseCutRevision: 1, roseRevision: 1, rosePlanHash: 'h', roseLinkCut: null });
-  const r = choose(recs, 'rose');
+  const blocked = choose(recs,'rose');
+  ok('a second uncut older RG section is never bypassed', !blocked.fresh && blocked.wait?.cut==='section' && blocked.waitOn!==D1);
+  const r = choose(recs.filter(q=>q.metal!=='rose'||q.id===D1||q.roseCutAt), 'rose');
   ok('5 · RG Draft 1 cut: order 4244381926 goes on a new draft on the leftover of RG Draft 1\'s own plate (revision 1), not a fresh plate', r.fresh && !r.wait && r.left && r.left.stockId === PLATE && r.left.revision === 1, { id: r.id, fresh: r.fresh, left: r.left, wait: r.wait });
 }
 /* 6 · a Rose Gold nest's overflow */
@@ -81,7 +79,7 @@ function separated() {
   ok('6 · what a Rose Gold nest passes on never goes on RG Draft 1 when it would tie it to a second GF sheet', !next || (next.sheetId || next.id) !== D1, { next: next && (next.sheetId || next.id), fresh: !!(next && next._new) });
   const rgOnly = pieces('rose', '9000000005'), from2 = Object.assign({}, from, { charms: rgOnly });
   const next2 = W.rules.nextSheet(from2, rgOnly, {});
-  ok('6 · an RG-only order a nest passes on goes on the open RG draft (RG Draft 1)', !!next2 && (next2.sheetId || next2.id) === D1, { next: next2 && (next2.sheetId || next2.id) });
+  ok('6 · no transfer of an RG-only order between existing RG layouts', !next2, { next: next2 && (next2.sheetId || next2.id) });
 }
 /* 7 · 10K / 14K unchanged */
 for (const metal of ['gold10k', 'gold14k']) {

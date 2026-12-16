@@ -83,9 +83,9 @@
       verification: rec.verification || null, status: rec.status || null, dirty: !!rec.dirty, endedBy: rec.endedBy || null,
       outputs, cloud: outputs, persisted: true, persistedDone: !!outputs && !rec.saving && !(num(rec.filesOwed) > 0),
       density: rec.density, placedCount: rec.placedCount, stock: rec.stock || null,
-      shippedOut: rec.shippedOut || null, roseLinkCut: rec.roseLinkCut || null,
+      shippedOut: rec.shippedOut || null, roseOverflow: rec.roseOverflow || [], roseLinkCut: rec.roseLinkCut || null,
       roseCutAt: num(rec.roseCutAt) || null, rosePlan: parse(rec.rosePlanJson), roseProtected: parse(rec.roseProtectedJson), rosePlanHash: rec.rosePlanHash || null,
-      roseFingerprint: rec.roseFingerprint || null, roseStockId: rec.roseStockId || null, roseRevision: rec.roseRevision, roseAllowanceMm: rec.roseAllowanceMm,
+      roseAutoPlan: rec.roseAutoPlan || null, roseDestination: rec.roseDestination || null, filesOwed:rec.filesOwed, artOwed:rec.artOwed, roseFingerprint: rec.roseFingerprint || null, roseStockId: rec.roseStockId || null, roseRevision: rec.roseRevision, roseAllowanceMm: rec.roseAllowanceMm,
       autoMatched: rec.autoMatched || null, autoCutOff: !!rec.autoCutOff, autoCutWhy: rec.autoCutWhy || null,
       releasedAt: num(rec.releasedAt) || 0, joinedAt: num(rec.joinedAt) || 0, ...(rec.joinedBy ? { joinedBy: rec.joinedBy } : {}),
       keepRelease: rec.keepRelease && typeof rec.keepRelease === "object" ? rec.keepRelease : null, keepInSet: rec.keepInSet || null, ownerSet: rec.ownerSet || null,
@@ -420,15 +420,29 @@
       run.heldSheets = pages.filter(p => p.draft).length;
       return { sets: [...changed], formed: formedTotal, heldSheets: run.heldSheets };
     }
-    /** RGTWO (RGONE, Paul 9 Nov 2026: "there should never be two partial rose gold sheets in one set"; 23 Nov, Set-1: "block a second partial rose gold sheet from joining a set": YES): why this Rose Gold sheet does not join the
-     *  set by itself: it is not full and the set has another Rose Gold sheet that is not full, or a fuller one that joins it now. "" when it may. A person's own press (Include, Cut Sheet, a drop on the set, the owner's word) wins.
-     *  Its pieces are not moved here: a person puts them on the set's one sheet, or presses. Every way in comes through here: the cardinal pull of a cut sheet, the automatic cut's include, a match made earlier. */
+    // The one-RG limit applies to full, partial and already cut sheets.
+    // A stale "awaiting review" state does not make a set with shipped
+    // work a valid destination. Keep existing members and owner decisions.
+    function roseDestinationWait(sh, set) {
+      if (sh?.metal === "rose" && sh.roseDestination && set && sh.roseDestination !== set.setId)
+        return "This Rose Gold section is already matched to a different set";
+      if (!sh || sh.metal !== "rose" || !set || (inSetNow(sh) && sh.setId === set.setId) ||
+          (ownerMoved(sh) && sh.ownerSet.setId === set.setId)) return "";
+      if (PL.roseSetClosed(set) || membersOfSet(set).some(PL.roseWorked))
+        return "This set has production or shipping history. Review the Rose Gold destination before adding work";
+      return "";
+    }
+    function roseCutWait(set, target) {
+      const rows = typeof V.rows === "function" ? V.rows() : linesAsRows(V.run && V.run.lines);
+      return PL.roseCutWait(set, allSheets(), rows, q => SR.isCompleted(q), target);
+    }
     function rgSecond(sh, set, pages, choices, release, admits) {
-      if (sh.metal !== "rose" || sheetFull(sh)) return "";
-      if (sh.rgPress || sh.handSet === set.setId || (ownerMoved(sh) && String(sh.ownerSet.setId || "") === String(set.setId)) || (sh.solidPick === true && !sh.autoMatched)) return "";
-      const part = q => q !== sh && q.metal === "rose" && !q.recalled && (q.placements || []).length > 0 && !sheetFull(q);
+      if (sh.metal !== "rose") return "";
+      const pause = roseDestinationWait(sh, set);
+      if (pause) return pause;
+      const part = q => q !== sh && q.metal === "rose" && !q.recalled && !q.archived;
       const here = membersOfSet(set).find(part) || pages.find(q => part(q) && !inSetNow(q) && (q.placements || []).length > (sh.placements || []).length && release(q, set.seq).include && admits(q, set) && ownerWants(q, set) && !joinRefusedOf(q, set));
-      return here ? `Waits: ${set.name || "the set"} has ${sheetNameOf(here)} (${(here.placements || []).length} pieces, not full), and a set never takes two partial Rose Gold sheets by itself. Put its pieces on ${sheetNameOf(here)}, or press Include to add it anyway` : "";
+      return here ? `Waits: ${set.name || "the set"} has ${sheetNameOf(here)} (${(here.placements || []).length} pieces, already assigned). A set holds one Rose Gold sheet. The sheets stay separate` : "";
     }
     /** One open set kept as the rules say (Gate.tendSet): a sheet a PERSON marked to leave it goes back out (NOSETPULL: the only way out), the set's lists follow its members,
      *  a sheet the set takes now joins with its number and file name. */
@@ -467,6 +481,10 @@
         if (sh.setId && !sh.draft) continue;
         if (!admits(sh, set)) continue;
         if (!ownerWants(sh, set)) continue;   // (OWNEROVERRIDE)
+        if (["gold","silver"].includes(sh.metal)) {
+          const reason = PL.roseJoinWait(set, membersOfSet(set), [sh]);
+          if (reason) { sh.setWait = reason; continue; }
+        }
         { const two = rgSecond(sh, set, pages, choices, release, admits); if (two) { sh.setWait = two; continue; } }   // (RGTWO)
         { const rf = joinRefusedOf(sh, set); if (rf) { sh.setWait = rf; continue; } }
         if (SRt && typeof SRt.isPartial === "function" && SRt.isPartial(sh) && !(sh.handSet === set.setId && !sh.cardinalHome)) continue;   // (NOPARTIALSET)
@@ -535,7 +553,7 @@
     }
 
     /* ══ the automatic green-line cut's choices (Gate.autoCut, RGONE, RGCLEAR), as decisions: the cloud's green-line unit (_charmNestGreenLine.js autoUnit) and the page's Gate.autoCut
-       / rgOneMerge (charm-nest-bridge.js) both carry them out (GREENCORE, Paul 20 Nov 2026: the Rose Gold cut is one copy too). What only a page knows is handed in through the view:
+       (charm-nest-bridge.js) both carry them out (GREENCORE, Paul 20 Nov 2026: the Rose Gold cut is one copy too). What only a page knows is handed in through the view:
          V.roseBusy(p, kind)  its in-memory flags: "retro" (_roseAction, _autoCutting), "cut" (+ _rosePlanning, _roseLoading), "merge" (_roseAction, _autoCutting), "trim" (_incBusy, ...)
          V.canClear()         a take-off can run here (the page: SheetWin.takeOffOrder)      V.clearBusy(p)   a clear of this sheet is running (the page's rgClearBusy)
          V.canCut()           a cut can run here (the page: RoseStock.record and the cloud reachable)
@@ -553,7 +571,7 @@
         const h = W && GH.get(W.idOf.get(p));
         // A released draft has no more room for a merge. Once cut, only
         // the saved contour can prove that no partial plate remains.
-        if (p.roseCutAt ? p.rosePlan?.full : sheetFull(p)) continue;
+        if (p.archived) continue;
         // (RGTWO: a cut sheet in no set yet counts in the set it will join, its home: at 10:13 on 23 Nov the second sheet of Set-1 was cut while the first, cut at 2:17, waited to join that very set)
         if (p.roseCutAt) { const sid = inSetNow(p) ? String(p.setId) : h && h.home && !(p.leftSet && String(p.leftSet) === String(h.home)) && !(ownerMoved(p) && String(p.ownerSet.setId || "") !== String(h.home)) ? String(h.home) : null; if (sid) add(cutIn, sid, p); continue; }
         if (!rgPlaced(p)) continue;
@@ -562,15 +580,7 @@
       for (const l of uncut.values()) l.sort((a, b) => rgPlaced(b) - rgPlaced(a) || (+a.page || 0) - (+b.page || 0));
       return { uncut, cutIn };
     }
-    const rgOneNoRoom = (tried, home, list) => list.slice(1).every(src => (src.charms || []).filter(c => activePiece(src,c)).map(orderOfCharm).filter(Boolean).every(o => { const t = got(tried, home + "|" + src.sheetId + "|" + o); return t && t.room; }));
-    /* RGONE's move, one order at a time (the page's rgOneMerge, the cloud's merge): a sheet being nested, saved, cut by hand or holding a drawn line takes and gives nothing; each order
-       of a smaller sheet is tried at most once a minute; a sheet cut, cut on the laser or recalled is refused at the move itself (rgOneGuard) */
-    const rgOneBusy = p => !!(p.roseLinkCut || p.autoCutOff || p.leftSet || busyOf(p, "merge") || p.dirty || nesting(p) || !p.persistedDone || p._manualHold || p.rosePlan || p.roseProtected);
-    const rgOneOrders = src => [...new Set((src.charms || []).filter(c => activePiece(src,c)).map(orderOfCharm).filter(Boolean))];
-    const rgOneKey = (home, src, o) => home + "|" + src.sheetId + "|" + o;
-    const rgOneDue = (tried, key) => { const last = got(tried, key); return !(last && V.now - num(last.at) < 60000); };
     const rgOnePieces = (src, o) => (src.charms || []).filter(c => activePiece(src,c) && orderOfCharm(c) === o);
-    const rgOneGuard = sh => (sh.roseCutAt || +sh.laserDoneAt > 0 || sh.recalled ? "it is cut" : sh._manualHold ? "it is being changed by hand" : "");
     function rgForeign(p, home) {
       const prot = p.roseCutAt && p.roseProtected && Array.isArray(p.roseProtected.placements) ? new Set(p.roseProtected.placements.map(q => q.id)) : null;
       const ids = prot || new Set((p.placements || []).map(q => q.id));
@@ -626,40 +636,55 @@
       // A2 · a Rose Gold sheet already cut into an open set that holds an order of another set inside its line (retroactive RGCLEAR)
       phase("[Gate.rgClear] retro", () => { const setsNow = ofRun(run.runId).filter(s => !s.committedAt);
         for (const p of allSheets().filter(p => p.runId === run.runId && p.metal === "rose" && p.roseCutAt && !(+p.laserDoneAt > 0) && !p.recalled && inSetNow(p))) {
-          const s = setsNow.find(x => x.setId === p.setId); if (!s || approvedSet(s)) continue;
+          const s = setsNow.find(x => x.setId === p.setId); if (!s || approvedSet(s) || PL.roseSetClosed(s) || membersOfSet(s).some(PL.roseWorked)) continue;
           if (busyOf(p, "retro") || p._manualHold || nesting(p)) continue;
           if (!canClear || clearBusy(p)) continue;
           const foreign = rgForeign(p, String(s.setId)); if (foreign.length) { const c = { sheet: p, setId: String(s.setId), setName: s.name || "its set", foreign, cut: true }; out.clear.push(c); out.steps.push(Object.assign({ kind: "clear" }, c)); }
         } });
       if (typeof V.canCut === "function" && !V.canCut()) return out;
       const main = () => {
-        const setsNow = ofRun(run.runId).filter(s => !s.committedAt), W = cardinalView(run), GH = W ? greenHomesOf(W, run) : new Map(), RG1 = rgOneGroups(run, W, GH), merging = new Set();
+        const setsNow = ofRun(run.runId).filter(s => !s.committedAt), W = cardinalView(run), GH = W ? greenHomesOf(W, run) : new Map(), RG1 = rgOneGroups(run, W, GH);
         for (const p of allSheets().filter(p => p.runId === run.runId && p.metal === "rose" && !p.roseCutAt && !(+p.laserDoneAt > 0) && !p.recalled)) {
           if (busyOf(p, "cut") || p.dirty || nesting(p) || !p.persistedDone || !(p.verification && p.verification.ok) || !rgPlaced(p) || p._manualHold) continue;   // A3
           let h = W && GH.get(W.idOf.get(p)), free = false;
-          // A5 RGREST (Paul, 15 Nov 2026): a FINISHED Rose Gold sheet (full, or a later Rose Gold sheet of the run in the line has taken pieces) that no order ties to another sheet joins the newest open set
+          if (inSetNow(p) && !h?.partners?.length) { h = { home: p.setId, partners: [], split: [] }; free = true; }
+          // A5 RGREST (Paul, 15 Nov 2026): a full Rose Gold sheet that no order ties to another sheet joins the newest open set
           if ((!h || !h.home) && !(h && h.partners && h.partners.length)) {
-            let done = !!p.releaseFull || sheetFull(p);
-            if (!done) { const line = lineOf("rose"), at = line.indexOf(p); done = at >= 0 && line.slice(at + 1).some(q => q && q.runId === run.runId && !q.recalled && rgPlaced(q) > 0); }
-            const nst = done ? newestOpenOf(run.runId) : null;
+            // A later draft does not prove that this physical plate ran out.
+            const done = !!p.releaseFull || sheetFull(p);
+            const nst = done ? openSetsOf(run.runId).slice().reverse().find(s=>!approvedSet(s) && !roseDestinationWait(p,s) &&
+              !membersOfSet(s).some(q=>q.metal==="rose" && !q.recalled) && !roseCutWait(s,p)) : null;
             if (nst && !approvedSet(nst)) { h = { home: nst.setId, partners: [], split: [] }; free = true; }
           }
           if (!h || !h.home) continue;
           if (p.autoCutOff || (p.leftSet && !inSetNow(p) && String(p.leftSet) === String(h.home))) continue;   // A6 (a person's take-out wins)
           if (ownerMoved(p) && String(p.ownerSet.setId || "") !== String(h.home)) continue;                       // A6 OWNEROVERRIDE
-          { const home = String(h.home), stName = (setsNow.find(x => x.setId === h.home) || {}).name || "its set", cutOther = p.rosePlan?.full ? [] : (RG1.cutIn.get(home) || []).filter(q => q !== p), sibs = sheetFull(p) ? [] : RG1.uncut.get(home) || [];
-            if (cutOther.length) { const words = `${stName} already has ${sheetNameOf(cutOther[0])} cut: a set never takes two partial Rose Gold sheets by itself, so ${sheetNameOf(p)} is not cut automatically. Press its Cut Sheet to add it anyway, or move its pieces`;
+          const target = setsNow.find(x => x.setId === h.home);
+          if (!target || approvedSet(target)) continue;
+          const pause = roseDestinationWait(p, target) || roseCutWait(target, p);
+          if (pause) { out.said[p.sheetId] = pause; out.steps.push({kind:"separate", sheet:p, words:pause}); continue; }
+          // Existing membership wins over an outside reservation. A cut
+          // draft cannot reserve the slot occupied by its own blocker.
+          { const home = String(h.home), stName = target.name || "its set";
+            const held = membersOfSet(target).find(q => q.metal === "rose" && !q.recalled);
+            const cutOther = (RG1.cutIn.get(home) || []).filter(q => q !== p && (held !== p || inSetNow(q)));
+            const sibs = (RG1.uncut.get(home) || []).filter(q => !held || inSetNow(q));
+            if (held && held !== p && !inSetNow(p) && !cutOther.length) {
+              out.said[p.sheetId] = stName + " already has a partial Rose Gold sheet. Keep this draft separate";
+              continue;
+            }
+            if (cutOther.length) { const words = `${stName} already has ${sheetNameOf(cutOther[0])} cut: a set never takes two partial Rose Gold sheets by itself, so ${sheetNameOf(p)} is not cut automatically. Review the destination of each sheet`;
               out.said[p.sheetId] = words; out.steps.push({ kind: "cutOther", sheet: p, other: cutOther[0], setName: stName, words }); continue; }
-            if (sibs.length > 1 && !rgOneNoRoom(st.oneTried || {}, home, sibs)) {
-              const words = `${stName} has ${sibs.length} Rose Gold sheets (${sibs.map(q => `${sheetNameOf(q)}: ${rgPlaced(q)} piece${rgPlaced(q) === 1 ? "" : "s"}`).join(", ")}): their pieces go onto ${sheetNameOf(sibs[0])} first, then that one sheet is cut`;
-              out.said[p.sheetId] = words; out.steps.push({ kind: "mergeWait", sheet: p, words });
-              if (!merging.has(home)) { merging.add(home); const m = { home, setName: stName, list: sibs }; out.merge.push(m); out.steps.push(Object.assign({ kind: "merge" }, m)); }
+            if (sibs.length > 1) {
+              const words = `${stName} has ${sibs.length} Rose Gold sheets linked to it. They must stay separate. Review their destinations before cutting`;
+              out.said[p.sheetId] = words;
+              out.steps.push({ kind: "separate", sheet: p, words });
               continue;
             }
             out.steps.push({ kind: "passOne", sheet: p }); }
           if (inSetNow(p) && p.setId !== h.home) continue;                                                                   // A8
           if (!free && !h.partners.some(i => { const q = W.page.get(i); return q && q.setId === h.home && !q.draft && SR && SR.isCompleted(q); })) continue;   // A9
-          const s = setsNow.find(x => x.setId === h.home); if (!s || approvedSet(s) || (!free && (!SR || !SR.closed(membersOfSet(s))))) continue;
+          const s = setsNow.find(x => x.setId === h.home); if (!s || approvedSet(s)) continue; // roseCutWait has checked each individual member
           if (canClear) {   // A10 RGCLEAR (a clear of this sheet still running holds its cut too)
             if (clearBusy(p)) continue;
             const foreign = [...new Set(rgForeign(p, String(s.setId)).concat(rgLoose(p, String(s.setId))))];   // (RGSETS: an order whose own GF / SS sheet forms a later set goes past the line too)
@@ -722,7 +747,7 @@
     /** The ONE set a green-line sheet belongs to (greenHomesOf), for a person's Cut Sheet press: its home, else the run's newest open set (the set the page's Include puts it in). */
     function homeSetOf(p) {
       const W = cardinalView(V.run), GH = W ? greenHomesOf(W, V.run) : new Map(), h = W && GH.get(W.idOf.get(p));
-      const sid = (h && h.home) || (inSetNow(p) ? p.setId : null);
+      const sid = inSetNow(p) ? p.setId : (h && h.home);
       return (sid && ofRun(V.run.runId).find(s => s.setId === sid)) || newestOpenOf(V.run.runId);
     }
     /** The marks the page drew on each sheet's card (setWait, cardinalHold, cardinalNote, cardinalPull, cardinalHome, greenAway): sheetId → words. */
@@ -735,9 +760,9 @@
       return out;
     }
 
-    return { assemble, tendSet, cardinalApply, cardinalView, greenHomesOf, formationOf, cardinalSplit, policy, basePolicy, cannotJoin, goldGap, inSetNow, picked, staysInSet, staysCut, staysJoined, staysWaiting,
+    return { assemble, tendSet, roseCutWait, roseDestinationWait, cardinalApply, cardinalView, greenHomesOf, formationOf, cardinalSplit, policy, basePolicy, cannotJoin, goldGap, inSetNow, picked, staysInSet, staysCut, staysJoined, staysWaiting,
       openSetsOf, membersOfSet, formedOnce, closedSet, collectingOf, newestOpenOf, waitingOf, selfCheck, invariantInput, autoCutPlan, homeSetOf, rgForeign, rgStillForeign, rgOneGroups, waitsOf,
-      rgOneBusy, rgOneOrders, rgOneKey, rgOneDue, rgOnePieces, rgOneGuard, rgOneNoRoom, cutKey, lineOf, trimPlan, unpairPlan, fixedSheetBusy,
+      rgOnePieces, cutKey, lineOf, trimPlan, unpairPlan, fixedSheetBusy,
       sheetNameOf, solidMark, modern, ofRun, allSheets, approvedSet, busySheet, sheetFull, ownerMoved, leftSetOf, labelOf, rgLoose, rgSecond };
   }
 

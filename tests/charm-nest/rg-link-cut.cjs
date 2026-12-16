@@ -1,14 +1,5 @@
-// RGLINK, the cloud's part (Paul, 23 Nov 2026: "another multi piece mixed order arrives to the GF draft sheet and forces the Green Cut line to occure so as to not connect 2 GF or SS sheets
-// to a single RG sheet" · "It's much more challenging to cut the green line after parts have been nested"). The placement marks the Rose Gold draft an order would tie to a second GF / SS
-// sheet (roseLinkCut; rg-fill-open.cjs); the green line's link cut (_charmNestGreenLine.js linkUnit, pass item "greenLinks" of lane "rosecut") draws its line around what it holds and records
-// its cut AT ONCE, in no set yet; the next draft claims the leftover of that same plate (_charmNestNestStep.js claimStock).
-// Offline: the real driver pass and the library handler (rosePlan, roseRecordCut, roseClaim, putSheet) on the in-memory cloud of _cloudFakes.cjs, seeded with RG Draft 1 and its plate as the
-// live cloud holds them (fixtures/rg-empty.json, read only). The charm outlines are each placement's rectangle (the designs are not downloaded). No network, no Etsy.
-//   1  RG Draft 1 marked: one pass cuts it (its line drawn, its cut recorded on its own plate: revision 1, the plate free again for its leftover), the mark gone; it stays a draft in no set
-//   2  a draft being written waits (not cut, mark kept) and is cut the pass after it is written
-//   3  a 10K sheet is never cut by it (the server refuses 10K / 14K by the automatic route)
-//   4  the next Rose Gold draft, opened on that leftover (greenLeftover), claims THAT plate (revision 1), not a fresh one
-//   node tests/charm-nest/rg-link-cut.cjs
+// Legacy links are retired without consuming metal. See rg-auto-adversarial.cjs
+// for the independent automatic cut path. Run with node tests/charm-nest/rg-link-cut.cjs.
 'use strict';
 process.env.EDIT_PASSCODE = 'test-pass';
 const fs = require('fs'), path = require('path');
@@ -17,12 +8,9 @@ const F = require('./_cloudFakes.cjs')({ now: T0 });
 const log0 = console.log.bind(console); if (!process.env.RGDEBUG) { console.log = () => {}; console.warn = () => {}; console.error = () => {}; }
 let failed = 0;
 const ok = (name, cond, detail) => { log0((cond ? 'OK   ' : 'FAIL ') + name + (cond || detail === undefined ? '' : ' :: ' + JSON.stringify(detail).slice(0, 900))); if (!cond) failed++; };
-// the outlines: each placement's own rectangle, turned by its angle (Shapes.forSheet reads the designs from storage, which this test does not hold)
-{ const file = path.join(F.fnDir, '_charmNestRoseShapes.js'), real = require(file), Rose = require(path.join(F.fnDir, '../../charm-nest-rose.js'));
-  const W = 283.46456692913387, H = 141.73228346456693, clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-  const rect = p => { const r = Math.max(2, Math.min(+p.wPt || 10, +p.hPt || 10) * 0.3), cx = clamp(+p.cxPt, r + 1, W - r - 1), cy = clamp(+p.cyPt, r + 1, H - r - 1);
-    return [[cx - r, cy - r], [cx + r, cy - r], [cx + r, cy + r], [cx - r, cy + r]]; };
-  real.forSheet = async (ctx, rec) => (rec.placements || []).map(p => Rose.slimShape({ id: p.id, paths: [rect(p)], ink: [] })); }
+// Fail safely if a regression tries to load artwork during link processing.
+let vectorReads=0;
+F.load('_charmNestRoseShapes.js').forSheet=async()=>{ vectorReads++; throw Error('legacy link attempted to plan'); };
 const lib = F.load('charmNestLibrary.js'), Drive = F.load('_charmNestDrive.js'), Lease = F.load('_charmNestLease.js'), Green = F.load('_charmNestGreenLine.js'), NestStep = F.load('_charmNestNestStep.js');
 const FX = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'rg-empty.json'), 'utf8'));
 const R = FX.runId, D1 = FX.tgt.id, PLATE = FX.tgt.roseStockId;
@@ -38,11 +26,10 @@ function seed(edit) {
   const d1 = clone(FX.tgt); Object.assign(d1, { roseLinkCut: MARK, outputs: { ai: { path: 'charmnest/x/RG_working.ai', url: 'https://example.invalid/x.ai' } }, nestJob: { id: 'nest-x', status: 'nested', at: T0 - 600e3 }, filesJob: null, nestOwed: null });
   F.seed('Charm_Nest_Sheets/' + D1, d1);
   for (const [id, s] of Object.entries(FX.stocks)) if (id === PLATE) F.seed('Charm_Nest_Rose_Stock/' + id, clone(s));
-  // RGSETS superseded the original two-draft trigger. The worker must
-  // re-check two distinct sets, including when a request was cancelled.
+  // A pending arrival belongs to a different existing set.
   for (const [n, order] of [[1, d1.charms[0].order], [2, MARK.orderId]]) {
     const id = 'gf-partner-' + n, piece = { id: 'c' + n, poolId: order + '_100_1', order };
-    F.seed('Charm_Nest_Sheets/' + id, { id, runId: R, metal: 'gold', setId: 'set-test-' + n, draft: false, orders: [order],
+    F.seed('Charm_Nest_Sheets/' + id, { id, runId: R, metal: 'gold', setId: 'set-test-' + n, draft: false, releaseFull: true, orders: [order],
       poolIds: [piece.poolId], charms: [piece], placements: [{ id: piece.id }], page: n });
     F.seed('Charm_Nest_Sets/set-test-' + n, { setId: 'set-test-' + n, runId: R, sheetIds: [id], seq: n });
   }
@@ -54,76 +41,186 @@ async function pass(items) {
   return Drive.pass({ db: F.db, Lib: lib, nonce, passItems: items || Green.units.passItems.filter(p => p.name === 'greenLinks'), sleep: async () => {}, renewMs: 0, budgetMs: 600000 });
 }
 
+
+// Link requests are obsolete intake markers. Only the separate automatic
+// eligibility pass can draw and cut an RG section. Exercise the actual driver,
+// fenced library writes and run data migration with in-memory fixtures.
+const assert = require('node:assert/strict');
+const {isDeepStrictEqual: same} = require('node:util');
+const Place = require('../../charm-nest-place.js');
+const SHEETS = 'Charm_Nest_Sheets/', STOCK = 'Charm_Nest_Rose_Stock/', RUN = 'Charm_Nest_Runs/' + R;
+const key = '4244381926_5306860871';
+const ids = [key + '_1', key + '_2'];
+const patch = (id, fields) => F.seed(SHEETS + id, { ...sheet(id), ...fields });
+const runLines = lines => F.seed(RUN, { ...F.doc(RUN), lines });
+const waiting = (cut, poolIds = ids) => ({ orderId: MARK.orderId, material: 'rose', state: 'waiting', poolIds,
+  wait: { kind: 'green', cut, material: 'rose', sheetId: D1, at: T0 - 60000 }, reason: 'waiting for the original section' });
+const spy = F.spy(lib);
+async function readLines() {
+  const r = await lib.handler({ httpMethod: 'POST', headers: { 'x-edit-passcode': 'test-pass' },
+    body: JSON.stringify({op:'runGet',runId:R}) });
+  const data = JSON.parse(r.body);
+  assert.equal(r.statusCode, 200, data.error);
+  return data.run.lines;
+}
+// Read-only checks on the layout and its plate also catch a transient reservation,
+// even if a later operation rolls it back before the end of this pass.
+async function links(intercept) {
+  const before = sheet(D1), plates = F.list('Charm_Nest_Rose_Stock'), old = spy.ops.length;
+  if (!intercept) await pass();
+  else await pass([{name:'greenLinks',lane:'rosecut',unit:ctx=>Green.linkUnit({...ctx,call:(b,u)=>intercept(b,()=>ctx.call(b,u))})}]);
+  const after = sheet(D1);
+  const forbidden = spy.ops.slice(old).map(x=>x.op).filter(op=>/^(roseClaim|roseRelease|rosePlan|roseRecordCut|roseReopen|cloudTakeOff|setUpdate|placeOnSheet)$/.test(op));
+  assert.deepEqual(forbidden, [], 'link processing attempted a cut, membership change or transfer');
+  assert.deepEqual(F.list('Charm_Nest_Rose_Stock'), plates);
+  for (const field of ['roseCutAt','rosePlanHash','roseProtectedJson','roseStockId','setId','draft','poolIds','placements'])
+    assert.deepEqual(after[field], before[field], 'link processing changed '+field);
+}
+const anotherPass = async () => { F.clock.advance(120000); await links(); };
+
 (async () => {
-  /* 1 · the link cut */
-  seed(); await pass();
-  let d = sheet(D1), st = stock(PLATE);
-  ok('1 · RG Draft 1 marked: its green line is drawn and its cut recorded at once (on its own plate)', !!d.roseCutAt && !!d.rosePlanHash && d.roseStockId === PLATE, { roseCutAt: d.roseCutAt, plan: !!d.rosePlanHash, stock: d.roseStockId });
-  ok('1 · the plate is at revision 1, free again for its leftover (no owner, available), its last cut RG Draft 1\'s', st.revision === 1 && st.owner == null && st.available === true && st.lastCutSheetId === D1, { revision: st.revision, owner: st.owner, available: st.available, last: st.lastCutSheetId });
-  ok('1 · the mark is gone; the draft is in no set (it joins the set its GF sheet forms)', !d.roseLinkCut && !(d.setId && !d.draft) && d.draft === true, { mark: d.roseLinkCut, setId: d.setId, draft: d.draft });
-  /* 2 · being written */
-  seed(() => { const x = sheet(D1); x.filesOwed = T0 - 5e3; F.seed('Charm_Nest_Sheets/' + D1, x); }); await pass();
-  d = sheet(D1);
-  ok('2 · a draft being written waits: not cut, its mark kept', !d.roseCutAt && !!d.roseLinkCut, { roseCutAt: d.roseCutAt, mark: d.roseLinkCut });
-  { const x = sheet(D1); x.filesOwed = null; F.seed('Charm_Nest_Sheets/' + D1, x); } F.clock.set(T0 + 120e3); await pass();
-  d = sheet(D1);
-  ok('2 · once written, the next pass cuts it', !!d.roseCutAt && !d.roseLinkCut, { roseCutAt: d.roseCutAt, mark: d.roseLinkCut });
-  /* 3 · 10K never */
-  seed(() => { const x = sheet(D1); x.metal = 'gold10k'; F.seed('Charm_Nest_Sheets/' + D1, x); const s = stock(PLATE); s.metal = 'gold10k'; F.seed('Charm_Nest_Rose_Stock/' + PLATE, s); }); await pass();
-  d = sheet(D1);
-  ok('3 · a 10K sheet is never cut by the link cut', !d.roseCutAt && stock(PLATE).revision === 0, { roseCutAt: d.roseCutAt, revision: stock(PLATE).revision });
-  /* 4 · the next draft claims the leftover */
-  seed(); await pass();
-  const nd = { id: 'd-next-rg', runId: R, metal: 'rose', page: 9, draft: true, setId: null, charms: clone(FX.src.charms), poolIds: clone(FX.src.poolIds || []), placements: [], greenLeftover: { stockId: PLATE, revision: 1, partialId: `${PLATE}-1`, from: D1 }, layoutRev: 1, contentRev: 1 };
-  F.seed('Charm_Nest_Sheets/' + nd.id, nd);
-  // (another Rose Gold leftover, cut later than RG Draft 1's: the automatic choice (newest leftover) would take it; the draft opened on RG Draft 1's leftover must not)
-  F.seed('Charm_Nest_Rose_Stock/rgs-other-left', Object.assign(clone(stock(PLATE)), { id: 'rgs-other-left', revision: 2, owner: null, available: true, lastCutAt: T0 + 200e3, lastCutSheetId: 'rose-other' }));
-  const S = { stockPreset: null, settings: { stock: {} } };
-  // (the nest step's own claim, as the driver calls it: the cloud's fenced call)
-  let err = 'not run'; F.clock.set(T0 + 300e3);
-  await pass([{ name: 'claimTest', lane: 'rosecut', unit: async ctx => { err = await NestStep.claimStock(ctx, sheet(nd.id), S, { rose: { mode: 'auto' } }); return undefined; } }]);
-  const n2 = sheet(nd.id);
-  ok('4 · the next Rose Gold draft, opened on that leftover, claims THAT plate (revision 1), not a fresh one nor a newer leftover of another plate', n2.roseStockId === PLATE && +n2.roseRevision === 1 && stock(PLATE).owner === nd.id, { stock: n2.roseStockId, revision: n2.roseRevision, owner: stock(PLATE).owner, err });
-  /* 5 · the order that waited goes on (a resting run comes back to its steps only when a line changes: the cut alone did not bring it back, RG Draft 1 at 02:17) */
-  seed(() => { const run = F.doc('Charm_Nest_Runs/' + R); run.lines = Object.assign({}, run.lines || {}, { '4244381926_5306860871': { orderId: '4244381926', material: 'rose', state: 'waiting', poolIds: ['4244381926_5306860871_1', '4244381926_5306860871_2'], wait: { kind: 'green', cut: 'link', material: 'rose', sheetId: D1, page: 7, at: T0 - 60e3 }, reason: 'waits while the green line of RG Draft 7 is cut' } }); F.seed('Charm_Nest_Runs/' + R, run); });
-  await pass();
-  const lineNow = async () => { const r = await lib.handler({ httpMethod: 'POST', headers: { 'x-edit-passcode': 'test-pass' }, body: JSON.stringify({ op: 'runGet', runId: R }) }); let o = {}; try { o = JSON.parse(r.body || '{}'); } catch (_) {} return (((o.run || {}).lines) || {})['4244381926_5306860871'] || {}; };
-  let ln = await lineNow();
-  ok('5 · the line that waited is not set going before the cut (still waiting)', ln.state === 'waiting' || !!sheet(D1).roseCutAt, { state: ln.state, cut: !!sheet(D1).roseCutAt });
-  F.clock.set(T0 + 600e3); await pass();
-  ln = await lineNow();
-  ok('5 · once RG Draft 1 is cut, the order line that waited on it goes on ("pooled", no wait): the placement puts it on the leftover', !!sheet(D1).roseCutAt && ln.state === 'pooled' && !ln.wait, { state: ln.state, wait: ln.wait, cut: !!sheet(D1).roseCutAt });
-  // The mark is a request, not proof. A changed or shipped partner cancels it.
-  seed(() => { const s = sheet('gf-partner-2'); s.shippedOut = { [s.poolIds[0]]:{at:T0} }; F.seed('Charm_Nest_Sheets/gf-partner-2',s); });
-  await pass();
-  ok('shipped historical link no longer forces a cut', !sheet(D1).roseCutAt && !sheet(D1).roseLinkCut);
-  seed(() => { const s = sheet(D1); s.autoCutOff = true; F.seed('Charm_Nest_Sheets/'+D1,s); });
-  await pass();
-  ok('manual removal wins', !sheet(D1).roseCutAt && !sheet(D1).roseLinkCut);
-  seed(() => { for(let i=0;i<23;i++) F.seed('Charm_Nest_Sheets/a-stale-'+i,{runId:'old',roseLinkCut:MARK}); });
-  await pass();
-  ok('another run cannot starve the next page of link requests', !!sheet(D1).roseCutAt);
-  seed(() => { const s = sheet(D1); s.roseStockId=null; F.seed('Charm_Nest_Sheets/'+D1,s); });
-  await pass();
-  ok('interrupted reservation resumes the owned plate without a duplicate', sheet(D1).roseStockId===PLATE && !!sheet(D1).roseCutAt, sheet(D1).roseLinkCut);
-  seed(() => { const s = sheet(D1); s.roseStockId=null; F.seed('Charm_Nest_Sheets/'+D1,s); const plate=stock(PLATE);plate.owner='different-sheet';F.seed('Charm_Nest_Rose_Stock/'+PLATE,plate); });
-  await pass();
-  ok('a missing plate never steals metal from another sheet', sheet(D1).roseStockId && sheet(D1).roseStockId!==PLATE && !!sheet(D1).roseCutAt && stock(PLATE).owner==='different-sheet',sheet(D1).roseLinkCut);
-  seed(() => {
-    const partner=sheet('gf-partner-2'), another=sheet(D1).charms[0].order;
-    partner.charms[0].order=another; partner.charms[0].poolId=another+'_101_1'; partner.orders=[another]; partner.poolIds=[partner.charms[0].poolId];
-    F.seed('Charm_Nest_Sheets/gf-partner-2',partner);
+  for (const [label, edit] of [
+    ['both linked partners full',()=>{}],
+    ['GF still filling',()=>patch('gf-partner-1',{releaseFull:false})],
+    ['SS still filling',()=>{
+      const id='ss-third', set=F.doc('Charm_Nest_Sets/set-test-1');
+      F.seed(SHEETS+id,{...sheet('gf-partner-1'),id,metal:'silver',releaseFull:false});
+      F.seed('Charm_Nest_Sets/set-test-1',{...set,sheetIds:[...set.sheetIds,id]});
+    }],
+    ['finished destination',()=>{
+      const k='Charm_Nest_Sets/set-test-1';
+      F.seed(k,{...F.doc(k),completedAt:T0});
+    }],
+    ['shipped partner',()=>patch('gf-partner-2',{shippedOut:{[sheet('gf-partner-2').poolIds[0]]:{at:T0}}})],
+    ['manual removal',()=>patch(D1,{autoCutOff:true})],
+    ['missing reservation',()=>patch(D1,{roseStockId:null})],
+    ['plate owned elsewhere',()=>{
+      patch(D1,{roseStockId:null});
+      F.seed(STOCK+PLATE,{...stock(PLATE),owner:'another-sheet'});
+    }],
+    ['existing multi-set conflict',()=>{
+      const partner=sheet('gf-partner-2'), order=sheet(D1).charms[0].order, poolId=order+'_101_1';
+      patch(partner.id,{orders:[order],poolIds:[poolId],charms:[{...partner.charms[0],order,poolId}]});
+    }],
+    ['preexisting protected boundary',()=>patch(D1,{rosePlanHash:'existing-plan',roseProtectedJson:'{"version":1}'})]
+  ]) {
+    seed(edit);
+    await links();
+    ok(label+' clears the obsolete marker without cutting or moving a piece', !sheet(D1).roseLinkCut && !sheet(D1).roseCutAt);
+  }
+
+  seed(()=>patch(D1,{filesOwed:T0-5000,verification:{ok:false},roseLinkCut:{...MARK,attempts:4,retryAt:T0+3600000,why:'old failure'}}));
+  await links();
+  ok('a failed old request cannot hold intake while files are being written', !sheet(D1).roseLinkCut && !!sheet(D1).filesOwed);
+  patch(D1,{filesOwed:null,verification:{ok:true},layoutRev:25,previewRev:25});
+  await anotherPass();
+  ok('a new verified layout does not resurrect an old link cut', !sheet(D1).roseLinkCut && !sheet(D1).roseCutAt);
+  for (const metal of ['gold10k','gold14k']) {
+    seed(()=>{patch(D1,{metal});F.seed(STOCK+PLATE,{...stock(PLATE),metal});});
+    await links();
+    ok(metal+' is untouched',same(sheet(D1).roseLinkCut,MARK) && stock(PLATE).revision===0);
+  }
+  seed(()=>{
+    for(let i=0;i<23;i++) F.seed(SHEETS+'a-stale-'+i,{runId:'old',roseLinkCut:MARK});
+    F.seed(SHEETS+'a-archived',{runId:R,metal:'rose',archived:true,roseLinkCut:MARK});
   });
-  await pass();
-  ok('an existing multi-set conflict cannot be sealed by a pending request',!sheet(D1).roseCutAt && /different sets/.test(sheet(D1).roseLinkCut?.why),sheet(D1).roseLinkCut);
-  seed(() => { const s=sheet(D1); s.verification={ok:false}; F.seed('Charm_Nest_Sheets/'+D1,s); });
-  await pass(); const blocked=sheet(D1).roseLinkCut;
-  ok('failure is visible and backed off without a cut', !!blocked?.why && blocked.retryAt>T0 && !sheet(D1).roseCutAt,blocked);
-  await pass();
-  ok('an unchanged refused request does not repeat the work immediately',sheet(D1).roseLinkCut?.attempts===1);
-  { const s=sheet(D1); s.verification={ok:true}; s.layoutRev++; s.previewRev=s.layoutRev; F.seed('Charm_Nest_Sheets/'+D1,s); }
-  await pass();
-  ok('a verified new layout retries immediately',!!sheet(D1).roseCutAt && !sheet(D1).roseLinkCut);
+  await links();
+  ok('another run cannot hide the active mark after the first page',!sheet(D1).roseLinkCut &&
+    same(sheet('a-stale-0').roseLinkCut,MARK) && same(sheet('a-archived').roseLinkCut,MARK));
+
+  // A legacy marker is retired first. Its waiting line returns to placement
+  // review on the next pass. An incompatible order must still wait there.
+  const section=waiting('section',[MARK.orderId+'_1111_1']),overflow=waiting('overflow',[MARK.orderId+'_2222_1']);
+  seed(()=>runLines({[key]:waiting('link'),section,overflow}));
+  await links();
+  let lines=await readLines();
+  ok('retiring a marker does not immediately wake any wait',same(lines,{[key]:waiting('link'),section,overflow}));
+  await anotherPass(); lines=await readLines();
+  const ln=lines[key], run=F.doc(RUN);
+  const pick=Place.recordHost({run:{...run,lines},records:F.list('Charm_Nest_Sheets'),sets:F.list('Charm_Nest_Sets')})
+    .rules.chooseSheet({run:{...run,lines},metal:'rose',rid:MARK.orderId,list:[],matePages:[]});
+  ok('legacy wake-up returns both copies to review without inventing a cut source',ln.state==='pooled' &&
+    !ln.reason && !ln.wait && !ln.roseAfter && same(ln.poolIds,ids) && !!pick.wait);
+  ok('modern section and overflow waits survive a rewrite into live line parts',!!run.liveLines?.ids?.length &&
+    same(lines.section,section) && same(lines.overflow,overflow));
+  patch(D1,{releaseFull:true,setId:'set-test-1',draft:false});
+  await anotherPass();lines=await readLines();
+  ok('a set number and release flag alone leave both current waits intact',
+    same(lines.section,section) && same(lines.overflow,overflow));
+
+  // Model a real cut saved elsewhere. No legacy request may perform it.
+  const nextId='d-next-rg';
+  patch(D1,{roseCutAt:T0,roseCutRevision:1,roseNext:nextId});
+  F.seed(STOCK+PLATE,{...stock(PLATE),revision:1,lastCutAt:T0,lastCutSheetId:D1,owner:nextId,continuation:nextId,available:false});
+  const nd={id:nextId,runId:R,metal:'rose',page:9,draft:true,setId:null,charms:clone(FX.src.charms),
+    poolIds:clone(FX.src.poolIds||[]),placements:[],roseContinuation:D1,
+    greenLeftover:{stockId:PLATE,revision:1,partialId:PLATE+'-1',from:D1},layoutRev:1,contentRev:1};
+  F.seed(SHEETS+nextId,nd);
+  await anotherPass(); lines=await readLines();
+  ok('a recorded cut wakes both current waits and retains their original plate source',
+    [lines.section,lines.overflow].every((l,i)=>l.state==='pooled' && l.roseAfter===D1 && !l.wait && !l.reason && same(l.poolIds,[section,overflow][i].poolIds)));
+  await anotherPass();
+  ok('a retry cannot duplicate the wake-up or lose the source',same(await readLines(),lines));
+  F.seed(STOCK+'rgs-other-left',{...stock(PLATE),id:'rgs-other-left',revision:2,owner:null,continuation:null,available:true,lastCutAt:T0+200000,lastCutSheetId:'rose-other'});
+  const S={stockPreset:null,settings:{stock:{}}};
+  let err='not run'; F.clock.advance(120000);
+  await pass([{name:'claimTest',lane:'rosecut',unit:async ctx=>{
+    err=await NestStep.claimStock(ctx,sheet(nextId),S,{rose:{mode:'auto'}});
+  }}]);
+  ok('after interruption the successor claims its own right side even beside a newer leftover',!err &&
+    sheet(nextId).roseStockId===PLATE && +sheet(nextId).roseRevision===1 && stock(PLATE).owner===nextId &&
+    stock('rgs-other-left').available && F.list('Charm_Nest_Rose_Stock').length===2,err);
+  for(const error of ['reserved for another layout','network timeout','Partial sheet not found']){
+    const calls=[];
+    const refused=await NestStep.claimStock({db:F.db,call:async b=>{calls.push(b);return {status:error.includes('network')?503:409,error};}},nd,S,{rose:{mode:'new'}});
+    ok('no second plate on '+error, !!refused && calls.length===1 && calls[0].stockId===PLATE && calls[0].exact && calls[0].revision===1 && !calls[0].fresh,calls);
+  }
+
+  seed(()=>{patch(D1,{roseLinkCut:null,roseCutAt:T0,roseCutRevision:1});runLines({[key]:waiting('section',[])});});
+  await links(); lines=await readLines();
+  ok('a waiting intake with no pool rows returns to pulled and keeps the source',
+    lines[key].state==='pulled' && lines[key].roseAfter===D1 && !lines[key].wait && !lines[key].reason);
+
+  // An unavailable write leaves an intact wait for the next pass.
+  seed(()=>{patch(D1,{roseLinkCut:null,roseCutAt:T0,roseCutRevision:1});runLines({[key]:section});});
+  let unavailable=0;
+  await links(async(b,send)=>{
+    if(b.op!=='runLinesPatch')return send();
+    unavailable++;
+    return {status:503,error:'simulated temporary failure'};
+  });
+  ok('a failed wake-up preserves the existing wait for retry',unavailable===1 && same((await readLines())[key],section));
+  await anotherPass();
+  const recovered=(await readLines())[key];
+  ok('a later wake-up recovers all of the same copies on the same source',recovered.state==='pooled' &&
+    same(recovered.poolIds,section.poolIds) && recovered.roseAfter===D1 && !recovered.wait);
+
+  // Interleave a newer record between reading a wait and the fenced write.
+  for(const [what,change] of [
+    ['cancelled',{state:'gone',wait:null}],
+    ['replaced',{poolIds:['replacement']}],
+    ['waiting again',{wait:{...waiting('section').wait,sheetId:'later-section',at:T0+1}}]
+  ]){
+    seed(()=>{patch(D1,{roseLinkCut:null,roseCutAt:T0,roseCutRevision:1});runLines({[key]:waiting('section')});});
+    let attempted=false;
+    const newer={...waiting('section'),...change,reason:'newer decision'};
+    await links(async(b,send)=>{
+      if(b.op==='runLinesPatch'){attempted=true;runLines({[key]:newer});}
+      return send();
+    });
+    ok('a delayed wake-up cannot overwrite a line that is '+what,attempted && same((await readLines())[key],newer));
+  }
+  seed();
+  let status;
+  await links(async(b,send)=>{
+    if(b.linkBase!==MARK.at)return send();
+    patch(D1,{roseLinkCut:{...MARK,at:T0+1},contentRev:sheet(D1).contentRev+1});
+    const response=await send();status=response.status;return response;
+  });
+  ok('an obsolete cleanup cannot erase a newer marker',status===409 && sheet(D1).roseLinkCut?.at===T0+1,status);
+  await anotherPass();
+  ok('a later pass retires the newer marker without cutting',!sheet(D1).roseLinkCut && !sheet(D1).roseCutAt);
+
   // A stale partial-sheet explanation cannot overwrite a newer contour or membership.
   seed(()=>{
     const x=sheet(D1);
@@ -139,6 +236,7 @@ async function pass(items) {
   }}]);
   ok('a hold reason is written only to the same partial and its current set',waits.join()==='409,409,200' &&
      sheet(D1).autoCutWhy==='partial current-plan' && !sheet(D1).roseCutAt && sheet(D1).setId==='set-test-1',waits);
+  ok('link processing never reads artwork or makes an external request',!vectorReads && !F.net.other.length && !F.net.tripwire.length);
   ok('rule · Etsy was never called', !F.etsy || !(F.etsy.calls || []).length);
   log0(failed ? `FAIL rg-link-cut (${failed})` : 'PASS rg-link-cut'); process.exit(failed ? 1 : 0);
 })().catch(e => { log0('FAIL rg-link-cut: ' + (e && e.stack || e)); process.exit(1); });

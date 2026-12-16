@@ -7,7 +7,10 @@ const id=s=>typeof s==='string'&&/^[\w-]{4,80}$/.test(s);
 const parse=s=>s?JSON.parse(s):null;
 function protectedLayout(sheet){
   const plan=parse(sheet.rosePlanJson);
-  return plan?{profile:plan.profile,lines:plan.lines,shapes:plan.shapes,placements:sheet.placements,stages:plan.stages}:parse(sheet.roseProtectedJson);
+  if(!plan)return parse(sheet.roseProtectedJson);
+  const ids=new Set((plan.shapes||[]).map(s=>s.id));
+  const placements=sheet.metal==='rose' && ids.size ? sheet.placements.filter(p=>ids.has(p.id)) : sheet.placements;
+  return {profile:plan.profile,lines:plan.lines,shapes:plan.shapes,placements,stages:plan.stages};
 }
 // Every green line keeps the date it was first prepared and the charms it
 // separates. Lines saved before dates were kept show as one undated line.
@@ -102,7 +105,7 @@ function lineKeeps(sheet, gone, into = []) {
 }
 /* remnantSync (PS3, _charmNestRemnants.js `sync`): the partial sheet's record (Charm_Nest_Remnants/{stockId}-{revision}) follows the stock's owner INSIDE roseClaim's
    and roseRelease's own transactions: claimed -> 'inUse' (+ lastUsedAt), released -> 'available' again. The stock stays the one source of truth for who holds it. */
-module.exports=function({db,col,FV,Readiness,decisionsOfRun,productionReadiness,stamp,sheetLabel,recordRemnant,remnantSync,fence}){
+module.exports=function({db,col,FV,Readiness,decisionsOfRun,productionReadiness,stamp,sheetLabel,recordRemnant,remnantSync,fence,revTouch}){
   // (CLOUDDRIVE P7, cloud plan v2 §1.3: the first read of roseClaim's, rosePlan's and roseRecordCut's transactions for the cloud's own call; null for every page's call)
   const fenced=async tx=>{const f=fence&&fence(tx);if(f)await f;};
   const COMPLETED='This sheet is Completed (laser cut): its metal has been cut, so it cannot move to another partial sheet';
@@ -146,6 +149,10 @@ module.exports=function({db,col,FV,Readiness,decisionsOfRun,productionReadiness,
        took it with no look at its room, a strip about 16 pt wide that holds no piece, and stood there for good. A leftover only NAMED (no exact choice, not held by this sheet) is taken
        when the room check takes it and this sheet has not found it without room before (b.skip, the sheet's greenNoRoom); else the automatic choice below, as with no name given. */
     const skip=new Set((Array.isArray(b.skip)?b.skip:[]).map(String).slice(0,20));
+    if(metal==='rose' && !held.docs[0]){
+      const layout=(await sheets().doc(b.sheetId).get()).data();
+      for(const key of layout?.greenNoRoom || [])skip.add(key);
+    }
     if(!held.docs[0]&&b.stockId&&!b.exact&&(b.fit||skip.size)){
       const hd=id(b.stockId)?await stocks().doc(b.stockId).get():null,hs=hd&&hd.exists?hd.data():null;
       if(!hs||skip.has(String(b.stockId))||!fitCheck(b.fit)(hs))stockId=null;
@@ -164,17 +171,53 @@ module.exports=function({db,col,FV,Readiness,decisionsOfRun,productionReadiness,
     // onlyRemnant (10K and 14K nest on a leftover when one fits, and otherwise claim nothing): no leftover, nothing is created or written
     if(b.onlyRemnant&&!stockId)return {stock:null,protectedJson:null};
     if(stockId&&!id(stockId))throw new Error('Invalid '+metalWord(metal)+' sheet');
-    const ref=stockId?stocks().doc(stockId):stocks().doc('rgs-'+crypto.randomUUID());
+    const initialRef=stockId?stocks().doc(stockId):stocks().doc('rgs-'+crypto.randomUUID());
     const stock=await db.runTransaction(async tx=>{
       await fenced(tx);
+      const sd=await tx.get(sheets().doc(b.sheetId)),own=sd.exists?sd.data():null;
+      let ref=initialRef;
+      if (metal==='rose' && own) {
+        if (b.swap && (own.rosePlanJson || own.roseProtectedJson || own.roseContinuation))throw protectedConflict('Keep the existing Rose Gold boundary and reservation');
+        if (own.archived || own.laserDoneAt || own.roseCutAt) throw protectedConflict('This Rose Gold section is closed');
+        const left=own.greenLeftover;
+        if (own.roseStockId) {
+          if (b.exact && own.roseStockId!==b.stockId) throw protectedConflict('The Rose Gold sheet already has its own plate');
+          ref=stocks().doc(own.roseStockId);
+        } else if (left?.stockId && !own.greenNoRoom?.includes(left.stockId)) {
+          ref=stocks().doc(left.stockId);
+        }
+      }
       const d=await tx.get(ref),old=d.exists?d.data():null;
+      if (metal==='rose' && own) {
+        if (!own.roseStockId && own.greenNoRoom?.includes(ref.id))
+          throw protectedConflict('This layout did not fit the remainder');
+        if (!old && own.runId) {
+          const active=await tx.get(sheets().where('runId','==',own.runId).where('metal','==','rose')
+            .select('roseContinuation','roseCutAt','laserDoneAt','archived','recalled','greenNoRoom','roseStockId','roseExhausted','roseCutRevision','greenLeftover'));
+          const pages=active.docs.filter(d=>d.id!==b.sheetId).map(d=>({...d.data(),sheetId:d.id,metal:'rose'})).filter(d=>!d.archived&&!d.recalled);
+          if(pages.some(d=>d.roseContinuation&&!d.roseCutAt&&!d.laserDoneAt))
+            throw protectedConflict('Continue on the active Rose Gold remainder');
+          if(!own.greenNoRoom?.length && require('../../charm-nest-place').greenLeftoverRec(pages,'rose'))
+            throw protectedConflict('Use the existing Rose Gold remainder first');
+        }
+        if (own.roseStockId && (!old || old.owner!==b.sheetId)) throw protectedConflict('Check the current Rose Gold reservation');
+        if (!own.roseStockId && own.greenLeftover?.stockId===ref.id &&
+            (!old || +old.revision!==+own.greenLeftover.revision || (!old.available && old.owner!==b.sheetId)))
+          throw protectedConflict('The reserved Rose Gold remainder changed');
+        if (old && !old.owner && old.available===false && old.revision>0)
+          throw protectedConflict('This Rose Gold remainder is not available');
+        if (old?.continuation && old.continuation!==b.sheetId && !old.owner) {
+          const heldBy=(await tx.get(sheets().doc(old.continuation))).data();
+          if (heldBy && !heldBy.archived && !heldBy.greenNoRoom?.includes(ref.id))
+            throw protectedConflict('This Rose Gold remainder is reserved for another layout');
+        }
+      }
       if(b.exact&&!old)throw new Error('Partial sheet not found');
       if(old&&metalOf(old)!==metal)throw new Error('This physical sheet is '+metalWord(metalOf(old))+', not '+metalWord(metal));
       if(old&&old.deleted)throw new Error('This sheet was deleted');   // (a sheet a person deleted, sheetDelete: kept for its history, never nested on again)
       if(old&&(Math.abs(old.wPt-b.wPt)>.01||Math.abs(old.hPt-b.hPt)>.01))throw new Error('The physical sheet size cannot change');
       if(old?.owner&&old.owner!==b.sheetId)throw new Error('This '+metalWord(metal)+' sheet is reserved for another layout');
       if(old&&b.revision!=null&&old.revision!==b.revision)throw new Error('This remnant changed. Reload its history before nesting');
-      const sd=await tx.get(sheets().doc(b.sheetId)),own=sd.exists?sd.data():null;
       if(recovery){
         if(!own||own.archived||own.roseStockId||own.roseCutAt||own.laserDoneAt||own.roseProtectedJson||own.rosePlanJson||own.rosePlanHash||own.roseRevision||
            own.roseReseated?.length||!own.verification?.ok||!own.outputs?.ai||own.saving||own.dirty||+own.filesOwed>0||+own.artOwed>0||
@@ -257,7 +300,15 @@ module.exports=function({db,col,FV,Readiness,decisionsOfRun,productionReadiness,
       const rem=remnantSync?await remnantSync.read(tx,b.stockId,d.data().revision,null,d.data().made):null;
       // a 10K or 14K sheet nobody has cut lets go of its fresh physical sheet by deleting it: an uncut sheet is no leftover (Rose Gold's stays as it was)
       const fresh=metalOf(d.data())!=='rose'&&!d.data().revision&&!d.data().profileJson&&!d.data().made;   // (a sheet a person made, sheetMake, is a repository sheet: it is never deleted, it goes back on the list)
-      if(fresh)tx.delete(ref);else tx.update(ref,{owner:null,available:true,updatedAt:FV.serverTimestamp()});if(sheet.exists)tx.update(sheets().doc(b.sheetId),{rosePlanJson:null,rosePlanHash:null,roseStockId:null});
+      const exhausted=metalOf(d.data())==='rose' && b.noRoom===true;
+      const prev=sheet.exists?sheet.data():{};
+      if(!exhausted && !prev.archived && metalOf(d.data())==='rose' && (prev.roseContinuation || d.data().continuation || prev.placements?.length))
+        throw protectedConflict('A live Rose Gold draft keeps its physical sheet');
+      if(exhausted && (prev.roseStockId!==b.stockId || prev.layoutRev!==b.layoutBase || prev.contentRev!==b.contentBase ||
+          prev.placements?.length || !+d.data().revision)) throw protectedConflict('The fit result changed before release');
+      if(fresh)tx.delete(ref);else tx.update(ref,{owner:null,available:true,...(metalOf(d.data())==='rose'?{continuation:null}:{}),updatedAt:FV.serverTimestamp()});
+      if(sheet.exists)tx.update(sheets().doc(b.sheetId),{rosePlanJson:null,rosePlanHash:null,roseStockId:null,
+        ...(exhausted?{greenLeftover:null,roseRevision:null,contentRev:(+prev.contentRev||0)+1,dirty:true,nestOwed:Date.now(),greenNoRoom:[...new Set([...(prev.greenNoRoom||[]),b.stockId])].slice(-10)}:{})});
       if(remnantSync&&!fresh)remnantSync.released(tx,rem,{sheetId:b.sheetId,at:Date.now()});});return {ok:true};
   }
   async function rosePlan(b){
@@ -290,13 +341,17 @@ module.exports=function({db,col,FV,Readiness,decisionsOfRun,productionReadiness,
         const a=path[i],z=path[(i+1)%path.length],n=Math.max(1,Math.ceil(Math.hypot(z[0]-a[0],z[1]-a[1])*4));
         for(let j=0;j<=n;j++){const x=a[0]+(z[0]-a[0])*j/n,y=a[1]+(z[1]-a[1])*j/n;if(Rose.intersects(exclusion,x,y,0,0))throw protectedConflict('A charm crosses protected or previously cut material. Nest again on this remnant');}
       }}
-      const fresh=guard?shapes.filter(s=>!fixed.has(s.id)):shapes;
-      const plan=fresh.length?Rose.plan(fresh,stock.wPt,stock.hPt,guard?.profile||prior,b.allowanceMm):{version:1,profile:guard.profile,lines:[],shapes:[],allowanceMm:b.allowanceMm,remainingPt2:stock.wPt*stock.hPt-Rose.area(guard.profile)};
+      // An existing saved boundary owns exactly its protected placements.
+      // Later placements belong to the successor and never extend this cut.
+      const staged=sheet.metal==="rose" && !!sheet.runId && !!guard?.lines?.length && fixed.size>0;
+      if(staged && shapes.length>fixed.size && b.cut!==true)throw protectedConflict('Only Cut Sheet adds a green line. New pieces stay on the right');
+      const fresh=staged ? [] : guard?shapes.filter(s=>!fixed.has(s.id)):shapes;
+      const plan=fresh.length?Rose.plan(fresh,stock.wPt,stock.hPt,guard?.profile||prior,b.allowanceMm,sheet.metal==="rose"?"x":null):{version:1,profile:guard.profile,lines:[],shapes:[],allowanceMm:b.allowanceMm,remainingPt2:stock.wPt*stock.hPt-Rose.area(guard.profile)};
       // Protected lines saved before lines stopped at the sheet's edge lose
       // their runs along it; lines saved since are kept exactly.
       const allowance=Number.isFinite(+b.allowanceMm)?Math.min(2,Math.max(.2,+b.allowanceMm)):.2;
       const kept=guard?Rose.tidy(guard.lines,stagesOf(guard),stock.wPt,stock.hPt,shapes.map(s=>protectedShapes.get(s.id)||s),allowance/Rose.MM):{lines:[],stages:[]};
-      if(guard){plan.lines=[...kept.lines,...plan.lines];plan.shapes=shapes.map(s=>protectedShapes.get(s.id)||s);plan.removedPt2=Rose.area(plan.profile)-(prior?Rose.area(prior):0);}
+      if(guard){plan.lines=[...kept.lines,...plan.lines];plan.shapes=shapes.filter(s=>!staged||fixed.has(s.id)).map(s=>protectedShapes.get(s.id)||s);plan.removedPt2=Rose.area(plan.profile)-(prior?Rose.area(prior):0);}
       // A layout that uses the rest of the sheet needs no new line, but it
       // must still cut new material.
       if(!(plan.removedPt2>0))throw new Error('No new material is cut by this layout');
@@ -313,7 +368,7 @@ module.exports=function({db,col,FV,Readiness,decisionsOfRun,productionReadiness,
       }else plan.stages=earlier;
       const planJson=JSON.stringify(plan);if(Buffer.byteLength(JSON.stringify({...sheet,rosePlanJson:planJson}))>950000)throw new Error('Cut geometry is too complex to save');
       const planHash=hash(planJson+fingerprint(sheet)+stock.revision);
-      tx.update(sr,{roseStockId:stock.id,roseRevision:stock.revision,rosePlanJson:planJson,rosePlanHash:planHash,roseFingerprint:fingerprint(sheet),...(sheet.metal==="rose" && sheet.autoCutWhy ? {autoCutWhy:null}:{}),updatedAt:FV.serverTimestamp()});
+      tx.update(sr,{...(sheet.metal==='rose'?{roseAutoPlan:b.autoSection && !guard ? planHash : null,roseLineAt:Date.now()}:{}),roseStockId:stock.id,roseRevision:stock.revision,rosePlanJson:planJson,rosePlanHash:planHash,roseFingerprint:fingerprint(sheet),...(sheet.metal==="rose" && sheet.autoCutWhy ? {autoCutWhy:null}:{}),updatedAt:FV.serverTimestamp()});
       return {planJson,planHash};
     });
   }
@@ -321,6 +376,75 @@ module.exports=function({db,col,FV,Readiness,decisionsOfRun,productionReadiness,
   //  Cut Sheet press (Gate.autoCut, via 'auto') is Rose Gold's only: a 10K / 14K sheet's cut is a person's press, with every check. Refused here too, whatever a page sends)
   const AUTO_REFUSED=new Set(['gold10k','gold14k']);
   const autoRefusal=metal=>'Not cut: a '+metalWord(metal)+' sheet is never cut automatically. It waits in its set for a person to approve it and cut its green line (Approve & cut green line)';
+  // A new empty remainder has no artwork file yet. Render the physical
+  // boundary on its card without loading stock history on each Library read.
+  function emptyPreview(profile){
+    const {axis,wPt:w,hPt:h,values,step}=profile,vertical=axis==='x';
+    const points=[],stride=Math.max(1,Math.floor(values.length/120));
+    for(let i=0;i<values.length;i+=stride){
+      const v=+values[i].toFixed(2),d=+(i*step).toFixed(2);
+      points.push(vertical?[v,d]:[d,v]);
+    }
+    const end=+values[values.length-1].toFixed(2);
+    points.push(vertical?[end,h]:[w,end]);
+    const edge=points.join(' ');
+    const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+w+' '+h+'"><rect width="100%" height="100%" fill="#fffefb"/><polygon points="0,0 '+edge+' '+(vertical?'0,'+h:w+',0')+'" fill="#d8d5d0"/><polyline points="'+edge+'" stroke="#008974" fill="none" stroke-width=".9"/></svg>';
+    return 'data:image/svg+xml;base64,'+Buffer.from(svg).toString('base64');
+  }
+  // Build both sides without writing anything. The stock revision identifies
+  // one successor across process crashes and Firestore transaction retries.
+  async function splitSection(tx,sheet,stock,plan,revision,at) {
+    const ids=new Set((plan.shapes||[]).map(x=>x.id));
+    const left=sheet.placements.filter(p=>ids.has(p.id)), right=sheet.placements.filter(p=>!ids.has(p.id));
+    if(!left.length || ids.size!==left.length || (!plan.full && !plan.lines?.length))
+      throw protectedConflict('The saved Rose Gold boundary is incomplete');
+    if (!right.length && (plan.full || plan.remainingPt2<=14*14)) return {left:sheet,patch:{roseExhausted:true,roseNext:null}};
+    const nextId='d-'+hash(stock.id+'|section|'+revision).slice(0,24), ref=sheets().doc(nextId);
+    if((await tx.get(ref)).exists)throw protectedConflict('The next Rose Gold section already exists');
+    const pick=positions=>{
+      const positionsById=new Set(positions.map(p=>p.id));
+      const charms=(sheet.charms||[]).filter(c=>positionsById.has(c.id)), poolIds=charms.map(c=>c.poolId);
+      if(charms.length!==positions.length || poolIds.some(k=>!k))throw protectedConflict('The piece list changed before the split');
+      const orders=[...new Set(charms.map(c=>String(c.order||c.poolId.split('_')[0])))];
+      const backPool=(sheet.backPool||[]).filter(x=>poolIds.includes(x.poolId));
+      return {charms,poolIds,orders,placements:positions,backPool,placedCount:positions.length,charmCount:charms.length,
+        names:charms.map(c=>c.name).filter(Boolean).join(' ')};
+    };
+    const carry=pick(right), patch={roseNext:nextId,roseExhausted:false};
+    const child={...carry,id:nextId,metal:'rose',runId:sheet.runId,draft:true,current:true,archived:false,day:sheet.day||null,
+      page:(+sheet.page||1)+1,setId:null,setSeq:null,sheetIndex:null,status:right.length?'complete':'idle',dirty:false,
+      ...(right.length?{}:{roseRemainderPreview:emptyPreview(plan.profile),freePt2:plan.remainingPt2}),
+      roseStockId:stock.id,roseRevision:revision,roseContinuation:sheet.id,stock:sheet.stock||{wPt:stock.wPt,hPt:stock.hPt},
+      greenLeftover:{from:sheet.id,stockId:stock.id,revision,partialId:stock.id+'-'+revision},
+      cardStartedAt:at,layoutRev:right.length?1:0,contentRev:right.length?1:0,filesOwed:right.length?at:null,
+      createdAt:FV.serverTimestamp(),updatedAt:FV.serverTimestamp(),createdBy:'Cloud'};
+    const transfers=[];
+    if(right.length){
+      const Faces=require('../../charm-nest-engrave-faces');
+      if(!sheet.roseProtectedJson || left.length+right.length!==sheet.charms.length)
+        throw protectedConflict('The protected section changed');
+      Object.assign(patch,pick(left),{layoutRev:(+sheet.layoutRev||0)+1,contentRev:(+sheet.contentRev||0)+1,
+        outputs:{},label:null,filesOwed:at,backOutputs:null,frontOutputs:null,previewRev:0,roseProtectedJson:null});
+      if(carry.orders.some(k=>patch.orders.includes(k)))throw protectedConflict('An order crosses the saved green line');
+      if(sheet.sources)child.sources=sheet.sources;
+      for(const key of carry.poolIds){
+        const pool=col('Charm_Pool').doc(key), row=(await tx.get(pool)).data();
+        if(!row||row.sheetId!==sheet.id||sheet.shippedOut?.[key]||(row.runId && row.runId!==sheet.runId) || (row.material||row.metal||'rose')!=='rose' || (row.setId && row.setId!==sheet.setId) ||
+           ['cancelled','canceled','removed','held','shipped','superseded','abandoned','committed','labelled','replaced'].includes(row.state))
+          throw protectedConflict('A piece on the right changed');
+        transfers.push(pool);
+        for(const face of ['front','back']){
+          const ref=col('Charm_Pool_Back').doc(Faces.recKey(key,face)), b=(await tx.get(ref)).data();
+          if(!b||b.invalidated)continue;
+          if(b.sheetId && b.sheetId!==sheet.id)throw protectedConflict('An approval changed before the split');
+          transfers.push(ref);
+        }
+      }
+      for(const x of carry.backPool){x.sheetId=nextId;x.setId=null;}
+      patch.roseFingerprint=fingerprint({...sheet,...patch});
+    }
+    return {left:{...sheet,...patch},patch,child,ref,transfers};
+  }
   async function roseRecordCut(b){
     if(!id(b.sheetId)||!id(b.stockId)||!b.planHash)throw new Error('Prepare the cut contour first');
     if(b.via==='auto'&&AUTO_REFUSED.has(b.metal))throw new Error(autoRefusal(b.metal));
@@ -340,6 +464,46 @@ module.exports=function({db,col,FV,Readiness,decisionsOfRun,productionReadiness,
          (b.linkBase!=null&&(sheet.roseLinkCut?.at!==b.linkBase||sheet.autoCutOff||sheet.leftSet||(sheet.setId&&!sheet.draft))))throw new Error('The layout or green line request changed. Refresh before recording a cut');
       if(!Rose.cuts(sheet.metal)||metalOf(stock)!==sheet.metal)throw new Error('This physical sheet is '+metalWord(metalOf(stock))+', not '+metalWord(sheet.metal));
       const run=sheet.runId?await tx.get(col('Charm_Nest_Runs').doc(sheet.runId)):null,runData=run?.exists?run.data():null;
+      // Recheck eligibility within the transaction that consumes the stock.
+      // A stale browser, retry, or background task cannot approve an earlier snapshot.
+      const liveRG = sheet.metal==='rose' && !!sheet.runId;
+      if(liveRG && (!sheet.verification?.ok || !sheet.outputs?.ai || sheet.processReady || sheet.laserHold ||
+          runData?.sheetHolds?.[b.sheetId] || Object.values(sheet.shippedOut||{}).some(Boolean)))
+        throw protectedConflict('The Rose Gold layout is on hold, unfinished or has work already processed');
+      let members, targetSet, liveRows=Object.values(runData?.lines||{});
+      if(liveRG && runData?.liveLines){
+        const ids=runData.liveLines.ids;
+        if(!Array.isArray(ids)) throw protectedConflict('Waiting for current order lines');
+        liveRows=[];
+        for(const key of ids){
+          const part=(await tx.get(col('Charm_Nest_Run_Live').doc(key))).data();
+          const lines=part?.json && JSON.parse(part.json);
+          if(!lines || typeof lines!=='object' || Array.isArray(lines))throw protectedConflict('Waiting for current order lines');
+          liveRows.push(...Object.values(lines));
+        }
+      }
+      if (liveRG) {
+        if (b.linkBase!=null || !sheet.setId || sheet.draft || sheet.autoCutOff || sheet.leftSet ||
+            sheet.manualEdit && Date.now()-Number(sheet.manualEdit.at)<90000)
+          throw protectedConflict('Rose Gold requires its eligible set before cutting');
+        const Place=require('../../charm-nest-place'), Rules=require('../../charm-nest-set-rules');
+        targetSet=(await tx.get(col('Charm_Nest_Sets').doc(sheet.setId))).data();
+        if(!runData || !targetSet || targetSet.runId!==sheet.runId || !targetSet.sheetIds?.includes(b.sheetId) ||
+           ['complete','abandoned','archived'].includes(runData.status))
+          throw protectedConflict('The run or Rose Gold membership changed');
+        members=[{...sheet,id:b.sheetId}];
+        for(const key of targetSet.sheetIds) if(key!==b.sheetId){
+          const s=await tx.get(sheets().doc(key));
+          if(s.exists){
+            const member=s.data();
+            if(member.manualEdit && Date.now()-Number(member.manualEdit.at)<90000 || runData.sheetHolds?.[key])
+              throw protectedConflict('A partner sheet is currently on hold');
+            members.push({...member,id:key});
+          }
+        }
+        const reason=Place.roseCutWait({...targetSet,setId:sheet.setId},members,liveRows,Rules.isCompleted,members[0]);
+        if (reason) throw protectedConflict(reason);
+      }
       // the lines of orders the run is done with are in its line archive (charmNestLibrary: decisionsOfRun)
       const engraving=decisionsOfRun?await decisionsOfRun(sheet.runId,runData,sheet.poolIds||[]):Readiness.decisions(Object.values(runData?.lines||{}));
       const checked={...sheet,engraving};
@@ -365,19 +529,47 @@ module.exports=function({db,col,FV,Readiness,decisionsOfRun,productionReadiness,
       }
       const plan=parse(sheet.rosePlanJson);Rose.validate(plan.profile,stock.wPt,stock.hPt);
       const at=Date.now(),revision=stock.revision+1;
+      const split=liveRG ? await splitSection(tx,{...sheet,id:b.sheetId},stock,plan,revision,at) : {left:sheet,patch:{}};
+      if(split.child?.poolIds.length) {
+        const Place=require('../../charm-nest-place'), Rules=require('../../charm-nest-set-rules');
+        const reason=Place.roseCutWait({...targetSet,setId:sheet.setId},[split.left,...members.slice(1)],liveRows,Rules.isCompleted,split.left);
+        if(reason)throw protectedConflict(reason);
+      }
       // which pieces of which order line this cut took (permanent, with the cut): a pair cut together, or a group of which only some pieces were cut
-      const taken=cutGroups(sheet,plan);
+      const taken=cutGroups(split.left,plan);
       const cut={sheetId:b.sheetId,stockId:stock.id,revision,at,planHash:b.planHash,planJson:sheet.rosePlanJson,fileBase:sheet.fileBase||b.sheetId,by:String(b.by||'operator').slice(0,80),...(taken.groups.length?{groups:taken.groups}:{}),createdAt:FV.serverTimestamp()};
       // the stock is the saved leftover: its shape (profileJson), its real size (wPt, hPt), its metal, and who cut it from which sheet and when
       const next={...stock,metal:sheet.metal,revision,profileJson:JSON.stringify(plan.profile),owner:null,available:plan.remainingPt2>14*14,lastCutAt:at,lastCutBy:cut.by,lastCutSheetId:b.sheetId,lastCutLabel:sheetLabel?sheetLabel(sheet):String(sheet.fileBase||b.sheetId).slice(0,80),updatedAt:FV.serverTimestamp()};
       // GC3: the leftover sheet this cut makes (its exact outline, real size, who, when) is saved in THIS transaction: a cut never exists without it.
       // It reads (the stock's previous leftover) before it writes, so it comes before the first write below. Rose Gold, 10K and 14K all end here.
-      if(recordRemnant)await recordRemnant(tx,{stock:{...next,id:ref.id},cut,sheet,plan,metal:sheet.metal,device:b.device,via:b.via,summary:taken.groups.length?taken.summary:null});
-      tx.set(er,cut);tx.set(ref,next);tx.update(sr,{roseCutAt:at,roseCutRevision:revision,...(sheet.metal==="rose"?{autoCutWhy:null,roseLinkCut:null,...(b.linkBase!=null?{roseLinkCutAt:at}:{})}:{}),roseReopened:null,updatedAt:FV.serverTimestamp()});   // (roseReopened: a cut set aside by a change by hand is recorded again: the card's note goes)
-      return {ok:true,cut:{...cut,createdAt:null},stock:{...next,updatedAt:null},cutSheet:sheet};
+      if(split.child)Object.assign(next,{owner:split.child.id,continuation:split.child.id,available:false});
+      else if(liveRG)Object.assign(next,{continuation:null,available:false});
+      if(recordRemnant)await recordRemnant(tx,{stock:{...next,id:ref.id},cut,sheet:split.left,plan,metal:sheet.metal,device:b.device,via:b.via,summary:taken.groups.length?taken.summary:null});
+      if(split.child){
+        tx.set(split.ref,split.child);
+        for(const row of split.transfers)tx.update(row,{sheetId:split.child.id,sheetName:null,setId:null,updatedAt:FV.serverTimestamp()});
+        if(split.transfers.length){
+          const moved=new Set(split.child.poolIds), orders={...targetSet.orders};
+          for(const [rid,order] of Object.entries(orders)){
+            const arr=Array.isArray(order.lines), lines=Object.entries(order.lines||{});
+            if(!lines.some(([,l])=>l.copies?.some(c=>moved.has(c.poolId))))continue;
+            const keep=[];
+            for(const [key,l] of lines){
+              const copies=(l.copies||[]).filter(c=>!moved.has(c.poolId));
+              if(copies.length || !l.copies?.length)keep.push([key,{...l,copies}]);
+            }
+            if(!keep.length)delete orders[rid];
+            else orders[rid]={...order,lines:arr?keep.map(([,l])=>l):Object.fromEntries(keep)};
+          }
+          tx.update(col('Charm_Nest_Sets').doc(sheet.setId),{orders,labels:null,labelFiles:[],setRev:(+targetSet.setRev||0)+1,updatedAt:FV.serverTimestamp()});
+        }
+      }
+      tx.set(er,cut);tx.set(ref,next);tx.update(sr,{...split.patch,...(liveRG?{pictureOwed:at,roseAutoPlan:null}:{}),roseCutAt:at,roseCutRevision:revision,...(sheet.metal==="rose"?{autoCutWhy:null,roseLinkCut:null,...(b.linkBase!=null?{roseLinkCutAt:at}:{})}:{}),roseReopened:null,updatedAt:FV.serverTimestamp()});   // (roseReopened: a cut set aside by a change by hand is recorded again: the card's note goes)
+      return {ok:true,cut:{...cut,createdAt:null},stock:{...next,updatedAt:null},cutSheet:split.left};
     });
     // every order on the sheet gets the cut on its timeline (charmNestLibrary's stamp never throws); the revision is its id
     const sheet=out.cutSheet;delete out.cutSheet;
+    if(sheet?.roseNext && revTouch)revTouch(b,['s:'+b.sheetId,'s:'+sheet.roseNext,'t:'+sheet.setId]);
     // who cut it, as the sorter's sign-in names them: none is "" and signedIn false, never the ledger's 'operator'
     // (station tracking B); the page it was pressed on is the device. Orders from the pieces' pool ids when unlisted.
     if(sheet&&stamp)await stamp(()=>{const c=out.cut,label=sheetLabel?sheetLabel(sheet):String(sheet.fileBase||c.sheetId).slice(0,80);
@@ -464,6 +656,15 @@ module.exports=function({db,col,FV,Readiness,decisionsOfRun,productionReadiness,
       const sr=sheets().doc(b.sheetId),sd=await tx.get(sr);
       if(!sd.exists)return {ok:true,changed:false,missing:true};
       const sheet=sd.data(),name=String((sheetLabel&&sheetLabel(sheet))||sheet.fileBase||'This sheet').slice(0,80);
+      if(sheet.metal==='rose' && sheet.roseCutAt && sheet.roseNext)throw protectedConflict('The right section already has its own Rose Gold draft');
+      if(b.cancelAuto){
+        await fenced(tx);
+        if(sheet.metal!=='rose'||sheet.roseCutAt||sheet.laserDoneAt||sheet.roseProtectedJson||
+           !b.planBase||sheet.roseAutoPlan!==b.planBase||sheet.rosePlanHash!==b.planBase)return {ok:true,changed:false};
+        tx.update(sr,{roseAutoPlan:null,roseLineAt:null,rosePlanJson:null,rosePlanHash:null,roseFingerprint:null,
+          pictureOwed:at,updatedAt:FV.serverTimestamp()});
+        return {ok:true,changed:true};
+      }
       if(b.planBase!=null&&(sheet.rosePlanHash!==b.planBase||sheet.roseCutAt||sheet.roseProtectedJson))throw new Error('The contour changed. Keep the newer line');
       // (IPL2, Paul 9 Nov 2026: "Unless the sheet has been laser cut, the update must be allowed to proceed": a charm REPLACED by an updated SKU or an updated charm from the repository (b.replace) sets
       //  aside a Rose Gold sheet's green line too; a change by hand on Rose Gold stays refused, as before)

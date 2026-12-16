@@ -177,10 +177,10 @@ function refitNow(d) {
 }
 function slim(d) {
   return {
-    id: d.id, ...(d.roseLinkCut ? { roseLinkCut:d.roseLinkCut } : {}), ...(d.autoCutWhy ? { autoCutWhy:str(d.autoCutWhy,500) } : {}), ...(d.autoMatched ? { autoMatched:d.autoMatched } : {}), roseStockId:d.roseStockId || null, roseCutAt:d.roseCutAt || null, rosePlanHash:d.rosePlanHash || null, solidIncluded:d.solidIncluded == null ? null : !!d.solidIncluded, draft: !!d.draft, releaseFull: !!d.releaseFull, folder: d.folder || null, fileBase: d.fileBase || d.folder || null, saving: !!d.saving, dirty: !!d.dirty, metal: d.metal, metalLabel: d.metalLabel, day: d.day, status: d.status, endedBy: d.endedBy,
+    id: d.id, ...(d.roseLinkCut ? { roseLinkCut:d.roseLinkCut } : {}), ...(d.autoCutWhy ? { autoCutWhy:str(d.autoCutWhy,500) } : {}), ...(d.autoMatched ? { autoMatched:d.autoMatched } : {}), ...(d.metal==="rose"?{roseRevision:num(d.roseRevision),roseCutRevision:num(d.roseCutRevision),roseLineAt:num(d.roseLineAt),roseContinuation:d.roseContinuation||null,roseNext:d.roseNext||null}:{}), roseStockId:d.roseStockId || null, roseCutAt:d.roseCutAt || null, rosePlanHash:d.rosePlanHash || null, solidIncluded:d.solidIncluded == null ? null : !!d.solidIncluded, draft: !!d.draft, releaseFull: !!d.releaseFull, folder: d.folder || null, fileBase: d.fileBase || d.folder || null, saving: !!d.saving, dirty: !!d.dirty, metal: d.metal, metalLabel: d.metalLabel, day: d.day, status: d.status, endedBy: d.endedBy,
     charmCount: num(d.charmCount), placedCount: num(d.placedCount), rejectCount: num(d.rejectCount), density: num(d.density), freePt2: num(d.freePt2),
     verification: d.verification ? { ok: !!d.verification.ok } : null,
-    preview: d.outputs && d.outputs.preview ? d.outputs.preview.url : null,
+    preview: d.outputs && d.outputs.preview ? d.outputs.preview.url : d.roseContinuation && !d.charmCount ? d.roseRemainderPreview || null : null,
     // when the picture itself was last saved (op_putSheet): the page keeps a picture by it, so a seal or a step on the record no longer makes every open page load the picture again
     ...(d.previewAt ? { previewAt: num(d.previewAt) } : {}), ...(d.shippedOut ? { shippedOut: d.shippedOut } : {}),   // (SHIPPEDSTAYS)
     // (PICTUREREV, Paul 17 Nov 2026: "what I see in the previews is not what opens when I open the detailed view of the sheet"): the layout's revision the picture was drawn for, and the layout's revision now: a picture behind its layout is drawn again by the computer that carries the run
@@ -208,7 +208,7 @@ function slim(d) {
 /* The fields of a sheet record that its list entry (slim) and its laser readiness (Readiness.sheet) read, and the lists
    filter on. A list reads only these: the rest of a record (its charms with their outlines, its placements) is most of
    its up to 900 KB, and a list of 500 sheets used to read all of it to send none of it. */
-const SLIM_SHEET = ["id", "roseLinkCut", "autoCutWhy", "autoMatched", "sheetId", "roseStockId", "roseCutAt", "rosePlanHash", "solidIncluded", "draft", "releaseFull", "folder", "fileBase", "saving", "dirty", "metal", "metalLabel", "day", "status", "endedBy", "charmCount", "placedCount", "rejectCount", "density", "freePt2", "verification", "preview", "previewAt", "outputs", "stock", "poolIds", "backPool", "backs", "names", "sources", "runId", "page", "setId", "setSeq", "sheetIndex", "orders", "label", "archived", "laserDoneAt", "laserDoneBy", "listings", "cardStartedAt", "cleanup", "createdAt", "updatedAt", "processSeals", "processReady", "stepStamps", "stepState", "archivedLaserDoneAt", "archivedLaserDoneBy", "activityAt", "laserHold", "manual", "manualEdit", "releasedChange", "filesOwed", "artOwed", "filesJob", "cutCheck", "draftOrder", "_w", "layoutRev", "previewRev", "laserOverride", "shippedOut", "refit", "nestJob", "nestOwed"];   // (REFIT: a sheet being nested again to fit a piece coming back to it, shown on its card; nestJob: whether that nest still runs; nestOwed: BUSYFLAGS, a nest asked of the cloud)   // (releasedChange: a set changed after it was released or approved for laser cutting, said on its Library card, Paul 27 Oct 2026)
+const SLIM_SHEET = ["id", "roseRemainderPreview", "roseRevision","roseCutRevision","roseLineAt","roseContinuation","roseNext", "roseLinkCut", "autoCutWhy", "autoMatched", "sheetId", "roseStockId", "roseCutAt", "rosePlanHash", "solidIncluded", "draft", "releaseFull", "folder", "fileBase", "saving", "dirty", "metal", "metalLabel", "day", "status", "endedBy", "charmCount", "placedCount", "rejectCount", "density", "freePt2", "verification", "preview", "previewAt", "outputs", "stock", "poolIds", "backPool", "backs", "names", "sources", "runId", "page", "setId", "setSeq", "sheetIndex", "orders", "label", "archived", "laserDoneAt", "laserDoneBy", "listings", "cardStartedAt", "cleanup", "createdAt", "updatedAt", "processSeals", "processReady", "stepStamps", "stepState", "archivedLaserDoneAt", "archivedLaserDoneBy", "activityAt", "laserHold", "manual", "manualEdit", "releasedChange", "filesOwed", "artOwed", "filesJob", "cutCheck", "draftOrder", "_w", "layoutRev", "previewRev", "laserOverride", "shippedOut", "refit", "nestJob", "nestOwed"];   // (REFIT: a sheet being nested again to fit a piece coming back to it, shown on its card; nestJob: whether that nest still runs; nestOwed: BUSYFLAGS, a nest asked of the cloud)   // (releasedChange: a set changed after it was released or approved for laser cutting, said on its Library card, Paul 27 Oct 2026)
 /** What the Library's live read (op_laserStatus) reads of a sheet: SLIM_SHEET, and the sheet's own number (readiness labels a sheet that is in no set by it). */
 const LASER_SHEET = SLIM_SHEET.filter(f => f !== "sources").concat(["seq", "sourcesLite"]);
 /** What decides whether a sheet is on the Library's Current list (op_listSheets with excludeDone): archived, completed, its set (filingRecords), the filters and the order. */
@@ -1265,6 +1265,25 @@ function sameLayout(a, b) {
   return b.every(p => { const q = p && at.get(String(p.id)); return !!q && Math.abs(num(p.cxPt) - num(q.cxPt)) < 0.01 && Math.abs(num(p.cyPt) - num(q.cyPt)) < 0.01 && Math.abs(num(p.angle) - num(q.angle)) < 0.01; });
 }
 const DONE_LOCKED = ["placements", "charms", "poolIds", "orders", "pieceSides", "rejects", "feedWait", "names", "sources", "sourcesLite", "stock", "listings", "charmCount", "placedCount", "rejectCount", "density", "freePt2", "usablePt2", "backPool", "shippedOut", "layoutRev", "contentRev"];   // (DONELOCKED)
+// Membership is written sheet-first, then on the set. During that interval
+// an arriving sheet must see the first join even before it is listed.
+async function roseJoinCheck(tx, set, ids, incoming) {
+  const fields=["metal","runId","draft","setId","archived","laserDoneAt","shippedOut","roseDestination"];
+  const current=new Map(), added=new Map(incoming.map(q=>[q.id,q]));
+  const actual=await tx.get(col(SHEETS).where("setId","==",set.setId).select(...fields));
+  for(const doc of actual.docs){
+    const q={...doc.data(),id:doc.id};
+    if(added.has(q.id))added.set(q.id,{...q,...added.get(q.id)});
+    else if(!q.draft || ids.includes(q.id))current.set(q.id,q);
+  }
+  const missing=[...new Set([...ids,...added.keys()])].filter(id=>!current.has(id)&&!added.get(id)?.metal);
+  if(missing.length)for(const doc of await txGetAll(tx,missing.map(id=>col(SHEETS).doc(id)),fields)){
+    if(!doc.exists)continue;
+    (added.has(doc.id)?added:current).set(doc.id,{...doc.data(),id:doc.id});
+  }
+  const reason=require("../../charm-nest-place").roseJoinWait(set,[...current.values()],[...added.values()]);
+  return reason ? {error:reason,status:409,refused:"roseMembership"} : null;
+}
 async function op_putSheet(b) {
   { const s0 = b.sheet || {}, dev0 = str(b.dev, 60);
     if (dev0 && Array.isArray(s0.placements) && !(typeof b.layoutBase === "number" && Number.isFinite(b.layoutBase)) && isId(s0.runId)) {
@@ -1303,7 +1322,7 @@ async function op_putSheet(b) {
   // the listings its pieces were bought from, as the Library's listing search reads them (array-contains)
   if (Object.prototype.hasOwnProperty.call(s, "listings")) doc.listings = [...new Set((Array.isArray(s.listings) ? s.listings : []).map(v => String(v)).filter(v => /^\d{1,24}$/.test(v)))].slice(0, 500);
   // Physical stock and immutable cuts are only changed through transactional stock operations.
-  for(const key of ['roseProtectedJson','roseStockId','roseRevision','rosePlanJson','rosePlanHash','roseFingerprint','roseCutAt','roseCutRevision'])delete doc[key];
+  for(const key of ['roseRemainderPreview','roseAutoPlan','roseLineAt','roseDestination','roseNext','roseContinuation','roseExhausted','roseProtectedJson','roseStockId','roseRevision','rosePlanJson','rosePlanHash','roseFingerprint','roseCutAt','roseCutRevision'])delete doc[key];
   if (["gold10k","gold14k"].includes(s.metal) && s.solidIncluded === false) Object.assign(doc, {draft:true,setId:null,setSeq:null,sheetIndex:null,label:null});
   // (CLOUDDRIVE §1.3 P2/P4, build steps 1c-1d; DORMANT while Charm_Nest_Open/drive is absent or "off"): the sheet's content revision is the server's alone; it moves (and the cloud's
   //  SETSHUT is checked here) only for the cloud's own calls or while the drive is on. With the drive off nothing below is read or written: the save is today's.
@@ -1314,6 +1333,15 @@ async function op_putSheet(b) {
   const refused = await db.runTransaction(async tx => {
     if (FENCE) await fenceTx(tx);
     const ex = await tx.get(ref), old = ex.exists ? ex.data() : {};
+    if (doc.setId && !doc.draft && (old.draft || doc.setId!==old.setId) &&
+        ["rose","gold","silver"].includes(old.metal||doc.metal)) {
+      const target=(await tx.get(col(SETS).doc(doc.setId))).data();
+      if(!target && (old.metal||doc.metal)==="rose")return {error:"This Rose Gold set is no longer available",status:409};
+      if(target){
+        const deny=await roseJoinCheck(tx,{...target,setId:doc.setId},target.sheetIds||[],[{...old,...doc,id:s.id}]);
+        if(deny)return deny;
+      }
+    }
     if (b.waitPlanBase != null && (!ex.exists || old.archived || old.roseCutAt || old.laserDoneAt || old.draft || old.autoCutOff || old.leftSet ||
         old.rosePlanHash !== b.waitPlanBase || old.setId !== b.waitSetBase || old.autoMatched !== old.setId))
       return { error: "The green line or set has changed. Check its current wait", status:409 };
@@ -3893,6 +3921,14 @@ async function op_setUpdate(b) {
     const old0 = await tx.get(ref); rev = setRevOf(old0.exists ? old0.data() : null);
     if (base !== null && base !== rev) { wrote = false; return { error: `${str(old0.exists && old0.data().name, 80) || "The set"} was changed since this save was planned (a person's change, or another of the cloud's): nothing was overwritten, it is planned again on the set as it is now`, status: 409, conflict: true, setRev: rev }; }   // (FRESHWRITE)
     const old=old0,patch=await withoutTakenOff(tx,old.exists?old.data():null,await keepListed(tx,id,old.exists?old.data():null,await withoutOwnerOut(tx,id,keepEditedSheets(old.exists?old.data():null,withoutCleared(old.exists?old.data():null,b.patch || {}))))),next={...(old.exists?old.data():{}),...patch};
+    if(Array.isArray(patch.sheetIds)){
+      const prev=old.exists?old.data():{}, prior=prev.sheetIds||[];
+      const joins=patch.sheetIds.filter(key=>!prior.includes(key));
+      if(joins.length){
+        const deny=await roseJoinCheck(tx,{...prev,setId:id},prior,joins.map(id=>({id})));
+        if(deny)return deny;
+      }
+    }
     // the numbers a set has given out (`sheetNos`, the highest of each metal) only go up: a page holding an older copy cannot lower them (charm-nest-sheet-name.js)
     // (SETSTAYSCLOSED, Paul 16 Nov 2026: "why this sheet was allowed to be added to an existing set"): the time a set formed is kept for good: the earliest one wins, and no page takes it back
     { const was=old.exists?+old.data().formedAt||0:0, now=+patch.formedAt||0; if(was>0||now>0){ const keep=was>0&&now>0?Math.min(was,now):(was||now); patch.formedAt=keep; next.formedAt=keep; } else delete patch.formedAt; }
@@ -4388,7 +4424,7 @@ const LINE_PATCH_FIELDS = ["state", "poolIds", "reason", "hold", "heldAt", "hold
    may write the wider list: a page's patch writes exactly the fields it wrote before. CLOUD_LINE_FIELDS: the fields only the cloud writes (runPut keeps them, see op_runPut). */
 const CLOUD_LINE_FIELDS = ["poolProblems", "designHold", "changedAt", "changedWhy"];
 const LINE_PATCH_CLOUD = LINE_PATCH_FIELDS.concat(["groupSize", "sides", "pieceCount", "material", "sku", "quantity", "noDesign", "poolProblems", "designHold", "releasing", "releaseAnyway", "releaseHold", "blockOverride", "skuOverride", "etsyClosed", "shippedAt", "changePending", "repoolChanged", "changedAt", "changedWhy", "arrivedAt", "activityAt"]);
-LINE_PATCH_CLOUD.splice(LINE_PATCH_CLOUD.length, 0, "vacated");   // (CLOUDDRIVE build step 13, INPLACE: a line whose pieces left their sheet to be made again in that place; the cloud's placement leaves it to the request)
+LINE_PATCH_CLOUD.splice(LINE_PATCH_CLOUD.length, 0, "vacated", "roseAfter");   // (CLOUDDRIVE build step 13, INPLACE: a line whose pieces left their sheet to be made again in that place; the cloud's placement leaves it to the request)
 /* S1 (Paul, 21 Nov 2026: a Review answer made on a staff computer in cloud mode "on" stayed in that page's memory; the cloud never saw it). A person's Review answer is a press: a page's patch
    sent with decision: true may also carry the answer's own fields (a material, a size: the cloud's world reads the line again with them, READ_FACTS, and the intake makes it), and, on each line,
    `decided` { type: decided | skipped, id, at, by, text, data }: the answer's step on the order's timeline, written here once (its id), for the lines the run still holds. The answer comes back
@@ -4424,6 +4460,13 @@ async function op_runLinesPatch(b) {
     for (const k of keys) {
       const cur = lines[k]; if (!cur || typeof cur !== "object") continue;
       const patch = set[k] && typeof set[k] === "object" ? set[k] : {}, next = Object.assign({}, cur);
+      // A delayed wake-up must not undo a cancellation, a replacement,
+      // or a later wait for a different cut. Use the existing transaction.
+      if (MARKED && patch.roseBase) {
+        const base = patch.roseBase;
+        if (cur.state !== base.state || (cur.wait?.sheetId || null) !== base.sheetId ||
+            (cur.wait?.at || 0) !== base.at || JSON.stringify(cur.poolIds || []) !== JSON.stringify(base.poolIds || [])) continue;
+      }
       for (const f of fields) if (Object.prototype.hasOwnProperty.call(patch, f)) next[f] = patch[f];
       if (decision) for (const f of LINE_PATCH_DECISION) if (next[f] === null) delete next[f];   // (S1: an answer taken back leaves no field behind)
       next._lp = { at, dev, by }; lines[k] = next; applied.push(k);
@@ -5944,7 +5987,7 @@ async function op_customDecide(b) { return require("./_charmNestCustomRead").dec
 // partial sheets (PS3): the setting (config/charmNestPartials, the sandbox has its own) and the metal's regular piece (Charm_Nest_Rev/partialStats: running sums, read by both, written by production cuts only)
 const Remnants = require("./_charmNestRemnants")({db,col,FV,sheetLabel,setLabel,revDoc:()=>PREFIX?null:db.collection("Charm_Nest_Rev").doc("remnants"),
   configRef:()=>db.collection("config").doc(PREFIX?"charmNestPartialsSandbox":"charmNestPartials"),statsRef:()=>db.collection("Charm_Nest_Rev").doc("partialStats"),statsWrite:()=>!PREFIX});
-const RoseStock = require("./_charmNestRoseStock")({db,col,FV,Readiness,decisionsOfRun,productionReadiness,stamp,sheetLabel,recordRemnant:Remnants.recordRemnant,remnantSync:Remnants.sync,fence:tx=>(FENCE?fenceTx(tx):null)});   // (CLOUDDRIVE P7: roseClaim, rosePlan and roseRecordCut read the cloud call's fence first; nothing for a page's)
+const RoseStock = require("./_charmNestRoseStock")({db,col,FV,Readiness,decisionsOfRun,productionReadiness,stamp,sheetLabel,revTouch,recordRemnant:Remnants.recordRemnant,remnantSync:Remnants.sync,fence:tx=>(FENCE?fenceTx(tx):null)});   // (CLOUDDRIVE P7: roseClaim, rosePlan and roseRecordCut read the cloud call's fence first; nothing for a page's)
 Remnants.bind(RoseStock);   // (partialClaim / partialRelease go through the stock's own roseClaim / roseRelease: one source of truth for who holds a partial sheet)
 /* ── cancelled orders (Paul, 25 Sep 19:05): an order the operator cancels leaves every screen of the sorter, and one
    record of it is kept here as history. The sorter reads the ids to keep such an order out of every later pull.
@@ -6476,6 +6519,8 @@ const CMD_TYPES = new Set(["reorder", "consolidate", "empty", "delete", "repictu
 async function op_runCmdPut(b) {
   const runId = str(b.runId, 80), dev = str(b.dev, 60) || "", by = str(b.by, 80) || ""; if (!isId(runId) || !dev) return { error: "bad run or computer" };
   const c = b.cmd && typeof b.cmd === "object" ? b.cmd : null; if (!c || !CMD_TYPES.has(c.type)) return { error: "unknown command" };
+  if (c.type === "rgmerge" || (c.metal === "rose" && ["empty", "consolidate", "restorenest"].includes(c.type)))
+    return { status: 409, error: "Rose Gold sheets must stay separate" };
   const metal = ["gold10k", "gold14k"].includes(c.metal) ? c.metal : "";
   const args = { metal, ...(Array.isArray(c.ids) ? { ids: c.ids.slice(0, 80).map(x => str(x, 80)).filter(Boolean) } : {}), ...(c.sourceId ? { sourceId: str(c.sourceId, 80) } : {}), ...(c.targetId ? { targetId: str(c.targetId, 80) } : {}), ...(c.sheetId ? { sheetId: str(c.sheetId, 80) } : {}), ...(c.partialId ? { partialId: str(c.partialId, 120) } : {}), ...(c.label ? { label: str(c.label, 160) } : {}), ...(c.type === "consolidate" && c.via === "options" ? { via: "options" } : {}), ...(c.type === "customsend" && c.ck ? { ck: str(c.ck, 300) } : {}), ...(c.type === "setrebuild" && c.setId ? { setId: str(c.setId, 80) } : {}), ...(c.type === "skuonce" && c.sku ? { sku: str(c.sku, 80).toUpperCase() } : {}) };   // (ANYWHERE: skuonce = "Just this order", asked from a computer that follows the run)   // (REMOTESEND: the card whose sent designs the carrier places)
   // MOVESHOW, Paul 15 Nov 2026: "I also don't see any ability to choose which sheet I want to be first which sheet I want to be second for overflow": a seat may carry the physical sheets in the order chosen (partialIds, 8 at most, 80 characters each); partialId stays the first of them
@@ -6500,7 +6545,7 @@ async function op_runCmdPut(b) {
   }
   /* RGRESTORE (Paul, 22 Nov 2026): a nest's layout put back names the sheet, the nest (sourceId) and the draft its pieces wait on now (fromId); targetId: the sheet that takes the draft's other pieces */
   if (c.type === "restorenest") { if (c.fromId) args.fromId = str(c.fromId, 80); if (!args.sheetId || !args.sourceId || !args.fromId) return { error: "a layout put back names the sheet, the nest whose layout it was and the sheet its pieces are on now" }; }
-  if (c.type === "rgmerge" && (!args.sheetId || !args.targetId || args.sheetId === args.targetId)) return { error: "a merge names the Rose Gold sheet that empties and the one that takes its pieces" };
+
   if (c.type === "customsend" && !args.ck) return { error: "a send names its card" };
   if (c.type === "seat" && (!args.sheetId || !args.partialId)) return { error: "a seat names the sheet and the physical sheet" };
   const ref = col(CMDS).doc(runId), now = Date.now(), id = "c" + now.toString(36) + Math.random().toString(36).slice(2, 6).padEnd(4, "0");
@@ -7100,8 +7145,8 @@ async function approveGate(steps) {
 const SetEdit = require("../../charm-nest-set-edit.js");
 const JOINED_NOTE = "Put back in a set";
 // (releaseFull, placedCount: charm-nest-set-rules.js reads them, to tell a Completed sheet from one that is still filling)
-const EDIT_SHEET = SHARED_FIELDS.concat(["cutApproved", "laserDoneBy", "laserHold", "flowHistory", "fileBase", "folder", "setSeq", "label", "releaseFull", "placedCount", "density"]);
-const EDIT_MEMBER = SHARED_FIELDS.concat(["laserDoneBy", "releaseFull", "placedCount", "density"]);
+const EDIT_SHEET = SHARED_FIELDS.concat(["shippedOut","roseDestination","cutApproved", "laserDoneBy", "laserHold", "flowHistory", "fileBase", "folder", "setSeq", "label", "releaseFull", "placedCount", "density"]);
+const EDIT_MEMBER = SHARED_FIELDS.concat(["shippedOut","roseDestination","laserDoneBy", "releaseFull", "placedCount", "density"]);
 const isSolid = m => m === "gold10k" || m === "gold14k";
 /** What the pieces of the shared orders in a refusal ARE, from their pool rows (side, form, sku), as SharedOrders' `meta`: key -> {side, form, sku}. At most 24 rows, read inside the
  *  caller's transaction before it writes; null when there is nothing to read. */
@@ -7156,6 +7201,12 @@ async function applySetMembers(step, by, device, via) {
     await readSheets(near.filter(id => !rec.has(id)), SHARED_FIELDS);
     for (const m of moves) { const e = expect[m.id]; if (e && typeof e === "object" && Object.prototype.hasOwnProperty.call(e, "setId") && (e.setId || null) !== (SetEdit.inSetOf(rec.get(m.id)) || null)) return { error: "The sheet changed since this move was planned: nothing was changed. Try the move again", status: 409 }; }
     const sets = {}; for (const [id, d] of setDoc) sets[id] = { doc: d, members: d ? (Array.isArray(d.sheetIds) ? d.sheetIds : []).map(i => rec.get(String(i))).filter(r => r && !r.archived) : [] };
+    for(const [id,{doc,members}] of Object.entries(sets)){
+      const incoming=moves.filter(m=>m.to===id && !doc?.sheetIds?.includes(m.id)).map(m=>rec.get(m.id));
+      if(!incoming.length)continue;
+      const error=require("../../charm-nest-place").roseJoinWait(doc,members,incoming);
+      if(error)return {error,status:409,refused:"roseMembership"};
+    }
     const verify = meta => SetEdit.verifyMoves({ moves: moves.map(m => ({ id: m.id, to: m.to, cut: m.cut })), recs: Object.fromEntries(moves.map(m => [m.id, rec.get(m.id)])), sets, others: [...rec.values()].filter(Boolean), runs, owned, engravings, ...(cloudCarries ? { cloud: true } : {}), ...(meta ? { meta } : {}) });
     let v = verify();
     // a refusal for shared orders says WHAT the pieces are (a left and a right earring, two earrings, n discs): one small read of at most 24 pool rows, only here (never on a move that goes through)

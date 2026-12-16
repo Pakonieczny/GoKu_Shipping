@@ -127,14 +127,14 @@
       }
     }return {version:1,wPt:w,hPt:h,axis,step,values:settle(values,step,depth)};
   }
-  function plan(shapes,w,h,prior,allowanceMm=.2){
+  function plan(shapes,w,h,prior,allowanceMm=.2,axisOnly){
     if(!(w>0&&h>0&&w<=1420&&h<=1420)||!Array.isArray(shapes)||!shapes.length||!Number.isFinite(allowanceMm)||allowanceMm<.05||allowanceMm>2)throw new Error('Invalid Rose Gold cut plan');
     if(prior)validate(prior,w,h);
     let points=0;for(const s of shapes){if(!s.paths?.length)throw new Error('Missing charm outline');for(const path of s.paths){if(path.length<3)throw new Error('Incomplete charm outline');for(const pt of path){if(++points>120000||pt.length!==2||!pt.every(Number.isFinite)||pt[0]<-.01||pt[1]<-.01||pt[0]>w+.01||pt[1]>h+.01)throw new Error('Charm outline outside Rose Gold sheet');}}}
     // Earlier contours are read with the same pocket rule as new ones, so a
     // new line never retraces a pocket an older line already cut around.
     const base=prior?{...prior,values:settle(prior.values.slice(),prior.step,prior.axis==='x'?w:h)}:null;
-    const candidates=(prior?[prior.axis]:['x','y']).map(axis=>profile(shapes,w,h,axis,base,allowanceMm/MM+.015+SLIM_MARGIN_PT));
+    const candidates=(prior?[prior.axis]:axisOnly==='x'?['x']:['x','y']).map(axis=>profile(shapes,w,h,axis,base,allowanceMm/MM+.015+SLIM_MARGIN_PT));
     candidates.sort((a,b)=>area(a)-area(b));const remaining=candidates[0];
     // A layout that leaves no room for even its smallest charm uses the whole
     // sheet: it needs no new green line and leaves no remnant.

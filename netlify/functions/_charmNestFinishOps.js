@@ -170,6 +170,8 @@ function install(L) {
       if (f.archived) return { error: `${fn} is no longer in use`, status: 409, gone: true };
       if (f.runId !== runId) return { error: `${fn} is not a sheet of this run`, status: 409, refused: "run" };
       if ((typeof b.layoutBase === "number" && num(f.layoutRev) !== b.layoutBase) || (typeof b.contentBase === "number" && num(f.contentRev) !== b.contentBase)) return { error: `${fn} changed since its pieces were turned away: they are looked at again`, status: 409, conflict: true };
+      if (f.metal === "rose" && (f.roseCutAt || num(f.laserDoneAt) > 0))
+        return { status: 409, refused: "cut", error: "A cut Rose Gold sheet cannot transfer pieces to another layout" };
       const placed = new Set((f.placements || []).map(p => p && String(p.id)));
       let going = (f.charms || []).filter(c => c && want.includes(String(c.id)) && !placed.has(String(c.id)) && c.poolId);
       if (!going.length) return { ok: true, id, moved: 0, already: true };
@@ -203,12 +205,37 @@ function install(L) {
       const moving = going.map(c => { const x = require("./_charmNestPlacement").fullSize(Object.assign({}, c, { pinned: null, metal: f.metal })); delete x.arrivalPin; return x; });
       // (CARRYBACKS, Paul 23 Nov 2026, lost approvals: the approved engraving of a piece that moves on stayed on the sheet it left, its list and its own record: both go with the piece)
       const goBacks = (f.backPool || []).filter(x => x && gPool.has(String(x.poolId))), bKeys = [], Faces = require("../../charm-nest-engrave-faces.js"), tSet = t && t.setId && !t.draft ? t.setId : null;
-      for (const x of goBacks) { const s = await tx.get(col("Charm_Pool_Back").doc(Faces.recKey(String(x.poolId), Faces.faceOf(x)))); if (s.exists && (s.data() || {}).invalidated !== true) bKeys.push(s.id); }
+      const keys = f.metal === "rose" ? [...gPool].flatMap(k => ["front","back"].map(face => Faces.recKey(k, face)))
+        : goBacks.map(x => Faces.recKey(String(x.poolId), Faces.faceOf(x)));
+      for (const key of keys) { const s = await tx.get(col("Charm_Pool_Back").doc(key)); if (s.exists && !s.data().invalidated) {
+        if (f.metal === "rose" && s.data().sheetId && s.data().sheetId !== id)
+          return { status: 409, conflict: true, error: "The engraving belongs to a newer placement" };
+        bKeys.push(s.id);
+      } }
       const fCharms = (f.charms || []).filter(c => !(c && gIds.has(String(c.id)))), keptOrders = new Set(fCharms.map(rid).filter(Boolean));
       const fNext = { charms: fCharms, poolIds: (f.poolIds || []).map(String).filter(x => !gPool.has(x)), rejects: (f.rejects || []).filter(r => !gIds.has(String(r && typeof r === "object" ? r.id : r))),
         feedWait: Array.isArray(f.feedWait) ? f.feedWait.filter(x => !gIds.has(String(x))) : f.feedWait || null, orders: (Array.isArray(f.orders) ? f.orders : []).map(String).filter(o => keptOrders.has(o)),
         ...(goBacks.length ? { backPool: (f.backPool || []).filter(x => !(x && gPool.has(String(x.poolId)))) } : {}), charmCount: fCharms.length, rejectCount: (f.rejects || []).filter(r => !gIds.has(String(r && typeof r === "object" ? r.id : r))).length, movedOn: { n: moving.length, names: moving.map(c => c.name || c.id).slice(0, 12), to: tRef.id, toName: t ? label(t) : null, at: now, by: "cloud" },
         layoutRev: num(f.layoutRev) + 1, contentRev: num(f.contentRev) + 1, updatedAt: FV.serverTimestamp() };
+      // A rejected piece does not open a second RG draft. Queue it with
+      // its source in the existing recovery pool in the same transaction
+      // that removes it. Its approved engraving follows the pool ID.
+      if (f.metal === "rose") {
+        if (!placed.size || f.roseProtectedJson || f.rosePlanJson || f.manualEdit && now - num(f.manualEdit.at) < 90000)
+          return { status: 409, conflict: true, error: "Waiting for a verified Rose Gold layout before moving overflow" };
+        if (going.some(c => rows.get(String(c.poolId))?.sheetId !== id))
+          return { status: 409, conflict: true, error: "A Rose Gold piece changed sheets during the fit check" };
+        fNext.movedOn.to = null;
+        fNext.movedOn.toName = "Waiting for the green line";
+        fNext.roseOverflow = [...new Set([...(f.roseOverflow || []), ...gPool])];
+        tx.set(fRef, fNext, { merge: true });
+        for (const k of bKeys) tx.set(col("Charm_Pool_Back").doc(k), { sheetId: null, setId: null, carriedAt: now, updatedAt: FV.serverTimestamp() }, { merge: true });
+        for (const x of gPool) tx.set(col("Charm_Pool").doc(x), { sheetId: null, movedFrom: id, movedTo: null, greenWait: id,
+          gatheredAt: now, movedBy: "Cloud", movedAt: now, updatedAt: FV.serverTimestamp() }, { merge: true });
+        return { ok: true, queued: true, id, moved: moving.length, pieces: [...gPool], orders: [...new Set(moving.map(rid).filter(Boolean))],
+          from: { sheetId: id, layoutRev: fNext.layoutRev, contentRev: fNext.contentRev },
+          to: { sheetId: null, created: false, name: "the green line waiting list" } };
+      }
       const tPlaced = !!t && (t.placements || []).length > 0, base = t || {}, carry = PoolPieces.carrySources(base, moving, [f]);   // (SRCLIST: the pieces' design files go with them)
       const tNext = { runId, metal: f.metal, charms: (base.charms || []).concat(moving), poolIds: [...new Set((base.poolIds || []).map(String).concat([...gPool]))], orders: [...new Set((Array.isArray(base.orders) ? base.orders : []).map(String).concat(moving.map(rid).filter(Boolean)))], ...(carry || {}),
         ...(goBacks.length ? { backPool: (base.backPool || []).filter(x => !(x && gPool.has(String(x.poolId)))).concat(goBacks.map(x => Object.assign({}, x, { sheetId: tRef.id, setId: tSet }))) } : {}), charmCount: (base.charms || []).length + moving.length, nestOwed: now, dirty: true, appendOnly: tPlaced, intakeAppend: tPlaced, status: "ready", movedIn: { n: moving.length, from: id, fromName: fn, at: now, by: "cloud", why: str(b.why, 120) || "turned away by its nest" },
@@ -222,7 +249,7 @@ function install(L) {
       for (const x of gPool) tx.set(col("Charm_Pool").doc(x), { sheetId: tRef.id, movedFrom: id, movedTo: tRef.id, movedBy: "Cloud", movedAt: now, updatedAt: FV.serverTimestamp() }, { merge: true });
       return { ok: true, id, moved: moving.length, pieces: [...gPool], orders: [...new Set(moving.map(rid).filter(Boolean))], from: { sheetId: id, layoutRev: fNext.layoutRev, contentRev: fNext.contentRev }, to: { sheetId: tRef.id, created: !t, name: t ? label(t) : null, layoutRev: tNext.layoutRev, contentRev: tNext.contentRev } };
     });
-    if (out && out.ok && out.moved) revTouch(b, ["s:" + id, "s:" + out.to.sheetId]);
+    if (out && out.ok && out.moved) revTouch(b, out.queued ? ["s:" + id] : ["s:" + id, "s:" + out.to.sheetId]);
     return out;
   };
   // (finishOverflow moves pieces between sheets: the placement answers change, so it is not in NO_GEN_BUMP)

@@ -177,7 +177,11 @@ function roseHistory(ctx, sh, hist, k) {
 function roseLines(ctx, sh, hist, k) {
   const { cuts } = roseCutsOf(sh, hist);
   for (const c of cuts) roseStroke(ctx, c.plan && c.plan.lines, k, "#249c8a", Math.max(2, 0.2 * k), false);
-  if (!sh.roseCutAt && sh.rosePlanJson) { const pl = parseJ(sh.rosePlanJson); if (pl) roseStroke(ctx, pl.lines, k, "#008974", Math.max(2.5, 0.2 * k), true); }
+  if (!sh.roseCutAt) {
+    const pl = parseJ(sh.rosePlanJson || sh.roseProtectedJson);
+    if (pl && pl.lines?.length && sh.metal === "rose") roseHistory(ctx, sh, {cuts:[{plan:pl}]}, k);
+    if (pl) roseStroke(ctx, pl.lines, k, "#008974", Math.max(2.5, 0.2 * k), true);
+  }
 }
 /* FRONTPIC (Paul, 28 Nov 2026: every picture of a sheet must show exactly what the downloaded .ai shows; the Library picture of GF_Nov.24.26_Set-1_Sheet-1 had no "Waldo" on
    4244028423_5307575879_1 (SKINNY_0191), GF_Nov.23.26_Set-1_Sheet-2 no "MSW", both in the sheet window and in the .ai). The .ai puts each SAVED front engraving ON its charm

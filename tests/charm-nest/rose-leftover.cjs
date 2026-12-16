@@ -53,6 +53,10 @@ const shoelace = rings => rings.reduce((s, ring) => s + Math.abs(ring.reduce((t,
   store.set('Charm_Nest_Runs/run-test', { lines: { a: { poolIds: ['p1', 'p2'], spec: { engraveCandidate: false } } } });
   const cutOne = async (sheetId, shapes, idx, stockArgs, by, via) => {
     const claim = await api.roseClaim({ sheetId, wPt: 100, hPt: 50, ...stockArgs }), stockId = claim.stock.id, doc = sheetDoc(sheetId, shapes, idx);
+    doc.setId='set-2026-'+idx;
+    store.set('Charm_Nest_Sets/'+doc.setId,{runId:doc.runId,sheetIds:[sheetId,'gf-'+idx,'ss-'+idx]});
+    for(const [id,metal] of [['gf-'+idx,'gold'],['ss-'+idx,'silver']])
+      store.set('Charm_Nest_Sheets/'+id,{id,metal,setId:doc.setId,runId:doc.runId,releaseFull:true,placedCount:1});
     store.set('Charm_Nest_Sheets/' + sheetId, doc);
     const p = await api.rosePlan({ sheetId, stockId, revision: claim.stock.revision, fingerprint: RoseStock.fingerprint(doc), shapesJson: JSON.stringify(shapes), allowanceMm: .2, cut: true });
     return api.roseRecordCut({ sheetId, stockId, revision: claim.stock.revision, planHash: p.planHash, by, via, device: 'charm-nest-1' });
@@ -60,20 +64,27 @@ const shoelace = rings => rings.reduce((s, ring) => s + Math.abs(ring.reduce((t,
   const one = await cutOne('sheet-1', [shape('p1', 2, 2, 10, 30)], 1, {}, 'Pat Lee', 'nest');
   const stockId = one.stock.id, r1 = store.get(`Charm_Nest_Remnants/${stockId}-1`);
   assert(r1, 'the cut saved its leftover sheet in the same transaction');
-  assert.deepEqual([r1.metal, r1.code, r1.sheetId, r1.sheetName, r1.setId, r1.setName, r1.via, r1.by, r1.cutAt, r1.status, r1.revision], ['rose', 'RG', 'sheet-1', 'RG Sheet 1', 'set-2026-1', 'Set 1', 'nest', 'Pat Lee', one.cut.at, 'available', 1]);
+  assert.deepEqual([r1.metal, r1.code, r1.sheetId, r1.sheetName, r1.setId, r1.setName, r1.via, r1.by, r1.cutAt, r1.status, r1.revision], ['rose', 'RG', 'sheet-1', 'RG Sheet 1', 'set-2026-1', 'Set 1', 'nest', 'Pat Lee', one.cut.at, 'inUse', 1]);
+  assert.equal(r1.inUseBySheetId,one.stock.owner);
   const g1 = leftover(JSON.parse(store.get(`Charm_Nest_Rose_Stock/${stockId}`).profileJson));
   assert.equal(typeof r1.ringsJson, 'string', 'the outline is stored as one string: Firestore refuses arrays inside arrays'); assert.equal(r1.rings, undefined);
   assert.deepEqual([JSON.parse(r1.ringsJson), r1.areaMm2, r1.bboxMm, r1.sheetWMm, r1.sheetHMm], [g1.rings, g1.areaMm2, g1.bboxMm, g1.sheetWMm, g1.sheetHMm], 'the record holds the outline of the stock the cut left');
   assert.equal(store.get('Charm_Nest_Rev/remnants').n, 1, 'the counter moved with the record');
   const again = await api.roseRecordCut({ sheetId: 'sheet-1', stockId, revision: 0, planHash: one.cut.planHash }); assert(again.ok);
   assert.equal([...store.keys()].filter(k => k.startsWith('Charm_Nest_Remnants/')).length, 1, 'a repeated press saves one leftover, not two');
-  const two = await cutOne('sheet-2', [shape('p2', 25, 2, 8, 25)], 2, { stockId, revision: 1 }, '', 'library');
+  const two = await cutOne(one.stock.owner, [shape('p2', 25, 2, 8, 25)], 2, { stockId, revision: 1 }, '', 'library');
   const r1b = store.get(`Charm_Nest_Remnants/${stockId}-1`), r2 = store.get(`Charm_Nest_Remnants/${two.stock.id}-2`);
-  assert.deepEqual([r1b.status, r1b.usedBySheetId, r1b.usedBySheetName, r1b.marked], ['used', 'sheet-2', 'RG Sheet 2', false], 'the leftover the second cut was made on is used');
-  assert.deepEqual([r2.status, r2.via, r2.by], ['available', 'library', ''], 'the new one is available; nobody signed in is saved as none');
+  assert.deepEqual([r1b.status, r1b.usedBySheetId, r1b.usedBySheetName, r1b.marked], ['used', one.stock.owner, 'RG Sheet 2', false], 'the leftover the second cut was made on is used');
+  assert.deepEqual([r2.status, r2.via, r2.by], ['inUse', 'library', ''], 'the new one is reserved; nobody signed in is saved as none');
   assert(r2.areaMm2 < r1.areaMm2 && JSON.parse(r2.ringsJson)[0].length > JSON.parse(r1.ringsJson)[0].length, 'the second leftover is smaller, with one more step in its edge');
 
   // 3. the list: one query, newest first, available only by default; unchanged from the counter alone; a person's mark
+  assert.equal((await rem.ops.remnantList({})).items.length,0,'neither the old nor reserved section is free');
+  await assert.rejects(()=>rem.ops.remnantMark({id:stockId+'-2',status:'discarded',by:'Pat Lee'}),/holds this leftover/);
+  // A separate, previously released remnant exercises the list and mark controls below.
+  const r2key='Charm_Nest_Remnants/'+stockId+'-2', skey='Charm_Nest_Rose_Stock/'+stockId;
+  store.set(r2key,{...r2,status:'available',inUseBySheetId:null});
+  store.set(skey,{...store.get(skey),available:true,continuation:null,owner:null});
   const list = await rem.ops.remnantList({});
   assert.deepEqual(list.items.map(i => i.id), [`${stockId}-2`], 'available only'); assert.equal(list.rev, '2'); assert(list.items[0].rings.length);
   assert.deepEqual((await rem.ops.remnantList({ ifRev: list.rev })), { unchanged: true, rev: '2' }, 'nothing moved: one tiny read');

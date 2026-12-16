@@ -26,7 +26,7 @@ const str = (v, n = 200) => String(v == null ? "" : v).slice(0, n);
 const num = v => (Number.isFinite(+v) ? +v : 0);
 const sha16 = s => crypto.createHash("sha256").update(String(s)).digest("hex").slice(0, 16);
 const MADE = new Set(["committed", "engraved", "labelled"]);
-const ROW_FIELDS = ["sku", "state", "sheetId", "runId", "material", "metal", "orderId", "heldAt", "removedAt", "heldBy", "removedBy", "repooledAt", "side", "mirror", "custom", "gatheredAt"];
+const ROW_FIELDS = ["greenWait", "sku", "state", "sheetId", "runId", "material", "metal", "orderId", "heldAt", "removedAt", "heldBy", "removedBy", "repooledAt", "side", "mirror", "custom", "gatheredAt"];
 const SHEET_PIECE_KEYS = ["id", "hash", "name", "sourceId", "sourceName", "index", "order", "layer", "poolId", "custom", "sku", "metal", "lineKey", "areaPt2", "widthPt", "heightPt", "aiPath", "orderDate", "arrivedAt", "frontAt",
   "excluded", "open", "side", "mirror", "bodyIndex", "groupKey", "groupSize", "oneBody", "chunk", "placedBy", "placedAt", "hand"];   // (hand: S3, artwork a person added by hand)
 
@@ -72,7 +72,7 @@ module.exports = function placeOp(d) {
         if (snap.exists) return { error: "no free id for a new draft", status: 409, conflict: true };
       } else { ref = col(SHEETS).doc(sheetId); snap = await tx.get(ref); if (!snap.exists) return { error: "that sheet is not in the cloud", status: 404, gone: true }; }
       const old = snap.exists ? snap.data() || {} : {}, id = ref.id, metal = create ? create.metal : old.metal, label = Placement.labelOf(Object.assign({ id }, old)) || `Sheet ${id}`;
-      const [runSnap] = await txGetAll(tx, [col(RUNS).doc(runId)], ["sheetHolds", "status", "runId"]);
+      const [runSnap] = await txGetAll(tx, [col(RUNS).doc(runId)], ["sheetHolds", "status", "runId", ...(metal==="rose" && b.roseResume ? ["lines","liveLines"] : [])]);
       const run = Object.assign({ runId }, runSnap && runSnap.exists ? runSnap.data() || {} : {});
       const listing = create ? [] : (await tx.get(col(SETS).where("sheetIds", "array-contains", id))).docs.map(x => Object.assign({ setId: x.id }, x.data()));
       const rows = new Map(); for (let i = 0; i < ids.length; i += 100) for (const r of await txGetAll(tx, ids.slice(i, i + 100).map(x => col(POOL).doc(x)), ROW_FIELDS)) rows.set(r.id, r.exists ? r.data() || {} : null);
@@ -107,15 +107,127 @@ module.exports = function placeOp(d) {
         if (c && (r.side === "L" || r.side === "R") && (c.side === "L" || c.side === "R") && typeof c.mirror === "boolean" && typeof r.mirror === "boolean" && (c.side !== r.side || c.mirror !== r.mirror)) { bad.push([x, "it would face the other way from its piece record"]); continue; }
       }
       if (bad.length) return { error: `Nothing was placed on ${label}: ${bad.slice(0, 3).map(([x, why]) => `${x} (${why})`).join("; ")}`, status: 409, refused: "pieces", pieces: bad.slice(0, 20).map(([x, why]) => ({ poolId: x, why })) };
-      // SETSHUT (P4): a sheet in a set takes no new order; a piece of an order already on it may still join it
+      if (metal === "rose") {
+        const reject = error => ({ status: 409, refused: "roseSection", error });
+        if (b.roseResume) {
+          const { key, base } = b.roseResume;
+          let line = run?.lines?.[key];
+          if (run?.liveLines) {
+            line = null;
+            for (const id of run.liveLines.ids || []) {
+              const part = (await tx.get(col("Charm_Nest_Run_Live").doc(id))).data();
+              if (!part?.json) return reject("The waiting line is being refreshed");
+              line = JSON.parse(part.json)[key];
+              if (line) break;
+            }
+          }
+          if (!line || !base || line.state !== base.state || (line.wait?.sheetId || null) !== base.sheetId ||
+              (line.wait?.at || 0) !== base.at || JSON.stringify(line.poolIds || []) !== JSON.stringify(base.poolIds || []) ||
+              adding.some(id => !line.poolIds?.includes(id)))
+            return reject("The waiting order changed before placement");
+        }
+        const sources = new Set(adding.map(x => rows.get(x)?.greenWait).filter(Boolean));
+        for (const key of sources) {
+          const source = (await tx.get(col(SHEETS).doc(key))).data();
+          if (!source?.roseCutAt || !source.roseStockId || source.runId !== runId || source.metal !== "rose" || source.archived)
+            return reject("Waiting for the original Rose Gold sheet's recorded cut");
+          if (source.roseExhausted || old.greenNoRoom?.includes(source.roseStockId)) continue;
+          const next = create?.greenLeftover || old.greenLeftover;
+          if ((old.roseStockId || next?.stockId) !== source.roseStockId)
+            return reject("Waiting for the correct Rose Gold leftover");
+        }
+        if (create) {
+          // Only once per new section. The sequence document read above
+          // serializes contenders. Recheck on each Firestore transaction retry.
+          const q = col(SHEETS).where("runId", "==", runId).where("metal", "==", "rose")
+            .select("archived","recalled","metal","poolIds","charmCount","placedCount","laserDoneAt",
+              "roseStockId","roseCutAt","roseCutRevision","roseRevision","greenLeftover","roseContinuation","roseExhausted");
+          const plates = (await tx.get(q)).docs.map(d => ({ ...d.data(), sheetId: d.id }))
+            .filter(p => !p.archived && !p.recalled && (p.roseContinuation || p.roseCutAt || p.placedCount || p.charmCount || p.poolIds?.length));
+          if (plates.some(p => !p.roseCutAt && !p.laserDoneAt))
+            return reject("An uncut Rose Gold section is still active");
+          const left = create.greenLeftover;
+          const latest = Place.greenLeftoverRec(plates, metal);
+          if (latest && !left) return reject("Use the remaining Rose Gold first");
+          if (left) {
+            const last = Place.greenLeftoverRec(plates.filter(p => p.roseStockId === left.stockId), metal);
+            if (!last || last.from !== left.from || last.revision !== num(left.revision))
+              return reject("The Rose Gold leftover has changed");
+          }
+        }
+      }
+      // SETSHUT. The sole additional case is the RG part of an order
+      // already listed on a GF/SS member of this exact set. Use the set's
+      // copies read in this transaction. Never add its partner to the set.
+      let sameSet = false, destination = null, requiredDraft = false;
+      if (metal === "rose") {
+        // The summary and the planner can both be stale. Read the incoming
+        // order's actual partner records inside this fenced transaction.
+        const proof = b.rosePartner, incoming = new Set(adding.map(x => String(rows.get(x)?.orderId || orderOfKey(x))));
+        const block = error => ({status:409,refused:"rosePartner",error});
+        if (old.rosePlanHash || old.rosePlanJson || old.roseProtectedJson || old.laserDoneAt ||
+            old.processReady || Place.roseWorked(old) || old.autoCutOff || old.leftSet || old.roseLinkCut)
+          return block("This Rose Gold section is protected");
+        const known = old.setId || old.roseDestination || old.autoMatched || old.cardinalHome;
+        const linked = !known && !create ? (old.charms || []).filter(c=>!c.excluded && !old.shippedOut?.[c.poolId]).map(c=>String(c.order || orderOfKey(c.poolId))) : [];
+        const partners = new Map(), orders = [...new Set([...incoming,...linked])];
+        const mask = ["runId","metal","setId","draft","shippedOut","laserDoneAt","archived","recalled","charms","placements","orders"];
+        for (let i=0; i<orders.length; i+=15) {
+          const keys = orders.slice(i,i+15).flatMap(o => Number.isSafeInteger(+o) ? [o,+o] : [o]);
+          const hits = await tx.get(col(SHEETS).where("orders","array-contains-any",keys).select(...mask));
+          for (const doc of hits.docs) {
+            const q = doc.data();
+            if (q.archived || q.recalled || q.runId !== runId || !["gold","silver"].includes(q.metal)) continue;
+            if (Place.roseWorked(q)) return block("A partner sheet was already processed");
+            partners.set(doc.id,q);
+          }
+        }
+        const sid = known || proof?.setId ||
+          [...partners.values()].find(q => q.setId && !q.draft)?.setId;
+        if (sid) {
+          const set = listing.find(s => s.setId === sid) || (await tx.get(col(SETS).doc(sid))).data();
+          if (Place.roseSetClosed(set) || set.runId !== runId || !Array.isArray(set.sheetIds) ||
+              [...partners].some(([k,q]) => !set.sheetIds.includes(k) || q.setId !== sid || q.draft))
+            return block("Waiting for an eligible existing set");
+          const other = set.sheetIds.filter(k => k !== id && !partners.has(k));
+          if (other.length) for (const snap of await txGetAll(tx,other.map(k=>col(SHEETS).doc(k)),["metal","archived","laserDoneAt","shippedOut","setId","draft"])) {
+            const q = snap.data();
+            if (!q || q.archived || q.metal === "rose" || Place.roseWorked(q) || q.setId !== sid || q.draft)
+              return block("Set membership changed or another Rose Gold sheet holds the place");
+          }
+          for (const q of partners.values()) {
+            const nested = new Set((q.placements||[]).map(p=>p.id));
+            if ((q.orders || []).some(o=>incoming.has(String(o))) && !(q.charms||[]).some(c=>!c.excluded && incoming.has(String(c.order)) && nested.has(c.id))) return block("The partner is not placed");
+          }
+          if (proof?.roseOnly && [...partners.values()].some(q=>q.orders?.some(o=>incoming.has(String(o))))) return block("The order now has another metal");
+          if (proof?.pieces?.some(p=>!partners.get(p.sheetId)?.charms?.some(c=>c.poolId===p.poolId && !c.excluded &&
+              partners.get(p.sheetId).placements?.some(a=>a.id===c.id)))) return block("A matching piece changed");
+          if (old.draft || create) destination = sid;
+          requiredDraft = !!old.draft && !listing.length && (old.releaseFull || old.intakeFinalized) &&
+            !run.sheetHolds?.[id] && !old.saving && !old.problem && !(old.manualEdit && now-num(old.manualEdit.at)<90000) &&
+            [...partners.values()].some(q=>q.charms?.some(c=>!c.excluded && incoming.has(String(c.order)) &&
+              q.placements?.some(p=>p.id===c.id)));
+        }
+      }
+      if (b.rosePartner) {
+        const set = listing.length === 1 && listing[0], proof = b.rosePartner;
+        const oid = String(orderOfKey(adding[0])), pieces = proof.pieces;
+        // Actual placed companions were checked above. Summary labels can be stale after a rename.
+        sameSet = !create && metal === "rose" && set && set.runId === runId && proof.setId === set.setId &&
+          !run.sheetHolds?.[id] && Place.roseReceiving({ ...old, id }, set, now, !proof.roseOnly) &&
+          adding.every(x => String(orderOfKey(x)) === oid && String(rows.get(x)?.orderId || oid) === oid) &&
+          Array.isArray(pieces) && (proof.roseOnly === true ? !pieces.length :
+            pieces.length > 0 && pieces.every(q=>q && q.sheetId !== id && set.sheetIds.includes(q.sheetId) && String(orderOfKey(q.poolId)) === oid));
+        if (!sameSet) return { status: 409, refused: "rosePartner", error: "Waiting for the matching GF or SS piece in this set. Check membership again." };
+      }
       const own = new Set([...had].map(orderOfKey).filter(Boolean).map(String).concat((old.orders || []).map(String)).concat((old.charms || []).filter(c => c && c.poolId && had.has(String(c.poolId))).map(c => String(c.order || "").split("/")[0])));
-      if ((old.setId && !old.draft) || listing.length) {
+      if (!sameSet && ((old.setId && !old.draft) || listing.length)) {
         const shut = adding.filter(x => !own.has(String(orderOfKey(x))));
         if (shut.length) return { error: `${label} is in a set: it takes no new order (${shut.slice(0, 3).join(", ")}${shut.length > 3 ? "…" : ""})`, status: 409, refused: "setShut", pieces: shut.slice(0, 20) };
       }
       if (old.metal === "rose" && old.roseLinkCut && adding.some(x => !own.has(String(orderOfKey(x))))) return { error: `${label} waits for its green line`, status: 409, refused: "closed" };
       // a sheet that takes no new order, unless it is these pieces' own order's sheet and reopens for it (R16)
-      if (!create && Place.closedRec(Object.assign({ id }, old), listing, run, now)) {
+      if (!sameSet && !requiredDraft && !create && Place.closedRec(Object.assign({ id }, old), listing, run, now)) {
         const mine = !!home && own.has(home) && adding.every(x => String(orderOfKey(x)) === home);
         if (!mine || !Place.reopensHomeRec(Object.assign({ id }, old), listing, run, now)) return { error: `${label} takes no new order now: nothing was placed on it`, status: 409, refused: "closed" };
       }
@@ -144,7 +256,10 @@ module.exports = function placeOp(d) {
          pieces it put on a record, and a draft it made started with none. The record's orders are the ones it had and those of every piece placed now, each once) */
       const ordOf = x => { const c = sent.find(p => String(p.poolId) === x); return str((c && c.order) || String(x).split("_")[0], 40); };
       const orders = [...new Set((Array.isArray(old.orders) ? old.orders : []).map(String).concat(adding.map(ordOf)).filter(Boolean))];
-      const patch = { id, runId, metal, charms: keep, poolIds, orders, charmCount: keep.length, ...(srcAdd.length ? { sources: srcs.concat(srcAdd) } : {}), nestOwed: now, dirty: true, layoutRev, contentRev, cloudPlaced: { at: now, n: adding.length }, archived: false, updatedAt: FV.serverTimestamp() };
+      const patch = { id, runId, metal, ...(destination ? { roseDestination: destination } : {}), charms: keep, poolIds, orders, charmCount: keep.length, ...(srcAdd.length ? { sources: srcs.concat(srcAdd) } : {}), nestOwed: now, dirty: true, layoutRev, contentRev, cloudPlaced: { at: now, n: adding.length }, archived: false, updatedAt: FV.serverTimestamp() };
+      if(old.roseRemainderPreview)patch.roseRemainderPreview=null;
+      if (requiredDraft || (sameSet && !b.rosePartner.roseOnly))
+        Object.assign(patch,{releaseFull:false,intakeFinalized:false,noRoomRun:[],releaseWhy:null});
       if (relink.length) { const keys = new Set(relink.map(x => d.recKeyOf(x.back))); patch.backPool = (old.backPool || []).filter(x => !keys.has(d.recKeyOf(x))).concat(relink.map(x => x.back)); }   // (RELINK)
       if (create) Object.assign(patch, { page: Math.max(1, Math.floor(num(create.page)) || 1), draft: true, setId: null, setSeq: null, sheetIndex: null, placements: [], placedCount: 0, status: "ready", current: true,
         cardStartedAt: now, createdAt: FV.serverTimestamp(), createdBy: "Cloud", day: str(create.day, 20) || null, ...(create.greenLeftover && typeof create.greenLeftover === "object" ? { greenLeftover: { stockId: str(create.greenLeftover.stockId, 120), revision: num(create.greenLeftover.revision), partialId: str(create.greenLeftover.partialId, 160), from: str(create.greenLeftover.from, 120) || null } } : {}) });

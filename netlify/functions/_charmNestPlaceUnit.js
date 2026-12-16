@@ -22,11 +22,11 @@ const Placement = require("./_charmNestPlacement");
 const SheetName = require("../../charm-nest-sheet-name.js");
 
 const SHEETS = "Charm_Nest_Sheets", SETS = "Charm_Nest_Sets", POOL = "Charm_Pool", MASTER = "Charm_Master_Index";
-const SHEET_FIELDS = ["metal", "runId", "page", "draft", "setId", "setSeq", "sheetIndex", "charms", "placements", "poolIds", "orders", "releaseFull", "shippedOut", "roseLinkCut", "roseCutAt", "roseCutRevision", "laserDoneAt", "archived",
+const SHEET_FIELDS = ["greenNoRoom","roseContinuation","roseDestination","roseExhausted","metal", "runId", "page", "draft", "setId", "setSeq", "sheetIndex", "charms", "placements", "poolIds", "orders", "releaseFull", "shippedOut", "roseLinkCut", "roseOverflow", "roseCutAt", "roseCutRevision", "laserDoneAt", "archived",
   "processReady", "problem", "intakeFinalized", "rosePlanHash", "roseProtectedJson", "topup", "usablePt2", "freePt2", "density", "status", "manualEdit", "nestJob", "filesJob", "keepInSet", "ownerSet",
-  "label", "roseStockId", "roseRevision", "cardStartedAt", "draftOrder", "createdAt", "layoutRev", "contentRev", "stock", "keptStock", "newStock", "nestOwed", "dirty", "cardinalPull", "greenLeftover", "fileBase", "metalLabel", "solidIncluded"];
-const SET_FIELDS = ["setId", "sheetIds", "committedAt", "processReady", "laserSetPending", "laserDoneAt", "status", "runId", "seq", "labels"];   // (labels: GATHER reads a labelled set as sent)
-const POOL_FIELDS = ["poolId", "state", "sheetId", "runId", "orderId", "orderDate", "arrivedAt", "frontAt", "transactionId", "sku", "material", "metal", "size", "copy", "quantity", "charmHash", "aiPath", "lineKey",
+  "label", "roseStockId", "roseRevision", "cardStartedAt", "draftOrder", "createdAt", "layoutRev", "contentRev", "stock", "keptStock", "newStock", "nestOwed", "dirty", "cardinalPull", "greenLeftover", "fileBase", "metalLabel", "solidIncluded", "autoMatched", "autoCutOff", "leftSet", "laserHold", "noRoomRun", "saving", "cardinalHome"];
+const SET_FIELDS = ["completedAt", "setId", "sheetIds", "committedAt", "processReady", "laserSetPending", "laserDoneAt", "status", "runId", "seq", "labels"];   // (labels: GATHER reads a labelled set as sent)
+const POOL_FIELDS = ["gatheredAt", "poolId", "state", "sheetId", "runId", "orderId", "orderDate", "arrivedAt", "frontAt", "transactionId", "sku", "material", "metal", "size", "copy", "quantity", "charmHash", "aiPath", "lineKey",
   "side", "mirror", "bodyIndex", "groupKey", "groupSize", "oneBody", "custom", "cloudPlace", "hand", "customPiece", "customId", "customName", "orderless", "by", "heldAt", "removedAt", "heldBy", "removedBy", "repooledAt", "greenWait", "areaPt2", "widthPt", "heightPt"];
 const MASTER_FIELDS = ["sku", "sizes", "aiPath", "widthPt", "heightPt", "areaPt2"];
 const MADE = new Set(["committed", "engraved", "labelled"]);
@@ -97,14 +97,34 @@ async function placeAll(ctx) {
   const patches = {}, patchLine = (key, p) => { patches[key] = Object.assign(patches[key] || {}, p); if (lines[key]) Object.assign(lines[key], p); };
   const flush = async () => { const keys = Object.keys(patches); for (let i = 0; i < keys.length; i += 300) { const part = keys.slice(i, i + 300), body = { op: "runLinesPatch", runId, lines: Object.fromEntries(part.map(k => [k, patches[k]])) }; const res = await call(body, "place-lines|" + runId + "|" + part.join(",")); if (res && res.status >= 400) throw new Error(`the run's lines could not be marked (HTTP ${res.status}): ${res.error || "no answer"}`); } for (const k of keys) delete patches[k]; };
 
+  const roseBase = l => ({ state: l.state, sheetId: l.wait?.sheetId || null, at: l.wait?.at || 0, poolIds: l.poolIds || [] });
+  function rosePatch(key, patch) {
+    const base = patches[key]?.roseBase || roseBase(lines[key]);
+    patchLine(key, patch);
+    patches[key].roseBase = base;
+  }
   // ── 3. the waits that are due (the page's greenResume / pairResume, from the records) ──
   for (const [key, l] of only || ctx.gatherOnly ? [] : Object.entries(lines)) {   // (GATHER NOW: ctx.gatherOnly puts split orders back together and places no line)
     if (!l || l.state !== "waiting" || !l.wait || !["green", "pair"].includes(l.wait.kind)) continue;
     const w = l.wait, metal = w.material || l.material;
-    let due;
-    if (w.kind === "green") { const was = W.views().find(v => v.sheetId && v.sheetId === w.sheetId); due = !was || !R.greenOpen(was, run); }
-    else due = true;   // (NEXTDRAFT, Paul 5 Dec 2026: a line is never held for the sheet still filling: every "pair" wait goes on now, onto that sheet when it takes it (NOTIE), else the next draft)
-    if (!due) continue;
+    if (metal === "rose") {
+      const was = W.views().find(v => v.sheetId && v.sheetId === w.sheetId), rid = String(l.orderId);
+      if (w.cut === "partner" && R.partnerMissing(rid, run)) continue;
+      if (w.kind === "green" && was && !was.roseCutAt && !was.laserDoneAt && was.charms.length) {
+        // A release, a set number, or a timeout is not a cut. Reconsider
+        // orders that have since become compatible, and stale link marks.
+        if (was.roseLinkCut) continue;
+        if (w.cut === "overflow") continue;
+        if (w.cut !== "link" && !(R.roseMatch(rid, run) ||
+          (!W.closed(was) && !was.autoCutOff && !was.leftSet && !was.problem && !was.processReady &&
+            !was.rosePlan && R.roseLinkFits(was, rid, run)))) continue;
+      }
+      const after = was?.roseCutAt && was.roseStockId ? was.sheetId : l.roseAfter || null;
+      rosePatch(key, { state: l.poolIds?.length ? "pooled" : "pulled", wait: null, reason: null, roseAfter: after });
+      out.resumed++;
+      continue;
+    }
+    if (w.kind === "green" && R.greenOpen(W.views().find(v => v.sheetId && v.sheetId === w.sheetId), run)) continue;
     patchLine(key, { state: (l.poolIds || []).length ? "pooled" : "pulled", wait: null, reason: null }); out.resumed++;   // (a line that kept its pieces goes on now; one that kept none is made up again by the intake, as on the page)
   }
 
@@ -133,7 +153,18 @@ async function placeAll(ctx) {
   // RGCLEAR pieces stay in the normal recovery queue until the source
   // contour is recorded. Re-use this pass's sheets; no extra reads.
   const waitingGreen = r => r.greenWait && W.views().some(s => s.sheetId === r.greenWait && !s.roseCutAt && !s.laserDoneAt && s.charms.length);
-  const placeable = r => !!r && !waitingGreen(r) && !listed.has(String(r.poolId)) && !Placement.takenOff(r) && !Placement.TAKE_OFF_STATES.has(r.state) && !MADE.has(r.state) && (customOk(r) || customOfLine(r)) && (!r.runId || r.runId === runId) && Place.METALS.includes(r.material || r.metal);
+  for (const [key, l] of cand) {
+    if (l.custom) continue;
+    if (l.roseAfter && l.poolIds.every(id => listed.has(String(id)))) rosePatch(key, { roseAfter: null });
+    const source = l.poolIds.map(id => rows.get(String(id))).find(r => r?.greenWait && !r.sheetId && !Placement.takenOff(r));
+    if (!source) continue;
+    const s = W.views().find(v => v.sheetId === source.greenWait);
+    if (waitingGreen(source)) {
+      rosePatch(key, { state: "waiting", wait: { kind: "green", material: "rose", sheetId: source.greenWait, cut: "overflow", at: now },
+        reason: "Waiting for the green line on " + nameOf(s) + " before trying the remaining space" });
+    } else if (s?.roseCutAt && !l.roseAfter) rosePatch(key, { roseAfter: s.sheetId });
+  }
+  const placeable = r => !!r && !waitingGreen(r) && !listed.has(String(r.poolId)) && !Placement.takenOff(r) && !Placement.TAKE_OFF_STATES.has(r.state) && (!MADE.has(r.state) || (r.state === "engraved" && r.material === "rose" && r.greenWait && num(r.gatheredAt) > 0)) && (customOk(r) || customOfLine(r)) && (!r.runId || r.runId === runId) && Place.METALS.includes(r.material || r.metal);
   const todo = cand.map(([key, l]) => ({ key, l, rows: l.poolIds.map(id => rows.get(String(id))).filter(placeable) })).filter(x => x.rows.length);
   /* GATHER (Paul, 2 Dec 2026: "A: keep orders whole"; R16: "the WHOLE order passes on"). A late line of a multi-line order that did not fit on its order's sheet went onto another sheet
      of the same colour, and the set rules then asked for both sheets in one set: with late lines of orders from several sets on one draft, no set could be right ("breaks your rules"
@@ -159,7 +190,7 @@ async function placeAll(ctx) {
       const d = R.chooseSheet({ metal, rid, run, list, info, matePages: [], byMetalSize: 1 });
       if (d.wait?.cut === "link") await markLinkCut(d.wait.sheet,rid,d.wait.why);
       if (d.wait || !d.page) { say(`order ${rid}: its ${list.length} lifted ${LABEL[metal]} piece(s) wait for a sheet that takes them all`); continue; }
-      const got = await place(d.page, list, d.back && d.page === d.back ? rid : null, "gather-left|" + rid, metal);
+      const got = await place(d.page, list, d.back && d.page === d.back ? rid : null, "gather-left|" + rid, metal, d.rosePartner);
       if (got === "ok") { out.gathered++; say(`Split order ${rid} put back together: its ${list.length} lifted ${LABEL[metal]} piece(s) → ${nameOf(W.views().find(v => v.sheetId && list.every(c => listed.get(String(c.poolId)) === v.sheetId)) || d.page)}`); }
       else say(`order ${rid}: its lifted pieces go on a sheet with the next pass (${got})`);
     }
@@ -196,7 +227,7 @@ async function placeAll(ctx) {
       }
       if (!moved.length) { if (stop) say(`Split order ${rid}: not put back together (${stop})`); continue; }
       const target = dest._new ? dest : (W.views().find(v => v.sheetId === dest.sheetId) || dest);
-      const got = await place(target, moved.map(c => Object.assign({}, c, { placedBy: "Cloud" })), null, "gather|" + rid, metal);
+      const got = await place(target, moved.map(c => Object.assign({}, c, { placedBy: "Cloud" })), null, "gather|" + rid, metal, d.rosePartner);
       if (got === "ok") { out.gathered++; say(`Split order ${rid} put back together: its ${LABEL[metal]} pieces from ${offs.map(nameOf).join(", ")} → ${nameOf(W.views().find(v => v.sheetId && moved.every(c => listed.get(String(c.poolId)) === v.sheetId)) || target)}${stop ? ` (${stop})` : ""}`); }
       else say(`Split order ${rid}: its pieces came off ${offs.map(nameOf).join(", ")} and go on a sheet with the next pass (${got})`);   // (they are live and on no sheet: the next pass places them, R16 keeping them together)
     }
@@ -219,10 +250,25 @@ async function placeAll(ctx) {
   const ordered = todo.map(x => [x, Place.CUT_METALS.includes(metalOf(x)) ? 1 : 0, behind(x)]).sort((a, b) => a[1] - b[1] || a[2] - b[2] || firstAt(a[0]) - firstAt(b[0]) || String(a[0].key).localeCompare(String(b[0].key))).map(a => a[0]);
 
   /* one line's pieces of one metal onto the chosen sheet: "ok" | "retry" (the sheet changed or refused: read again, choose again) | "skip" */
-  async function place(view, list, home, key, metal) {
+  async function place(view, list, home, key, metal, rosePartner) {
+    // The line remembers the source across a process restart. Follow the
+    // latest contour on that exact plate even if another was cut later.
+    if (metal === "rose" && view._new) {
+      const after = lines[key]?.roseAfter || rows.get(String(list[0]?.poolId))?.greenWait;
+      const source = after && W.views().find(v => v.sheetId === after);
+      if (source?.roseCutAt && source.roseStockId) {
+        const same = W.views().filter(v => (v.roseStockId || v.greenLeftover?.stockId) === source.roseStockId);
+        const left = Place.greenLeftoverRec(same, metal, view);
+        if (!left && !source.roseExhausted && !same.some(v=>v.roseExhausted && v.roseCutRevision>=source.roseCutRevision)) return "skip";
+        if (left) view.greenLeftover = left;
+      }
+    }
     const slim = list.map(c => Object.assign({}, c));
     const body = view._new ? { op: "placeOnSheet", runId, create: { metal, page: view.page, day, greenLeftover: view.greenLeftover || null }, pieces: slim, home }
       : { op: "placeOnSheet", runId, sheetId: view.sheetId, layoutBase: num(view.layoutRev), contentBase: num(view.contentRev), pieces: slim, home };
+    if (metal === "rose" && (patches[key]?.roseBase || lines[key]?.roseAfter))
+      body.roseResume = { key, base: patches[key]?.roseBase || roseBase(lines[key]) };
+    if (rosePartner && metal === "rose" && !view._new) body.rosePartner = rosePartner;
     const res = await call(body, "place|" + runId + "|" + key + "|" + metal);
     if (res && res.ok) {
       const rec0 = view._new ? { id: res.sheetId, runId, metal, page: view.page, draft: true, setId: null, charms: [], poolIds: [], placements: [], cardStartedAt: Date.now(), greenLeftover: view.greenLeftover || null } : Object.assign({}, view._rec);
@@ -241,16 +287,6 @@ async function placeAll(ctx) {
     if (status >= 500 || !res) throw new Error(`a line's pieces could not be placed (HTTP ${status || 503}): ${(res && res.error) || "no answer"}`);
     say(`${runId} · ${key}: not placed (${(res && res.error) || "refused"})`);   // (a piece another sheet lists, one taken off meanwhile: the next run of the unit sees it as it is)
     return "skip";
-  }
-
-  /* RGLINK: a Rose Gold draft an order would mix a second SET on (RGSETS) is marked to be cut at once, once (the mark is the green line's link cut's to-do; the draft takes nothing meanwhile) */
-  function linkWords(nm, why) { return (why === "third" ? `it would tie ${nm} to a third Gold Filled / Sterling Silver sheet` : `its other pieces go with another set than ${nm}'s`); }
-  async function markLinkCut(view, rid, why) {
-    if (!view || !view.sheetId || view.roseLinkCut || view.metal !== "rose") return;
-    const mark = { at: Date.now(), orderId: String(rid), by: "Cloud" };
-    const res = await call({ op: "putSheet", linkBase: 0, sheet: { id: view.sheetId, roseLinkCut: mark } }, "rg-link|" + runId + "|" + view.sheetId + "|" + rid + "|" + mark.at);
-    if (res && res.status < 400) { view.roseLinkCut = mark; if (view._rec) view._rec.roseLinkCut = mark; say(`${nameOf(view)}: its green line was requested (order ${rid}: ${linkWords(nameOf(view), why)}); the order goes on its leftover`); }
-    else say(`${nameOf(view)}: its green line cut could not be asked (${(res && res.error) || "no answer"}); asked again on the next pass`);
   }
 
   /* (the page's LiveNest.add: "A sheet is still being written": no new piece of a metal goes on while a sheet of that metal is nested or written; those lines wait for it, the others go on) */
@@ -272,26 +308,28 @@ async function placeAll(ctx) {
         const mates = [...new Set(on.map(id => listed.get(id)))].map(sid => W.views().find(v => v.sheetId === sid)).filter(Boolean);
         const d = R.chooseSheet({ metal, rid, run, list, info, matePages: mates, byMetalSize: byMetal.size });
         for (const ev of d.events) if (ev.kind === "split") say(`Split order ${rid} (a split of necessity: its other ${LABEL[metal]} pieces are on ${ev.apart.map(nameOf).join(", ")}, which can take no more) — both sheets must go in one set`);
-        /* RGLINK (Paul, 23 Nov 2026: "forces the Green Cut line to occure so as to not connect 2 GF or SS sheets to a single RG sheet"; RGSETS, the same day: only when the pieces belong to a different set): the Rose Gold
-           draft this order would mix a second set on is marked to be cut at once (roseLinkCut); the green line's link cut (_charmNestGreenLine.js linkUnit) cuts it around what it holds, then this line goes on its leftover */
-        if (d.wait && d.wait.cut === "link") await markLinkCut(d.wait.sheet, rid, d.wait.why);
         if (d.wait) { waits.push({ metal, w: d.wait, n: list.length }); waited++; done = true; break; }
-        const home = d.back && d.page === d.back ? rid : null, got = await place(d.page, list, home, x.key, metal);
+        const home = d.back && d.page === d.back ? rid : null, got = await place(d.page, list, home, x.key, metal, d.rosePartner);
         if (got === "ok") { say(`${rid} · ${list.length} ${LABEL[metal]} piece(s) → ${nameOf(W.views().find(v => v.sheetId && list.every(c => listed.get(String(c.poolId)) === v.sheetId)) || d.page)}`); done = true; }
         else if (got === "skip") done = true;
       }
     }
     // (RGC1 / PAIRFIX: a line all of whose pieces wait is not on a sheet yet: it says so on its line, and goes on once the sheet it waits for is cut or full)
-    if (waited && waited === byMetal.size && x.l.custom) { const { metal, w } = waits[0]; out.waitWhy = `it waits for ${nameOf(w.sheet)} (one ${LABEL[metal]} sheet is filled at a time): ask again once that sheet is cut or full`; continue; }   // (CESEND: no run line to mark)
-    if (waited && waited === byMetal.size) {
-      const { metal, w, n } = waits[0], s = w.sheet, nm = nameOf(s), other = metal === "gold" ? "Sterling Silver" : "Gold Filled";
-      const reason = w.kind === "green" && w.cut === "link" ? `waits while the green line of ${nm} is cut${w.why ? ` (${linkWords(nm, w.why)})` : ""}, then goes on its leftover`
+    if (waited && (waited === byMetal.size || waits.some(t => t.metal === "rose")) && x.l.custom) { const { metal, w } = waits[0]; out.waitWhy = `it waits for ${nameOf(w.sheet)} (one ${LABEL[metal]} sheet is filled at a time): ask again once that sheet is cut or full`; continue; }   // (CESEND: no run line to mark)
+    if (waited && (waited === byMetal.size || waits.some(t => t.metal === "rose"))) {
+      const { metal, w, n } = waits.find(t => t.metal === "rose") || waits[0], s = w.sheet, nm = nameOf(s), other = metal === "gold" ? "Sterling Silver" : "Gold Filled";
+      const reason = w.cut === "partner" ? "waits for its Gold Filled or Sterling Silver piece to be placed"
+        : w.kind === "green" && metal === "rose" ? "Waiting for the current Rose Gold section and the order's partner sheets"
         : w.kind === "green" ? `waits for the green line on ${nm}, then continues on its leftover (one ${LABEL[metal]} sheet is filled at a time)`
         : `waits for ${nm} to fill, then goes on the next ${LABEL[metal]} sheet (${nm} already shares its orders with another ${other} sheet; one ${LABEL[metal]} sheet is filled at a time)`;
-      patchLine(x.key, { state: "waiting", wait: { kind: w.kind, material: metal, sheetId: (s && s.sheetId) || null, page: (s && s.page) || null, at: now, ...(w.cut ? { cut: w.cut } : {}) }, reason });
+      (metal === "rose" ? rosePatch : patchLine)(x.key, { state: "waiting", wait: { kind: w.kind, material: metal, sheetId: (s && s.sheetId) || null, page: (s && s.page) || null, at: now, ...(w.cut ? { cut: w.cut } : {}) }, reason });
       out.waited++; say(`${rid}: its ${n} ${LABEL[metal]} piece(s) ${reason}`);
     }
   }
+  // Confirmation comes from the sheet records (including a successful
+  // transaction whose response was lost), never from merely waking a line.
+  for (const [key, l] of cand) if (l.roseAfter && !l.custom && l.state === "pooled" &&
+    l.poolIds.length && l.poolIds.every(id => listed.has(String(id)))) rosePatch(key, { roseAfter: null });
   await flush();
   if (!only) await gatherSplits();
   if (only) return { only: true, placed: out.placed, why: out.waitWhy || (deferred.length ? `${nameOf(deferred[0])} is being nested: it goes on once that ends` : "") };

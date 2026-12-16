@@ -34,26 +34,27 @@ function fitHint(rec, S) {
     return { fit: { unit, areaMm2: +area.toFixed(1), ...(sides.length ? { minMm: +(sides.reduce((n, x) => n + Math.min(...x), 0) / sides.length).toFixed(2), maxMm: +(sides.reduce((n, x) => n + Math.max(...x), 0) / sides.length).toFixed(2) } : {}) } };
   } catch (_) { return {}; }
 }
-/** The page's RoseStock.nestClaim, by the driver, before a cut-line sheet's job is made: Rose Gold always takes its physical sheet (a fresh one under the metal's policy
-    'new'); 10K and 14K take one only onto a leftover that fits or when the sheet already holds one, and none under 'new'. → null | { error } */
+/** A recorded RG cut reserves its own leftover for a real fit attempt.
+ *  An unavailable plate or failed save is not evidence that it is full. */
 async function claimStock(ctx, rec, S, policy) {
   if (!CutLine.cuts(rec.metal) || rec.roseCutAt) return null;
   const pol = policy[rec.metal] || { mode: "auto" }, rose = rec.metal === "rose", has = !!(rec.roseStockId || rec.roseProtectedJson || rec.rosePlanJson);
   const never = !(rec.placements || []).length && !rec.roseStockId;
   const stock = rec.roseStockId ? await Nest.roseStockOf(ctx.db, rec) : null, plate = Nest.plateOf(rec, S, stock, policy), st = Nest.stockFor(S, rec.metal, plate);
   let extra;
-  if (pol.mode === "new" && never && !has) { if (!rose) return null; extra = { fresh: true }; }
-  else if (rose || has) extra = fitHint(rec, S);
-  else extra = Object.assign({ onlyRemnant: true }, fitHint(rec, S));
-  /* RGLINK (Paul, 23 Nov 2026: the next Rose Gold draft goes on the leftover of the green line just cut, the same plate; at 00:07 a draft opened on a fresh plate): a draft the placement
-     opened on a green line's leftover (greenLeftover, charm-nest-place.js greenPage) claims THAT plate, as the page claims the exact partial sheet (RoseStock.nestClaim). Refused (taken
-     meanwhile, another size, deleted): the automatic choice, as before. Rose Gold only; Options -> Partial Sheet "new" keeps a fresh plate. */
-  const hint = rose && !rec.roseStockId && pol.mode !== "new" && rec.greenLeftover && rec.greenLeftover.stockId ? String(rec.greenLeftover.stockId) : null;
+  if (!rose && pol.mode === "new" && never && !has) return null;
+  extra = rose ? {} : has ? fitHint(rec, S) : Object.assign({ onlyRemnant: true }, fitHint(rec, S));
+  const hint = rose && !rec.roseStockId && rec.greenLeftover?.stockId ? String(rec.greenLeftover.stockId) : null;
+  if (hint) {
+    extra.exact = true;
+    if (num(rec.greenLeftover.revision)) extra.revision = num(rec.greenLeftover.revision);
+  }
   const skip = Array.isArray(rec.greenNoRoom) && rec.greenNoRoom.length ? { skip: rec.greenNoRoom.map(String).slice(-10) } : {};   // (LEFTOVERNOROOM: the leftovers this sheet found without room)
   const ask = (sid, tag) => ctx.call(Object.assign({ op: "roseClaim", sheetId: rec.id, metal: rec.metal, wPt: st.wPt, hPt: st.hPt, nesting: true }, sid ? { stockId: sid } : {}, extra, skip),
     "nestclaim|" + rec.id + "|" + num(rec.layoutRev) + "|" + num(rec.contentRev) + tag);
-  let res = await ask(rec.roseStockId || hint, hint ? "|left" : "");
-  if (hint && res && res.status >= 400 && !passing(res)) res = await ask(null, "");
+  const res = await ask(rec.roseStockId || hint, hint ? "|left|" + hint + "|" + num(extra.revision) : "");
+  if (hint && res?.status >= 400 && /reserved for another layout|contention|temporarily|try again/i.test(res.error || ""))
+    return { again: str(res.error, 200) };
   if (passing(res)) return { again: str((res && res.error) || "no answer", 200) };
   if (res.status >= 400) return { error: str(res.error || "the physical sheet could not be claimed", 300) };
   return null;
@@ -119,11 +120,13 @@ async function nestCore(ctx) {
       const stock = await Nest.roseStockOf(db, rec);
       if (stock && (num(stock.revision) > 0 || stock.profileJson)) {
         const name = rec.fileBase || rec.metalLabel || rec.id, sid = String(rec.roseStockId);
-        const rel = await ctx.call({ op: "roseRelease", stockId: sid, sheetId: rec.id }, "noroom-release|" + rec.id + "|" + sid);
+        const rel = await ctx.call({ op: "roseRelease", stockId: sid, sheetId: rec.id, ...(rec.metal==="rose"?{noRoom:true,layoutBase:rec.layoutRev,contentBase:rec.contentRev}:{}) }, "noroom-release|" + rec.id + "|" + sid);
         if (passing(rel)) { waits.push(`${name}: its leftover with no room is given back at the next pass (${str((rel && rel.error) || "no answer", 160)})`); continue; }
         if (rel && rel.status >= 400) { hold(rec.id, `${name}: its leftover has no room for its pieces and could not be given back (${str(rel.error || "refused", 200)})`); continue; }
+        if (rec.metal === "rose") { waits.push(name + ": retrying on available stock after a verified no-fit"); continue; }
         const skip = [...new Set([].concat(Array.isArray(rec.greenNoRoom) ? rec.greenNoRoom : [], [sid]).map(String))].slice(-10);
-        await ctx.call({ op: "putSheet", sheet: { id: rec.id, greenNoRoom: skip, greenLeftover: null } }, "noroom-mark|" + rec.id + "|" + sid);
+        const marked = await ctx.call({ op: "putSheet", sheet: { id: rec.id, greenNoRoom: skip, greenLeftover: null } }, "noroom-mark|" + rec.id + "|" + sid);
+        if (!marked || marked.status >= 400 || marked.error) { waits.push(`${name}: the no-room result could not be saved. Checking again`); continue; }
         const r2 = Object.assign({}, rec, { roseStockId: null, roseRevision: null, greenLeftover: null, greenNoRoom: skip });
         const claim2 = await claimStock(ctx, r2, S, policy);
         if (claim2 && claim2.again) { waits.push(`${name}: its new plate is claimed at the next pass (${claim2.again})`); continue; }

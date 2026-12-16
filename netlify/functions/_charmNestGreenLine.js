@@ -6,8 +6,7 @@
  *                           aside again (roseReopen); a 10K / 14K include this press made is undone (Gate.undoGoldJoin: the set first, then the sheet).
  *    autoUnit               Gate.autoCut, ROSE GOLD ONLY (autoCuts = m => m === "rose"): the order of charm-nest-assembly-core.js autoCutPlan: A1 the orders RGCLEAR held are
  *                           released once their sheet is cut (releaseAsk, never by time: NO6H); A2 / A10 a sheet whose line would hold an order of another set is cleared
- *                           (roseReopen of a recorded cut, takeOffAsk of each foreign order, nestStart fresh); A7 RGONE: one partial Rose Gold sheet per set (cmdMovePieces of the
- *                           smaller sheets' orders onto the fullest, one order a minute); A12 the cut, its refusal leaving the include in its ONE set with the server's words.
+ *                           (roseReopen of a recorded cut, takeOffAsk of each foreign order, nestStart fresh); A7 checks for duplicate destinations. A12 the cut, its refusal leaving the include in its ONE set with the server's words.
  *    askUnit                a person's press (roseCutAsk: "cut" on a Rose Gold, 10K or 14K sheet; "joinFull": a full 10K / 14K sheet joins its set with its approval only), and
  *                           a line set aside by a change by hand redrawn (roseRedraw, §4.8: the line follows the charms; a recorded cut is approved again only by its own press).
  *    joinCut (G4)           "join": a sheet whose green line is cut already joins its set by the set rules from a viewer's press, never cut again.
@@ -146,6 +145,11 @@ async function joinCut(ctx, p, ask) {
   const kept = V.sets.find(s => s.committedAt && (s.sheetIds || []).includes(rec.id));
   if (kept) return { ok: false, why: `${name} is listed by ${await setName(kept.setId)}, which was sent to the station: drop it on ${await setName(kept.setId)} in the Library to put it back there (the set's own edit). Nothing was cut` };
   const pv = V.pages.find(q => q.sheetId === rec.id) || p, home = G.homeSetOf(pv);
+  if (rose) {
+    const wait = G.roseDestinationWait(pv, home);
+    if (wait) return { ok: false, why: wait };
+    if (asked && (!home || home.setId !== asked)) return { ok: false, why: "This Rose Gold sheet does not match that set. Review its linked orders before joining" };
+  }
   if (rec.ownerSet && typeof rec.ownerSet === "object" && (!rec.ownerSet.setId || (home && String(rec.ownerSet.setId) !== String(home.setId)))) return { ok: false, why: `${name} stays where the owner put it (${rec.ownerSet.setId ? await setName(rec.ownerSet.setId) : "in no set"})` };
   const patch = Object.assign({ id: rec.id, solidIncluded: true }, rec.leftSet ? { leftSet: null } : {}, rose && rec.autoCutOff ? { autoCutOff: false } : {}, rose && rec.autoMatched ? { autoMatched: null } : {});   // (RGTWO)
   const r = await ctx.call({ op: "putSheet", sheet: patch }, `g4-yes|${rec.id}|${num(ask && ask.seq)}`);
@@ -179,10 +183,8 @@ async function drawLine(ctx, p, rec, no) {
         }
         return box;
       });
-      const policy = await ctx.read({ op: "partialPolicyGet" });
-      if (!ok(policy)) return { why: no + "could not read the partial sheet policy" };
       const r = await ctx.call({ op: "roseClaim", sheetId: rec.id, metal: rec.metal, wPt: rec.stock?.wPt, hPt: rec.stock?.hPt,
-        recover: { fingerprint, layout, boxes }, fresh: policy.policies?.rose?.mode === "new", by: AUTO_BY }, `green-restore|${rec.id}|${hashOf(fingerprint)}`);
+        recover: { fingerprint, layout, boxes }, by: AUTO_BY }, `green-restore|${rec.id}|${hashOf(fingerprint)}`);
       if (!ok(r)) return { why: no + words(r) };
       rec = await readSheet(db, p.sheetId);
       if (!rec?.roseStockId || RoseStock.fingerprint(rec) !== fingerprint || num(rec.layoutRev) !== layout) return { why: no + "the layout changed while reserving the plate" };
@@ -202,7 +204,7 @@ async function drawLine(ctx, p, rec, no) {
     try { shapes ||= await Shapes.forSheet(ctx, rec); } catch (e) { return { why: no + ((e && e.message) || e) }; }
     const stock = await readStock(db, rec.roseStockId);
     if (!stock) return { why: no + "its physical sheet is not in the cloud" };
-    const r = await ctx.call({ op: "rosePlan", sheetId: rec.id, metal: rec.metal, stockId: rec.roseStockId, revision: stock.revision, fingerprint: RoseStock.fingerprint(rec), shapesJson: JSON.stringify(shapes), allowanceMm: num(rec.roseAllowanceMm) || 0.2, cut: true }, `green-plan|${rec.id}|${RoseStock.fingerprint(rec).length}|${hashOf(RoseStock.fingerprint(rec))}`);
+    const r = await ctx.call({ op: "rosePlan", autoSection: rec.metal === "rose", sheetId: rec.id, metal: rec.metal, stockId: rec.roseStockId, revision: stock.revision, fingerprint: RoseStock.fingerprint(rec), shapesJson: JSON.stringify(shapes), allowanceMm: num(rec.roseAllowanceMm) || 0.2, cut: true }, `green-plan|${rec.id}|${RoseStock.fingerprint(rec).length}|${hashOf(RoseStock.fingerprint(rec))}`);
     if (!ok(r)) return { why: no + words(r) };
     drew = true;
     rec = await readSheet(db, p.sheetId);
@@ -210,7 +212,7 @@ async function drawLine(ctx, p, rec, no) {
   if (!rec?.rosePlanHash || rec.roseFingerprint !== fingerprint || num(rec.layoutRev) !== layout) return { why: no + "the saved layout changed while preparing its contour" };
   return { rec, drew };
 }
-/* ── the line alone (ITEM 4, Paul 21 Nov 2026: the Library's "Add the green dash line" pressed on a staff computer in mode "on"; RoseStock.plan with cut: true): roseCutAsk "line". The line is
+/* ── 10K/14K only. Rose Gold always goes through the full cut gate. (ITEM 4, Paul 21 Nov 2026: the Library's "Add the green dash line" pressed on a staff computer in mode "on"; RoseStock.plan with cut: true): roseCutAsk "line". The line is
    drawn and dated for the layout as it stands; no cut is recorded (only a Cut Sheet press records one) and the sheet joins no set. A line already drawn for this layout is the answer as it is. ── */
 async function line(ctx, p) {
   const rec = await readSheet(ctx.db, p.sheetId);
@@ -245,7 +247,9 @@ async function cut(ctx, p, set, o) {
   const r = await ctx.call({ op: "roseRecordCut", ...(o.via === "auto" ? { setBaseId: set.setId } : {}), sheetId: rec.id, metal: rec.metal, stockId: rec.roseStockId, revision: rec.roseRevision, planHash: rec.rosePlanHash, by: o.by || AUTO_BY, device: "cloud", via: o.via || "cloud-press" }, `green-cut|${rec.id}|${rec.rosePlanHash}`);
   if (!ok(r) || !r.cut) {
     // NOLINE (Paul, 12 Nov 2026): a green line exists only once its cut is recorded: the line this press drew is set aside again
-    if (drew) { const now = await readSheet(db, p.sheetId); if (now && !now.roseCutAt && now.rosePlanHash === rec.rosePlanHash) await ctx.call({ op: "roseReopen", planBase: rec.rosePlanHash, sheetId: rec.id, replace: true, force: true, by: o.by || AUTO_BY }, `green-noline|${rec.id}|${rec.rosePlanHash}`); }
+    if (rec.metal === "rose" && rec.roseAutoPlan === rec.rosePlanHash)
+      await ctx.call({ op:"roseReopen", sheetId:rec.id, planBase:rec.rosePlanHash, cancelAuto:true, by:AUTO_BY }, "discard-auto|" + rec.id + "|" + rec.rosePlanHash);
+    else if (drew && rec.metal !== "rose") { const now = await readSheet(db, p.sheetId); if (now && !now.roseCutAt && now.rosePlanHash === rec.rosePlanHash) await ctx.call({ op: "roseReopen", planBase: rec.rosePlanHash, sheetId: rec.id, replace: true, force: true, by: o.by || AUTO_BY }, `green-noline|${rec.id}|${rec.rosePlanHash}`); }
     return undo(words(r));
   }
   return { ok: true, cutAt: num(r.cut.at), stockId: r.cut.stockId || rec.roseStockId, revision: r.cut.revision || null };
@@ -257,6 +261,15 @@ async function autoUnit(ctx) {
   const run = ctx.run; if (!run || run.releasePolicy !== 2) return undefined;
   const db = ctx.db, now = Date.now(), was = await greenState(db, run.runId), next = JSON.parse(JSON.stringify(was));
   const V = await Assembly.loadView({ db, run, now }), G = Core.gate(V), plan = G.autoCutPlan(next);
+  // A restarted worker may encounter its own pending contour after a
+  // partner reopened or another required piece arrived. Free only that
+  // exact unrecorded attempt. Protected stages and committed cuts stay.
+  for (const p of V.pages) {
+    if (!p.roseAutoPlan || p.roseAutoPlan !== p.rosePlanHash || p.roseCutAt || p.roseProtected || !plan.said[p.sheetId]) continue;
+    await ctx.call({ op:"roseReopen", sheetId:p.sheetId, planBase:p.rosePlanHash, cancelAuto:true, by:AUTO_BY },
+      "discard-auto|" + p.sheetId + "|" + p.rosePlanHash);
+    delete next.tried[p.sheetId];
+  }
   // A1 · release after the cut (rgClearRelease): a release asked earlier is let go of once its job is done
   for (const [o, x] of Object.entries(next.clearHeld)) if (x && x.releasing) { try { const j = await db.collection("Charm_Nest_Release_Jobs").doc(String(o)).get(); if (j.exists && /^done/.test(String(j.data().state || ""))) delete next.clearHeld[o]; } catch (_) { /* asked again next time */ } }
   for (const o of plan.release) {
@@ -294,50 +307,8 @@ async function autoUnit(ctx) {
       say("warn", `Order ${o} stays on ${name} (${r?.keptWhy || words(r)})`);
     }
   }
-  // A7 · RGONE: the uncut Rose Gold sheets of one set become ONE sheet: the smaller sheets' orders move onto the fullest, one order a minute
-  // (GREENCORE: the same choices as the page's rgOneMerge, charm-nest-assembly-core.js rgOne*: a target that is busy, being cut by hand or holding a drawn line takes nothing; a busy source gives nothing)
-  for (const m of plan.merge) {
-    if (Date.now() > ctx.budgetEnd) break;
-    const target = m.list[0];
-    if (G.rgOneBusy(target)) continue;
-    move: for (const src of m.list.slice(1)) {
-      if (G.rgOneBusy(src)) continue;
-      for (const o of G.rgOneOrders(src)) {
-        const key = G.rgOneKey(m.home, src, o);
-        if (!G.rgOneDue(next.oneTried, key)) continue;
-        const pieces = G.rgOnePieces(src, o); if (!pieces.length) continue;
-        next.oneTried[key] = { at: now };
-        next.said[m.home] = `${m.setName}: its Rose Gold pieces go onto ONE sheet: order ${o} is moving from ${G.sheetNameOf(src)} to ${G.sheetNameOf(target)}`;
-        // Only combine unassigned drafts, with the same link cap as intake.
-        const fromRec = V.records.get(src.sheetId), toRec = V.records.get(target.sheetId);
-        if (!fromRec || !toRec || G.inSetNow(src) || G.inSetNow(target) || src.releaseFull || target.releaseFull ||
-            G.rgForeign(src,m.home).includes(o) || G.rgLoose(src,m.home).includes(o) ||
-            linkStill(V,run,{ id:target.sheetId, roseLinkCut:{ orderId:o } }) !== "") continue;
-        const r = await ctx.call({ op:"cmdMovePieces", runId:run.runId, poolIds:pieces.map(c=>c.poolId).filter(Boolean),
-          from:{sheetId:src.sheetId,layoutBase:num(fromRec.layoutRev),contentBase:num(fromRec.contentRev)},
-          to:{sheetId:target.sheetId,layoutBase:num(toRec.layoutRev),contentBase:num(toRec.contentRev)},
-          by:AUTO_BY,green:true,why:"combine Rose Gold drafts of one set" }, `rg-one|${key}|${src.layoutRev}|${target.layoutRev}`);
-        if (ok(r)) { say("ok", `Order ${o}: its Rose Gold piece${pieces.length === 1 ? "" : "s"} moved from ${G.sheetNameOf(src)} to ${G.sheetNameOf(target)} automatically, so ${m.setName} has ONE Rose Gold sheet`); delete next.said[m.home]; break move; }
-        const why = words(r), room = /room|space|fit/i.test(why);
-        next.oneTried[key] = { at: now, room };
-        if (notCloudOp(r)) next.said[m.home] = `${m.setName}: its Rose Gold pieces go onto ONE sheet once the cloud moves pieces between sheets; until then neither sheet is cut automatically`;
-        say("warn", `Order ${o}: its Rose Gold piece${pieces.length === 1 ? "" : "s"} could not move from ${G.sheetNameOf(src)} to ${G.sheetNameOf(target)} yet (${why})`);
-        if (notCloudOp(r)) break move;
-      }
-    }
-  }
-  // A successful drawing can leave an older refusal on an included sheet.
-  // Replace it once when the remaining wait is the other partial, without
-  // requesting another cut or changing the membership or the placement.
-  for (const step of plan.steps || []) {
-    if (step.kind !== "cutOther" || Date.now() > ctx.budgetEnd) continue;
-    const p = step.sheet;
-    if (!p.rosePlanHash || !p.setId || p.draft || p.autoMatched !== p.setId || p.roseCutAt || p.leftSet) continue;
-    const why = `Another partial Rose Gold sheet (${G.sheetNameOf(step.other)}) belongs to ${step.setName}. Review both sheets before including a second partial.`;
-    if (p.autoCutWhy === why) continue;
-    await ctx.call({ op:"putSheet", sheet:{ id:p.sheetId, autoCutWhy:why }, contentBase:p.contentRev,
-      waitPlanBase:p.rosePlanHash, waitSetBase:p.setId }, `green-partial|${p.sheetId}|${p.rosePlanHash}|${hashOf(why)}`);
-  }
+  // Duplicate destinations are reported by the planner. Never move
+  // pieces between layouts to resolve a cut or set conflict.
   // A12 · the cut, each into its ONE set
   for (const x of plan.cut) {
     if (Date.now() > ctx.budgetEnd) break;
@@ -394,14 +365,20 @@ async function askUnit(ctx) {
         await answer(ctx, ask, { state: r.ok ? "done" : "refused", why: r.why, doneAt: Date.now() });
         continue;
       }
-      if (ask.kind === "line") {   // (ITEM 4: the line alone needs no set: it is drawn where the sheet is)
+      if (ask.kind === "line" && p.metal !== "rose") {   // (ITEM 4: the line alone needs no set: it is drawn where the sheet is)
         const r = await line(actx, p);
         await answer(ctx, ask, r.ok ? { state: "done", doneAt: Date.now() } : { state: "refused", why: r.why, doneAt: Date.now() });
         continue;
       }
       const set = G.homeSetOf(p);
       if (!set) { await answer(ctx, ask, { state: "refused", why: "No open set of the run takes it yet: it is cut once its set forms", doneAt: Date.now() }); continue; }
-      if (ask.kind === "joinFull") {
+      if (p.metal === "rose") {
+        const eligible = G.autoCutPlan({tried:{},clearHeld:{}}).cut.some(x=>x.sheet.sheetId===p.sheetId && x.set.setId===set.setId);
+        const reason = G.roseDestinationWait(p, set) || G.roseCutWait(set, p) ||
+          (!eligible && "The current Rose Gold section is still filling");
+        if (reason) { await answer(ctx, ask, { state: "refused", why: reason, doneAt: Date.now() }); continue; }
+      }
+      if (ask.kind === "joinFull" && p.metal !== "rose") {
         const rec = await readSheet(db, p.sheetId), full = rec && (rec.releaseFull || await Shapes.full(ctx, rec, await readStock(db, rec.roseStockId)));
         if (!full) { await answer(ctx, ask, { state: "refused", why: "this sheet is not full: press Approve & cut green line", doneAt: Date.now() }); continue; }
         const inc = G.inSetNow(p) ? { ok: true } : await include(actx, p, set, { cutApproved: true, via: "cloud-press" });
@@ -431,25 +408,7 @@ async function askUnit(ctx) {
   return undefined;
 }
 
-/* ── RGLINK: the link cut (Paul, 23 Nov 2026: "another multi piece mixed order arrives to the GF draft sheet and forces the Green Cut line to occure so as to not connect 2 GF or SS sheets
-   to a single RG sheet"; "It's much more challenging to cut the green line after parts have been nested") ──
-   A Rose Gold draft the placement marked (roseLinkCut: an order would mix the pieces of a second SET on it, charm-nest-place.js roseLinkWhy / chooseSheet, _charmNestPlaceUnit.js markLinkCut) has its green
-   line drawn around what it holds and its cut recorded AT ONCE, in no set yet: the order that waits on it then goes on the leftover of the same plate (the next draft), and the cut draft
-   joins the set its own GF / SS sheet forms (the cardinal home; a recorded cut is its yes, goldGap). Rose Gold only: roseRecordCut via "auto" refuses 10K / 14K. A draft being nested or
-   written waits for the next pass (drawLine asks a saved, verified, written layout); a cut refused sets the line this pass drew aside again (NOLINE) and is tried again next pass.
-   RGSETS (Paul, 23 Nov 2026: the line only when the pieces belong to a different set): the reason is read again just before the cut (linkStill): a draft whose sheets are in one set by now, or in none, is not cut, its mark
-   goes and the order that waited is placed again (a mark made by the rule before this one is let go the same way). ── */
-const LIVE = ["queued", "running", "starting", "claimed"];
-const jobLive = j => !!(j && LIVE.includes(String(j.status || "")));
-/** RGSETS: why this marked draft still needs its link cut ("set" | "third"), "" when it does not any more; null when it cannot be told (the mark names no order, the sheet is not in the view): wait for a complete view. */
-function linkStill(V, run, rec) {
-  const oid = rec.roseLinkCut && rec.roseLinkCut.orderId, p = V.pages.find(q => q.sheetId === rec.id); if (!oid || !p) return null;
-  const pages = V.pages.filter(q => !q.recalled), R = Place.create({ sheets: () => pages, pagesOf: m => pages.filter(q => q.metal === m), closed: () => false, cuts: m => Place.CUT_METALS.includes(m), fast: m => Place.FAST.includes(m), r16On: () => true, run: () => run, setTakes: id => Place.setTakesIn(id, V.sets, pages) });
-  // A pending incoming order must not seal an existing cross-set layout.
-  const active = p.charms.filter(c => c && !c.excluded && !p.shippedOut?.[c.poolId]).map(c => c.order).filter(Boolean);
-  if (active.length && R.roseLinkWhy(p, active, run)) return "mixed";
-  return R.roseLinkWhy(p, String(oid), run);
-}
+/* Legacy link requests may wake a waiting order. They never authorize a cut. */
 async function linkUnit(ctx) {
   ctx = Assembly.passKeyed(ctx);
   const run = ctx.run; if (!run || !run.runId) return undefined;
@@ -457,14 +416,29 @@ async function linkUnit(ctx) {
   /* (the lines that waited for a link cut go on once it is recorded: placed on the leftover by the placement. A resting run comes back to its steps only when a line or a sheet it
      counts changes, and a cut alone is not one: the order waited on a cut sheet until something else moved (RG Draft 1, 23 Nov 2026, 02:17). The line set back to "pooled" is that
      change, as the placement's own resume of a wait that is due) */
-  { const L = run.lines || {}, waiting = Object.entries(L).filter(([, l]) => l && l.state === "waiting" && l.wait && l.wait.kind === "green" && l.wait.cut === "link" && l.wait.sheetId);
-    const ids = [...new Set(waiting.map(([, l]) => String(l.wait.sheetId)))], gone = new Set();
-    for (const id of ids) { const r = await readSheet(db, id); if (!r || r.roseCutAt || num(r.laserDoneAt) > 0 || r.releaseFull || (r.setId && !r.draft) || !r.roseLinkCut) gone.add(id); }   // (RGSETS: no mark any more: no cut is coming, the line is placed again)
-    const due = waiting.filter(([, l]) => gone.has(String(l.wait.sheetId)));
+  { const waiting = Object.entries(run.lines || {}).filter(([, l]) => l?.state === "waiting" &&
+      l.wait?.kind === "green" && ["link","section","overflow"].includes(l.wait.cut) && l.wait.sheetId);
+    const byId = new Map();
+    for (const [, l] of waiting) if (!byId.has(l.wait.sheetId)) byId.set(l.wait.sheetId, await readSheet(db, l.wait.sheetId));
+    const due = waiting.filter(([, l]) => {
+      const rec = byId.get(l.wait.sheetId);
+      return !rec || rec.roseCutAt || +rec.laserDoneAt > 0 || (!rec.charms?.length && !rec.poolIds?.length) ||
+        (l.wait.cut === "link" && !rec.roseLinkCut);
+    });
     if (due.length) {
-      const lines = Object.fromEntries(due.map(([k, l]) => [k, { state: (l.poolIds || []).length ? "pooled" : "pulled", wait: null, reason: null }]));
-      const r = await ctx.call({ op: "runLinesPatch", runId: run.runId, lines }, `green-link-resume|${run.runId}|${due.map(([k]) => k).sort().join(",")}`);
-      if (ok(r)) { for (const [k, l] of due) Object.assign(l, lines[k]); say("ok", `${due.length} order line(s) that waited for a green line cut go on, onto its leftover`); }
+      const lines = Object.fromEntries(due.map(([k, l]) => {
+        const src = byId.get(l.wait.sheetId);
+        return [k, { state: l.poolIds?.length ? "pooled" : "pulled", wait: null, reason: null,
+          roseBase: { state: "waiting", sheetId: l.wait.sheetId, at: l.wait.at || 0, poolIds: l.poolIds || [] },
+          roseAfter: src?.roseCutAt && src.roseStockId ? l.wait.sheetId : l.roseAfter || null }];
+      }));
+      const r = await ctx.call({ op: "runLinesPatch", runId: run.runId, lines }, `green-link-resume|${run.runId}|${hashOf(lines)}`);
+      if (ok(r)) {
+        for (const [k, l] of due) if (!r.applied || r.applied.includes(k)) {
+          const { roseBase, ...saved } = lines[k]; Object.assign(l, saved);
+        }
+        say("ok", `${r.applied?.length ?? due.length} waiting order line(s) ready for placement review`);
+      }
       else say("warn", `the lines that waited for a green line cut were not set going (${words(r)}); tried again on the next pass`);
     } }
   // A page full of stale requests or requests for a different run must not starve this run.
@@ -481,42 +455,11 @@ async function linkUnit(ctx) {
   }
   const nextTry = r => r.roseLinkCut.layout === num(r.layoutRev) && r.roseLinkCut.content === num(r.contentRev) ? num(r.roseLinkCut.retryAt) : 0;
   pending.sort((a,b) => nextTry(a) - nextTry(b) || num(a.roseLinkCut.at) - num(b.roseLinkCut.at));
-  let V = null;
   for (const rec of pending) {
     if (Date.now() > ctx.budgetEnd) return { more: true };
     const stamp = num(rec.roseLinkCut.at);
     const saveMark = mark => ctx.call({ op: "putSheet", linkBase: stamp, contentBase: num(rec.contentRev), sheet: { id: rec.id, roseLinkCut: mark } }, `green-link-state|${rec.id}|${stamp}|${hashOf(mark)}`);
-    const blocked = async error => {
-      const why = String(error).replace(/^Not cut: /, "").slice(0, 400);
-      const mark = rec.roseLinkCut, attempts = mark.why === why ? num(mark.attempts) + 1 : 1;
-      await saveMark({ ...mark, why, layout: num(rec.layoutRev), content: num(rec.contentRev), attempts,
-        retryAt: Date.now() + Math.min(600000, 30000 * 2 ** Math.min(5, attempts-1)) });
-      say("warn", `${nameOf(rec)}: its green line waits (${why})`);
-    };
-    if (rec.runId !== run.runId || rec.archived) continue;   // (a sheet of another run: its own run's pass)
-    if (rec.metal !== "rose" || rec.roseCutAt || rec.autoCutOff || rec.leftSet || num(rec.laserDoneAt) > 0 || (rec.setId && !rec.draft)) {   // (cut already, in a set (its set's automatic cut decides), or not Rose Gold: nothing owed)
-      await saveMark(null); continue;
-    }
-    if (nextTry(rec) > Date.now()) continue;
-    if (rec.saving || rec.dirty || num(rec.filesOwed) > 0 || jobLive(rec.nestJob) || jobLive(rec.filesJob) || (rec.manualEdit && Date.now() - num(rec.manualEdit.at) < 90000)) continue;   // (being nested, written or moved by hand: next pass)
-    if (!V) V = await Assembly.loadView({ db, run, now: Date.now() });
-    const why = linkStill(V, run, rec);
-    if (why == null) { await blocked("The order links could not be checked. Refresh the sheet"); continue; }
-    if (why === "mixed") { await blocked("Orders already on this sheet need different sets. Check their placement before cutting"); continue; }
-    if (why === "") {
-      await saveMark(null);
-      say("ok", `${nameOf(rec)}: its green line is not cut (order ${rec.roseLinkCut.orderId}'s other pieces do not go with another set): that order goes on it`); continue;
-    }
-    const p = { sheetId: rec.id }, dl = await drawLine(ctx, p, rec, "Not cut: ");
-    if (dl.why) { await blocked(dl.why); continue; }
-    const r2 = dl.rec;
-    const r = await ctx.call({ op: "roseRecordCut", linkBase: stamp, sheetId: r2.id, metal: r2.metal, stockId: r2.roseStockId, revision: r2.roseRevision, planHash: r2.rosePlanHash, by: AUTO_BY + (why === "third" ? " (a third GF / SS sheet would tie to it)" : " (the next order goes with another set)"), device: "cloud", via: "auto" }, `green-link|${r2.id}|${r2.rosePlanHash}`);
-    if (!ok(r) || !r.cut) {
-      if (dl.drew) { const now = await readSheet(db, r2.id); if (now && !now.roseCutAt && now.rosePlanHash === r2.rosePlanHash) await ctx.call({ op: "roseReopen", planBase: r2.rosePlanHash, sheetId: r2.id, replace: true, force: true, by: AUTO_BY }, `green-link-noline|${r2.id}|${r2.rosePlanHash}`); }
-      await blocked(words(r)); continue;
-    }
-    // roseRecordCut clears this request in the same transaction as the cut.
-    say("ok", `${nameOf(rec)}: green line cut (order ${(rec.roseLinkCut && rec.roseLinkCut.orderId) || "?"} ${why === "third" ? "would have tied it to a third Gold Filled / Sterling Silver sheet" : "goes with another set"}); that order goes on its leftover`);
+    if (rec.metal === "rose" && !rec.archived) await saveMark(null);
   }
   return undefined;
 }

@@ -16,10 +16,8 @@
  *    PAIR2     a GF or SS sheet shares orders with at most TWO sheets of the other metal, never chaining (pairFits); a Rose Gold / 10K / 14K sheet's two GF or two SS partners
  *              are in one set or one unit (greenFits)
  *    Decision 2  a Rose Gold / 10K / 14K sheet mixes orders with one GF and/or one SS sheet of ONE set (greenFits, draftsMeet): RG / 10K / 14K sheets mix only within one set
- *    RGC1 / NOWAIT  a 10K / 14K line the open layout cannot take waits for its green line; a Rose Gold line goes on another layout or a new draft (chooseSheet: the green-line wait)
- *    RGLINK      a Rose Gold draft takes RG-only orders and those of its own GF / SS sheets; an order that would mix two SETS on it waits while its green line is cut at once (cut: "link"),
- *                then goes on the same plate's leftover (Paul, 23 Nov 2026; replaces NOWAIT's new draft and RGFILL)
- *    RGSETS      the line is cut only when the pieces belong to a DIFFERENT SET (Paul, 23 Nov 2026, the two partial RG sheets of Set-1): GF / SS sheets in no set yet, or in one set, are not different
+ *    ROSE GOLD  Eligible orders fill one active section. An incompatible order waits for the saved boundary, then uses the reserved remainder.
+ *               Only already-associated GF/SS sheets may supply mixed orders. 10K/14K retain their manual cut rules.
  *    NOSPREAD  a multi-piece order goes onto a sheet near completion only if all of it fits; an order bigger than a sheet is cut into units (topupTakes, nospreadChunk)
  *    ONEFILL / PAIRFIX  one Gold Filled / Sterling Silver sheet fills at a time; a line the sheet still filling cannot pair waits for it (the host's addPage / fillingPage)
  *    SETSHUT   a sheet in any set takes no new orders, its own order's later pieces excepted (closed; closedRec on a record; placeOnSheet checks it again in its transaction)
@@ -174,6 +172,75 @@
       && (mine && born(q) ? born(q) > mine : num(q.page) > num(sh.page)));
   }
 
+  // The cut is for one existing set. Check the same snapshot used by the
+  // planner, including queued order lines which have no placed charm yet.
+  const roseSetClosed = set => !set || !!(set.committedAt || set.completedAt || set.processReady ||
+    set.laserSetPending || set.laserDoneAt || /^complete(?:d)?(?:-|$)|^superseded/.test(String(set.status || "")));
+  const roseWorked = p => !!(p.laserDoneAt || (p.shippedOut && Object.values(p.shippedOut).some(Boolean)));
+  // Called on additions only. Removing a duplicate must remain possible.
+  // Check both the saved list and sheets that have joined ahead of the list.
+  function roseJoinWait(set, members, additions) {
+    const active = (members || []).filter(q => q && !q.recalled && !q.archived);
+    const existing = new Set(active.map(q=>q.id || q.sheetId));
+    const incoming = (additions || []).filter(q => q && !existing.has(q.id || q.sheetId));
+    const assigned = active.filter(q => q.metal === "rose"), joining = incoming.filter(q => q.metal === "rose");
+    if (!incoming.length || (!assigned.length && !joining.length)) return "";
+    if (assigned.length + joining.length > 1) return "This set already has a Rose Gold sheet";
+    if (roseSetClosed(set) || active.some(roseWorked) || joining.some(roseWorked))
+      return "This set is in production or finished";
+    if (assigned.length && incoming.some(q=>FAST.includes(q.metal)))
+      return "Only the GF and SS sheets already matched to this Rose Gold section can supply orders";
+    if (joining.some(q=>q.roseDestination && q.roseDestination !== set.setId || q.runId && set.runId && q.runId !== set.runId))
+      return "This Rose Gold section belongs to a different set or run";
+    return "";
+  }
+  function roseCutWait(set, pages, rows, complete, target) {
+    if (roseSetClosed(set)) return "The set is already in production or finished";
+    const sid = String(set.setId), ids = new Set(set.sheetIds || []), seen = new Set(), orders = new Set(), placed = new Set();
+    for (const q of pages) {
+      if (!q || q.archived || q.recalled || (q.runId && set.runId && q.runId !== set.runId)) continue;
+      const id = q.sheetId || q.id;
+      seen.add(id);
+      if (q.metal === "rose") {
+        if (target && (target.sheetId || target.id) !== id) {
+          if (ids.has(id) || !q.draft && q.setId === sid) return "This set already has a Rose Gold sheet";
+          continue;
+        }
+        const nested = new Set((q.placements || []).map(c => c.id));
+        for (const c of q.charms || []) if (c && c.poolId && nested.has(c.id) && !c.excluded && !q.shippedOut?.[c.poolId]) placed.add(String(c.poolId));
+      }
+      if (!FAST.includes(q.metal)) continue;
+      const listed = ids.has(id), belongs = !q.draft && String(q.setId || "") === sid;
+      if (!listed && !belongs) continue;
+      if (!belongs || (Array.isArray(set.sheetIds) && !listed)) return "Waiting for the set and its sheets to agree";
+      if (roseWorked(q) || !complete(q) || q.filesOwed || q.artOwed || q.dirty || q.saving || q._manualHold || ["nesting","finishing","queued"].includes(q.status))
+        return "Waiting for every Gold Filled and Sterling Silver sheet in the set to finish filling";
+      for (const c of q.charms || []) if (c && !c.excluded && !q.shippedOut?.[c.poolId]) orders.add(orderOf(c));
+    }
+    if (![...pages].some(q => q && !q.archived && FAST.includes(q.metal) && !q.draft && q.setId === set.setId)) return "Waiting for the GF and SS sheets";
+    if ([...ids].some(id => !seen.has(id))) return "Waiting for all sheets in this set to load";
+    for (const row of rows || []) {
+      if (!row || (row.spec?.material || row.material) !== "rose" ||
+          ["gone","cancelled","canceled","removed","retired","skipped","replaced"].includes(row.state)) continue;
+      const oid = String(row.order?.receiptId || row.orderId || "");
+      if (!orders.has(oid)) continue;
+      if (row.poolIds?.some(id => target?.roseOverflow?.includes(id)))
+        return "Required Rose Gold pieces of order " + oid + " did not fit. The set cannot take a second Rose Gold section";
+      if (!row.poolIds?.length || row.poolIds.some(id => !placed.has(String(id)))) return "Waiting for the Rose Gold pieces of order " + oid;
+    }
+    return "";
+  }
+  // Only an uncut, unfinished RG sheet in a live set can receive the
+  // counterpart of an order on a member. No change of membership here.
+  function roseReceiving(p, set, now, required = false) {
+    return !!p && p.metal === "rose" && !p.draft && !!p.setId && !roseSetClosed(set) &&
+      set.setId === p.setId && !!set.sheetIds?.includes(p.sheetId || p.id) &&
+      !p.archived && !p.recalled && (required || !p.releaseFull) && !p.roseCutAt && !p.rosePlan && !p.rosePlanJson && !p.rosePlanHash && !p.roseLinkCut &&
+      !p.autoCutOff && !p.leftSet && !p.laserHold && !p.processReady && !roseWorked(p) && (required || !p.intakeFinalized) &&
+      !p.runHold && !p.problem && !p._manualHold && !p._inplaceHold && !p._shut && !manualAlive(p.manualEdit, now) &&
+      !p.ownerSet && !p.keepInSet && !p.saving && !p.roseProtectedJson && !p.roseProtected;
+  }
+
   /* ═══ the rules for one host ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════ */
   function create(H) {
     const sheets = () => H.sheets() || [];
@@ -288,6 +355,10 @@
     }
     /** greenFits(page, orderId | [orderId], run, {skip}): may this green-line sheet take pieces of these orders (skip: pieces on their way elsewhere, not counted). */
     function greenFits(page, orderId, run, o) {
+      if (page && page.metal === "rose") {
+        const links = roseLinks(page, [].concat(orderId), run, o && o.skip);
+        if (links.sid) return !links.why;
+      }
       const skip = (o && o.skip) || null, add = partnerSheets([].concat(orderId), run, skip); if (!add.gold.size && !add.silver.size) return true;      // (an order with no GF / SS piece ties the sheet to nothing)
       const mine = partnerSheets(page.charms.filter(c => c && !c.excluded && !page.shippedOut?.[c.poolId] && !(skip && skip.has(c))).map(orderOf), run, skip);
       const gf = new Set([...mine.gold, ...add.gold]), ss = new Set([...mine.silver, ...add.silver]);
@@ -307,19 +378,78 @@
       if (gf.size && ss.size) { const setOf = p => (p.setId && !p.draft ? p.setId : null), g = [...gf][0], s = [...ss][0], a = setOf(g), b = setOf(s); if (a !== b) return false; if (!a) { const og = new Set(g.charms.map(orderOf).filter(Boolean)); if (!s.charms.some(c => og.has(orderOf(c))) && !draftsMeet(g, s, run)) return false; } }
       return true;
     }
-    /** RGSETS (Paul, 23 Nov 2026, RG Sheet 1 and RG Sheet 2 of one set: "Why would you put a green cut line and then add only a few pieces and then they're all part of the same set"; "the green line is cut only when the
-        pieces belong to a different set": YES): why this ROSE GOLD sheet may NOT take pieces of these orders, "" when it may.
-        "set": a GF / SS sheet the orders tie it to is in a DIFFERENT set from one it is tied to already: two sets, or one in a set that takes no more sheets (it has formed: setTakes) and the other in none. Sheets in no set
-        yet, or in one set, are not different: both are tied to the one Rose Gold sheet, nothing is cut. Its first link is never a cut (RGLINK).
-        "third": a third GF or a third SS sheet (PAIR2's two, Paul 20 Nov 2026: "never chaining"), so one sheet never ties an endless line of drafts. */
-    const setOfSheet = p => (p && p.setId && !p.draft ? String(p.setId) : null);
-    const setTakes = id => !!(typeof H.setTakes === "function" && H.setTakes(id));
+    // A Rose Gold order can follow GF/SS membership, never create it.
+    // Once there is a destination, even a collecting set must already list
+    // every partner. The draft partner cap applies only before that match.
+    const setOfSheet = p => p && p.setId && !p.draft ? String(p.setId) : null;
+    const member = (p, sid) => {
+      if (setOfSheet(p) !== sid) return false;
+      if (!H.setById) return true;
+      const set = H.setById(sid);
+      return !!set?.sheetIds?.includes(p.sheetId || p.id);
+    };
+    function roseLinks(page, ids, run, skip) {
+      const active = (page.charms || []).filter(c => c && !c.excluded && !page.shippedOut?.[c.poolId] && !skip?.has(c));
+      const mine = partnerSheets(active.map(orderOf), run, skip), add = partnerSheets(ids, run, skip);
+      const gf = new Set([...mine.gold, ...add.gold]), ss = new Set([...mine.silver, ...add.silver]);
+      const parts = [...gf, ...ss], existing = setOfSheet(page) || page.roseDestination || page.autoMatched || page.cardinalHome || null;
+      const sid = existing || parts.map(setOfSheet).find(Boolean) || null;
+      const incoming = [...add.gold, ...add.silver];
+      if (sid && H.setById) {
+        const set = H.setById(sid);
+        if (!set || roseSetClosed(set) || sheets().some(q => !q.archived && !q.recalled &&
+            (set.sheetIds?.includes(q.sheetId || q.id) || setOfSheet(q) === sid) &&
+            (roseWorked(q) || (q.metal === "rose" && q !== page && (q.sheetId || q.id) !== (page.sheetId || page.id)))))
+          return { sid, incoming, why: "unavailable" };
+      }
+      if (sid && parts.some(q => !member(q, sid))) return { sid, incoming, why: "set" };
+      return { sid, incoming, why: !sid && incoming.length && (gf.size > 2 || ss.size > 2) ? "third" : "" };
+    }
     function roseLinkWhy(page, orderId, run, o) {
-      const skip = (o && o.skip) || null, add = partnerSheets([].concat(orderId), run, skip); if (!add.gold.size && !add.silver.size) return "";
-      const mine = partnerSheets(page.charms.filter(c => c && !c.excluded && !page.shippedOut?.[c.poolId] && !(skip && skip.has(c))).map(orderOf), run, skip), gf = new Set([...mine.gold, ...add.gold]), ss = new Set([...mine.silver, ...add.silver]);
-      const ids = new Set([...gf, ...ss].map(setOfSheet)), sets = [...ids].filter(Boolean);
-      if (sets.length > 1 || (sets.length === 1 && ids.has(null) && !setTakes(sets[0]))) return "set";
-      return gf.size > 2 || ss.size > 2 ? "third" : "";
+      return roseLinks(page, [].concat(orderId), run, o && o.skip).why;
+    }
+    function partnerMissing(rid, run) {
+      const rows = H.rows && H.rows();
+      if (!rows) return false;
+      const pending = rows.filter(r => String(r?.order?.receiptId) === rid && FAST.includes(r.spec?.material) &&
+        ["pulled", "pooled", "waiting"].includes(r.state));
+      if (!pending.length) return false;
+      const partners = partnerSheets([rid], run), listed = new Set();
+      for (const q of [...partners.gold, ...partners.silver]) for (const c of q.charms || [])
+        if (c && !c.excluded && orderOf(c) === rid && c.poolId) listed.add(String(c.poolId));
+      return pending.some(r => !r.poolIds?.length || r.poolIds.some(id => !listed.has(String(id))));
+    }
+    // Prefer the existing match over an unrelated, older draft. This
+    // exception never opens a GF/SS sheet or asks a set to take a member.
+    function roseMatch(rid, run) {
+      if (!H.setById) return null;
+      const { gold, silver } = partnerSheets([rid], run), partners = [...gold, ...silver];
+      const current = partners.length ? null : pagesOf("rose").filter(p => !p.archived && !p.recalled && p.charms?.length && (!run || !p.runId || p.runId === run.runId)).at(-1);
+      const sid = setOfSheet(partners[0] || current);
+      if (!sid || partners.some(q => !member(q, sid))) return null;
+      const set = H.setById(sid);
+      if (roseSetClosed(set) || sheets().some(q => setOfSheet(q) === sid && roseWorked(q))) return null;
+      const candidates = pagesOf("rose").filter(p => (!run || !p.runId || run.runId === p.runId) &&
+        !p.recalled && !p.archived && !p.autoCutOff && !p.leftSet && !p.roseLinkCut && !p.rosePlan && !p.rosePlanHash && !p._shut);
+      // A release flag alone cannot shut out the missing half of an order.
+      const here = candidates.find(p => roseReceiving(p, set, Date.now(), partners.length > 0) && !H.fixedSet?.(p) && !roseLinkWhy(p, rid, run));
+      if (here) {
+        const proof = partners.map(q => {
+          const nested = new Set((q.placements || []).map(x => x.id));
+          const c = (q.charms || []).find(x => x && !x.excluded && !q.shippedOut?.[x.poolId] && orderOf(x) === rid && nested.has(x.id));
+          return c?.poolId && { sheetId: q.sheetId || q.id, poolId: c.poolId };
+        });
+        return { page: here, sid, proof: proof.every(Boolean) ? proof : [], roseOnly: !partners.length };
+      }
+      if (partners.length) {
+        const linked = candidates.find(p=>p.draft && (p.releaseFull || p.intakeFinalized) &&
+          !p.roseProtected && !p.roseProtectedJson && !p.roseCutAt && !roseWorked(p) && !p.processReady && !p.problem &&
+          !p._manualHold && !p._inplaceHold && !p.runHold && !p.saving &&
+          roseLinks(p, [], run).sid === sid && !roseLinkWhy(p,rid,run));
+        if(linked) return {page:linked,sid,requiredDraft:true};
+      }
+      const page = candidates.find(p => !closed(p) && roseLinks(p, [], run).sid === sid && !roseLinkWhy(p, rid, run));
+      return page ? { page, sid } : null;
     }
     /** RGLINK: may this ROSE GOLD sheet take pieces of these orders (roseLinkWhy). */
     const roseLinkFits = (page, orderId, run, o) => !roseLinkWhy(page, orderId, run, o);
@@ -327,6 +457,7 @@
     const greenOpen = (p, run) => !!p && p.charms.length > 0 && (!run || !p.runId || p.runId === run.runId) && !p.roseCutAt && !p.recalled && !p.releaseFull && !(+p.laserDoneAt > 0);
     /** RGC1: should this line wait for the open layout `was` instead of opening a page? (greenFits refused it there) */
     function greenMustWait(was, rid, run, metal, list) {
+      if (metal === "rose") return !!was?.charms?.length && !was.roseCutAt && !was.laserDoneAt && !was.archived && !was.recalled;
       if (!greenOpen(was, run)) return false;
       // (3: a formed set never waits for it: its GF / SS sheets are in a formed set the open layout's are not in)
       const formed = p => p.setId && !p.draft ? String(p.setId) : null, mine = partnerSheets([rid], run), theirs = partnerSheets(was.charms.filter(c => c && !c.excluded && !was.shippedOut?.[c.poolId]).map(orderOf), run);
@@ -346,35 +477,46 @@
     function chooseSheet(o) {
       const metal = o.metal, run = o.run || null, list = o.list || [], info = o.info, rid = String(o.rid), ip = o.ip || null, matePages = o.matePages || [], byMetalSize = o.byMetalSize || 1, events = [];
       const shut = typeof o.shut === "function" ? o.shut : closed, inRun = p => !run || !p.runId || p.runId === run.runId, gs = metal === "gold" || metal === "silver";
-      let page = ip ? ip.page : intakePage(metal, run, o.rid, list, info, { wait: gs && byMetalSize === 1 });
+      const rose = !ip && metal === "rose";
+      const match = rose && roseMatch(rid, run);
+      let page = match ? match.page : ip ? ip.page : intakePage(metal, run, o.rid, list, info, { wait: gs && byMetalSize === 1 });
+      if (rose && (partnerMissing(rid, run) || (match && match.proof && !match.roseOnly && !match.proof.length))) {
+        return { page, back: null, wait: { kind: "pair", sheet: page, cut: "partner" }, events };
+      }
+      if (match?.requiredDraft) return {page,back:null,wait:null,events};
+      if (match && match.proof) return { page, back: null, wait: null, rosePartner: { setId: match.sid, pieces: match.proof, roseOnly: !!match.roseOnly }, events };
       // (the line's own sheet first, when it still takes pieces: the order's home sheet can be an earlier one, and a pair is never put half on each: R2)
       if (!ip) { const open = matePages.filter(p => p.metal === metal && !shut(p) && inRun(p)); if (open.length && !open.includes(page)) page = open[0]; }
       // (LISTPICK, Paul 18 Oct 2026: a line made up again because its listing's charm was picked goes first into the vacant space its old pieces left; the page only)
-      if (!ip && !matePages.length && Array.isArray(o.relinkHomes)) {
+      if (!ip && !match && !matePages.length && Array.isArray(o.relinkHomes)) {
         if (typeof o.relinkPrep === "function") o.relinkPrep(metal);
         const home = o.relinkHomes.find(p => p && p.metal === metal && pagesOf(metal).includes(p) && !shut(p) && inRun(p)); if (home) page = home;
       }
-      // (Decision 2: one GF and/or one SS partner sheet, in one set. NOWAIT, Paul 14 Nov 2026: a Rose Gold line is never left waiting for the open layout's green line; it goes on another open
-      //  layout that keeps the rule, else a new draft. 10K / 14K lines wait as before: RGC1, one physical sheet at a time)
-      /* RGLINK (Paul, 23 Nov 2026: "The rose gold sheet should keep on nesting orders until Either: 1. The GF sheet that has the linked order is ready to be put into a [set] OR 2. another
-         multi piece mixed order arrives to the GF draft sheet and forces the Green Cut line to occure so as to not connect 2 GF or SS sheets to a single RG sheet"; "a rose gold sheet that
-         doesn't already have any existing links with other colour sheets should first nest the charm that links it to another coloured sheet and then add the green cut line, not before the
-         part is nested"; "It's much more challenging to cut the green line after parts have been nested"). ROSE GOLD ONLY (10K / 14K keep Decision 2 and RGC1 below, unchanged): an open RG
-         draft takes RG-only orders and the orders that tie it to GF / SS sheets of ONE set, or of none yet (RGSETS; its first link is nested on it, nothing cut before). An order that would mix
-         TWO SETS on it goes on another open RG draft that keeps the rule, else it WAITS while that draft's green line is cut at once around what it holds (cut: "link": the cloud's
-         link cut, _charmNestGreenLine.js linkUnit), then goes on the leftover of the same plate. A draft owing its link cut takes nothing, and no RG line opens a new draft meanwhile (it would
-         claim a fresh plate before the leftover exists): it goes on another open draft that keeps the rule, or waits for the cut. Replaces RGFILL (which let the draft take the order and
-         mixed two sets' pieces on one sheet before any line). */
-      if (!ip && metal === "rose" && !matePages.includes(page)) {
-        const open = p => !!p && inRun(p) && !shut(p) && greenOpen(p, run), fits = p => open(p) && !p.roseLinkCut && roseLinkFits(p, rid, run);
-        if (!fits(page)) {
-          const was = open(page) ? page : (pagesOf(metal).find(p => open(p) && p.roseLinkCut) || null);
-          if (was) {
-            const alt = pagesOf(metal).find(p => p !== was && fits(p));
-            if (!alt) return { page: was, back: null, wait: { kind: "green", sheet: was, cut: "link", why: was.roseLinkCut ? "" : roseLinkWhy(was, rid, run) }, events };
-            page = alt; events.push({ kind: "green", alt: true, page });
+      // One active physical RG sheet. A new order cannot force an early
+      // line, bypass a hold, or turn a full flag into a recorded cut.
+      if (rose) {
+        const sections = pagesOf(metal).filter(q => inRun(q) && !q.archived && !q.recalled && q.charms?.length);
+        const active = sections.filter(q => greenMustWait(q, rid, run, metal) &&
+          !q.laserDoneAt);
+        const fits = q => active.includes(q) && !shut(q) && !q.roseLinkCut && !q.autoCutOff && !q.leftSet &&
+          !q.processReady && !q.problem && !q.releaseFull && !q._manualHold && !q.rosePlan && !q.rosePlanHash && !q.roseProtected &&
+          roseLinkFits(q, rid, run);
+        if (active.length && !fits(page)) {
+          const alt = active.find(fits);
+          if (!alt) {
+            const was = active.includes(page) ? page : active[0];
+            return { page: was, back: null, wait: { kind: "green", sheet: was, cut: "section", why: roseLinkWhy(was, rid, run) }, events };
           }
+          page = alt; events.push({ kind: "green", alt: true, page });
         }
+        // Never fall through to the generic order-home or new-page fallbacks.
+        const empty = pagesOf(metal).find(q => q.roseContinuation && !q.charms.length && inRun(q) && !q.archived && !q.recalled && !q.roseCutAt);
+        if (!active.length && empty) page = empty;
+        if (!active.length && (page.roseCutAt || page.laserDoneAt)) page = H.greenPage(metal, run);
+        const why = roseLinkWhy(page, rid, run);
+        if (why || shut(page) || page.rosePlan || page.roseProtected || page.rosePlanHash)
+          return { page, back: null, wait: { kind: "green", sheet: page, cut: "section", why }, events };
+        return { page, back: null, wait: null, events };
       }
       const keepsHere = p => (metal === "rose" ? roseLinkFits(p, rid, run) : greenFits(p, rid, run));   // (RGLINK: Rose Gold's rule; 10K / 14K: Decision 2, as before)
       if (!ip && lineCuts(metal) && !matePages.includes(page) && !keepsHere(page)) {
@@ -417,6 +559,7 @@
        that keeps the rule (ONEFILL / PAIRFIX), else a new one. o.admitted(p, units) → Set of unit keys a sheet admits (NOSPREAD; absent: all); o.busy(p): the sheet is being written. */
     function nextSheet(sh, moving, o = {}) {
       const metal = sh.metal, line = pagesOf(metal), i = line.indexOf(sh), inLine = FAST.includes(metal), run = sh.runId ? { runId: sh.runId } : null;
+      if (metal === "rose") return null; // Only the source queue can carry a rejected piece past its cut.
       const shutOf = typeof o.shut === "function" ? o.shut : closed, busy = typeof o.busy === "function" ? o.busy : () => false;
       const units = new Map(); const key = typeof o.orderKey === "function" ? o.orderKey : (c => (NestPlan() ? NestPlan().orderKey(c) : String(c.order || c.id)));
       for (const c of moving) { const k = key(c); if (!units.has(k)) units.set(k, []); units.get(k).push(c); }
@@ -426,11 +569,13 @@
       /* (CUTDRAFTFILL: what a Rose Gold / 10K / 14K nest passes on goes to the oldest open draft of its metal that keeps the rule, before the newest and before a new draft) */
       const cutOpen = () => line.find(p => p !== sh && p.charms.length && (!run || !p.runId || p.runId === run.runId) && !shutOf(p) && !busy(p) && !p.recalled && !(p.rosePlan || p.roseProtected) && keeps(p) && takes(p)) || null;
       let next = inLine ? inLineNext() : (cutOpen() || (() => { const last = line.length - 1 > i ? line[line.length - 1] : null; return last && keeps(last) ? last : null; })());
-      if (!next || shutOf(next) || (!inLine && busy(next))) next = H.addPage(metal, { except: sh, ok: keeps });
+      if (!next || shutOf(next) || (!inLine && busy(next))) {
+        next = H.addPage(metal, { except: sh, ok: keeps });
+      }
       return next;
     }
 
-    return { sheetsHolding, ordersHeld, linesToCome, pairFreeOf, pairFits, lineFits, r16On, reopensHome, orderHome, intakePage, partnerSheets, draftsMeet, greenFits, roseLinkFits, roseLinkWhy, greenOpen, greenMustWait,
+    return { sheetsHolding, ordersHeld, linesToCome, pairFreeOf, pairFits, lineFits, r16On, reopensHome, orderHome, intakePage, partnerSheets, draftsMeet, greenFits, roseLinkFits, roseLinkWhy, roseMatch, partnerMissing, greenOpen, greenMustWait,
       chooseSheet, nextSheet, lineCuts };
   }
 
@@ -535,6 +680,7 @@
     v.sheetId = rec.id; v.id = rec.id; v.recalled = null; v._rec = rec;
     v.charms = (Array.isArray(rec.charms) ? rec.charms : []).filter(c => c && (!c.poolId || listed.has(String(c.poolId))));
     v.placements = Array.isArray(rec.placements) ? rec.placements : [];
+    v.roseContinuation = rec.roseContinuation || null; v.roseExhausted = !!rec.roseExhausted;
     v.rosePlan = !!(rec.rosePlanJson || rec.rosePlanHash); v.roseProtected = !!rec.roseProtectedJson;
     v.runHold = (run && run.sheetHolds && run.sheetHolds[rec.id]) || null;
     v._manualHold = manualAlive(rec.manualEdit, now); v._inplaceHold = jobRunning(rec.nestJob, now) || jobRunning(rec.filesJob, now);
@@ -615,7 +761,7 @@
     const held = new Set(views.filter(p => p !== except && !p.roseCutAt).map(p => p.roseStockId || (p.greenLeftover && p.greenLeftover.stockId)).filter(Boolean));
     const last = new Map(); for (const p of views) if (p.metal === metal && p.roseCutAt && p.roseStockId) { const q = last.get(p.roseStockId), rv = x => num(x.roseCutRevision) || num(x.roseRevision); if (!q || rv(p) > rv(q)) last.set(p.roseStockId, p); }
     const rv = x => num(x.roseCutRevision) || num(x.roseRevision);
-    const cut = [...last.values()].filter(p => rv(p) >= 1 && !held.has(p.roseStockId)).sort((a, b) => num(b.roseCutAt) - num(a.roseCutAt))[0];
+    const cut = [...last.values()].filter(p => !p.roseExhausted && rv(p) >= 1 && !held.has(p.roseStockId)).sort((a, b) => num(b.roseCutAt) - num(a.roseCutAt))[0];
     return cut ? { stockId: cut.roseStockId, revision: rv(cut), partialId: `${cut.roseStockId}-${rv(cut)}`, from: cut.sheetId || null } : null;
   }
   /** The host of the rules over a run's sheet RECORDS. o: { run (with lines and sheetHolds), records (the run's sheet records), sets (the run's set records), settings, preset (the shared
@@ -629,7 +775,7 @@
     /* NOROOMFULL (Paul, 21 Nov 2026: "why is there stuff being put on a full sheet"): a sheet whose last nest ended with no room is full for the automatic placement: no new order goes
        on it (its own order's later pieces still may: orderHome / reopensHome). A person's move is not refused: closedRec, which placeOnSheet and finishOverflow check, is unchanged. */
     // (FULLAFTER5, Paul 21 Nov 2026: "the same rule for all percentage sheets": no room counts as full only after 5 different orders in a row had no room on the sheet, at any fill)
-    const noRoom = r => !!r && (r.placements || []).length > 0 && (Array.isArray(r.noRoomRun) ? r.noRoomRun.length : 0) >= 5;
+    const noRoom = r => !!r && r.metal !== "rose" && (r.placements || []).length > 0 && (Array.isArray(r.noRoomRun) ? r.noRoomRun.length : 0) >= 5;
     const notOn = o.notOn || new Set();   // (sheets whose own piece had no room there any more: the line goes on another one)
     const closedV = v => !!v && (v._shut || notOn.has(v.sheetId) || (!v._new && (closedRec(v._rec, sets, run, now) || noRoom(v._rec))));
     function nextPage(m) { const mine = all().filter(v => v.metal === m); return Math.max(mine.length, ...mine.map(v => num(v.page))) + 1; }
@@ -666,11 +812,12 @@
     /* RGC1: the next sheet of a green-line metal continues on the leftover its newest cut made (the nest claims it), unless Options → Partial Sheet says always a new sheet */
     function greenPage(metal) {
       const pg = newDraft(metal);
-      if (partial[metal] === "new") return pg;
+      if (metal !== "rose" && partial[metal] === "new") return pg;
       const left = greenLeftoverRec(all(), metal, pg); if (left) pg.greenLeftover = left;
       return pg;
     }
     const host = {
+      setById: id => sets.find(s => String(s.setId || s.id) === String(id)),
       sheets: () => all(), pagesOf, closed: closedV, holding: () => false, fixedSet: v => !v._new && (notOn.has(v.sheetId) || fixedSetOf(v, sets)), setTakes: id => setTakesIn(id, sets, all()),
       rows: () => Object.entries(run.lines || {}).filter(([, l]) => l && typeof l === "object").map(([key, l]) => ({ key, order: { receiptId: l.orderId }, spec: { material: l.material }, state: l.state, poolIds: l.poolIds || [] })),
       run: () => run, settings: () => settings, r16On: () => settings.nospread !== "off", fast: m => FAST.includes(m), cuts: m => CUT_METALS.includes(m),
@@ -689,7 +836,7 @@
   /** SPLITWAIT over records: the run's lines and the sheet views (splitWaiting's rows from the lines). */
   const splitWaitingRec = (lines, views) => splitWaiting(Object.values(lines || {}).filter(l => l && typeof l === "object").map(l => ({ order: { receiptId: l.orderId }, spec: { material: l.material }, state: l.state, poolIds: l.poolIds || [] })), views);
 
-  return { create, PAIR_OF, FAST, CUT_METALS, METALS, TOPUP, GAP_PACK, MANUAL_STALE_MS, JOB_STALE_MS,
+  return { create, roseReceiving, roseSetClosed, roseWorked, roseJoinWait, roseCutWait, PAIR_OF, FAST, CUT_METALS, METALS, TOPUP, GAP_PACK, MANUAL_STALE_MS, JOB_STALE_MS,
     topupRoom, topupTakes, nospreadSheet, nospreadOrder, nospreadChunk, nospreadCfg, splitWaiting, splitHolds, splitWaitingRec, passedOver,
     closedRec, setTakesIn, reopensHomeRec, gatherBlockRec, gatherPlanRec, recordView, lineOrder, recordEnv, recordHost, stockRec, pieceTotalsRec, orderInfoRec, charmOfRow, greenLeftoverRec, listedOf, manualAlive, jobRunning };
 });

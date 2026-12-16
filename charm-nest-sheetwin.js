@@ -1204,7 +1204,7 @@ dialog.sheetWin.swBack::backdrop{animation:swFadeOut .44s ease .04s both}
       if (r.rev) { FOLLOW.id = id; FOLLOW.revs = { ["s:" + id]: r.rev }; }   // (LOCAL: the follow asks after the record at the revision drawn: one small read from its first beat)
       if (backFace()) W.backs = backsOf(rec, W.live, W.backsList);
       const same = !!(early && W.geom && early.sig === layoutSig(rec));
-      head(rec, false); if (same) { for (const x of W.pieces) x.eng = engOf(x); if (rec.shippedOut) tryDo(paintBase); } else { if (early) W.geom = false; indexPieces(); if (MC.on && MC.id === id) mcReattach(); } if (fresh) W.opAsked = new Set(); readPieces(!!again); pruneFreed(); fitPlate(); renderStrip(); renderSheetPane(); renderFoot(); renderMenu(); unstill(); frontWordsReady();
+      head(rec, false); if (same) { for (const x of W.pieces) x.eng = engOf(x); if (rec.shippedOut || window.CharmNestRose?.cuts(rec.metal)) tryDo(paintBase); } else { if (early) W.geom = false; indexPieces(); if (MC.on && MC.id === id) mcReattach(); } if (fresh) W.opAsked = new Set(); readPieces(!!again); pruneFreed(); fitPlate(); renderStrip(); renderSheetPane(); renderFoot(); renderMenu(); unstill(); frontWordsReady();
       E.addBtn.hidden = !canAdd();
       // (SHEETFRESH, 27 Nov 2026: the record's picture under its version takes the place of an older one (it was put only when there was none, under a link the browser keeps a year); a picture this
       //  page drew itself (a card's LIVEPV drawing, data:) stays: it was drawn from a copy at least as new as the cloud's)
@@ -1936,9 +1936,11 @@ dialog.sheetWin.swBack::backdrop{animation:swFadeOut .44s ease .04s both}
      cuts' pieces grey, never this sheet's own), from the sheet this page holds when its history is read here, else from the record's stock and cuts (RoseStock.restore: one roseGet,
      kept per sheet and cut state for ten minutes). A sheet whose physical sheet was never cut (no cut, revision 0) has none and asks nothing. */
   const ROSEV = new Map();   // sheet id -> { key, view, at, asking }
-  const roseKeyOf = rec => [rec.id, rec.roseStockId || "", rec.roseCutAt || 0, rec.roseCutRevision == null ? "" : rec.roseCutRevision, +rec.roseRevision || 0, +rec.laserDoneAt || 0, rec.roseReopened ? 1 : 0].join("|");
+  const roseKeyOf = rec => [rec.id, rec.rosePlanHash || "", +rec.roseLineAt || 0, rec.roseProtectedJson?.length || 0, rec.roseStockId || "", rec.roseCutAt || 0, rec.roseCutRevision == null ? "" : rec.roseCutRevision, +rec.roseRevision || 0, +rec.laserDoneAt || 0, rec.roseReopened ? 1 : 0].join("|");
   const roseHas = rec => !!(rec && rec.roseStockId && window.RoseStock && typeof RoseStock.paint === "function" && window.CharmNestRose && CharmNestRose.cuts(rec.metal) && (rec.roseCutAt || +rec.roseRevision > 0));
-  const roseLive = rec => { const l = W.live; return l && l.sheetId === rec.id && l._roseLoaded && Array.isArray(l.roseHistory) && l.roseStock && l.roseStock.id === rec.roseStockId ? l : null; };
+  const roseLive = rec => { const l = W.live; return l && l.sheetId === rec.id && l._roseLoaded && Array.isArray(l.roseHistory) && l.roseStock && l.roseStock.id === rec.roseStockId &&
+    (+l.roseRevision || 0) === (+rec.roseRevision || 0) && (+l.roseCutAt || 0) === (+rec.roseCutAt || 0) &&
+    (l.rosePlanHash || "") === (rec.rosePlanHash || "") && !!l.roseProtected === !!rec.roseProtectedJson ? l : null; };
   function roseView() {
     const rec = W.rec; if (!rec || rec.id !== W.id || !roseHas(rec)) return null;
     const v = ROSEV.get(rec.id); return roseLive(rec) || (v && v.key === roseKeyOf(rec) ? v.view : null);
@@ -1962,6 +1964,37 @@ dialog.sheetWin.swBack::backdrop{animation:swFadeOut .44s ease .04s both}
     ctx.save(); ctx.translate(OX(), OY()); if (backFace()) { ctx.translate(W.st.wPt * W.k, 0); ctx.scale(-1, 1); }
     try { RoseStock.paint(ctx, v, W.k, "history"); } catch (e) { console.warn("sheet window: the physical sheet's history", e); }
     ctx.restore();
+  }
+  // The current line belongs to the layout. A first, protected stage can
+  // exist on revision zero before any cut exists in the stock history.
+  const windowLines = new WeakMap();
+  function roseOver(ctx) {
+    const rec = W.rec;
+    if (!rec || rec.id !== W.id || !W.st || !window.CharmNestRose?.cuts(rec.metal) || !window.RoseStock?.paint) return;
+    const live = W.live?.sheetId === rec.id ? W.live : null;
+    const saved = "rosePlanJson" in rec || "roseProtectedJson" in rec || "roseStockId" in rec || "roseCutAt" in rec;
+    const history = roseView();
+    let layer = windowLines.get(rec);
+    if (!layer || layer.plan !== rec.rosePlanJson || layer.guard !== rec.roseProtectedJson) {
+      const decode = data => typeof data === "string" ? tryDo(() => JSON.parse(data)) : data;
+      layer = { plan: rec.rosePlanJson, guard: rec.roseProtectedJson, rosePlan: decode(rec.rosePlanJson), roseProtected: decode(rec.roseProtectedJson) };
+      windowLines.set(rec, layer);
+    }
+    const src = saved ? layer : live;
+    const cut = saved ? rec.roseCutAt : live?.roseCutAt;
+    let cuts = (history || (!saved && live))?.roseHistory || [];
+    // The recorded contour can arrive before its stock history.
+    if (cut && src?.rosePlan && !cuts.some(c => c.sheetId === rec.id && !c.setAsideAt))
+      cuts = cuts.concat({ sheetId: rec.id, revision: rec.roseCutRevision || (+rec.roseRevision || 0) + 1, plan: src.rosePlan });
+    if (!cuts.length && !src?.rosePlan && !src?.roseProtected) return;
+    const view = { sheetId: rec.id, metal: rec.metal, roseHistory: cuts, roseCutAt: cut, dirty: saved ? rec.dirty : live?.dirty,
+      rosePlan: src?.rosePlan, roseProtected: src?.roseProtected, roseAllowanceMm: rec.roseAllowanceMm || live?.roseAllowanceMm };
+    ctx.save();
+    try {
+      ctx.translate(OX(), OY());
+      if (backFace()) { ctx.translate(W.st.wPt * W.k, 0); ctx.scale(-1, 1); }
+      RoseStock.paint(ctx, view, W.k, "lines");
+    } finally { ctx.restore(); }
   }
   function paintBase() {
     const cv = W.el.base, ctx = cv.getContext("2d"), st = W.st, R = W.R, k = W.k; if (!st) return;
@@ -1989,6 +2022,7 @@ dialog.sheetWin.swBack::backdrop{animation:swFadeOut .44s ease .04s both}
         markShipped(ctx, x);
       });
     }
+    tryDo(() => roseOver(ctx));
     ctx.restore();
   }
   /* SHIPPEDSTAYS (Paul, 24 Nov 2026: "grey them out an ad read outlines so they're noticeable as different, but all the information about the harmony order should still remain and be accessible by clicking into the sheet"):

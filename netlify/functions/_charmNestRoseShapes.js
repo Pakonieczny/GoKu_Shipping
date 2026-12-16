@@ -157,7 +157,7 @@ async function full(ctx, rec, stock) {
   if (!fresh.length) return false;
   const wPt = num(stock && stock.wPt) || num(rec.stock && rec.stock.wPt), hPt = num(stock && stock.hPt) || num(rec.stock && rec.stock.hPt);
   if (!(wPt > 0 && hPt > 0)) return false;
-  try { const shapes = await forSheet(ctx, rec, { noMembers: true, placements: fresh }); return !!Rose.plan(shapes, wPt, hPt, (guard && guard.profile) || (stock && stock.profileJson ? JSON.parse(stock.profileJson) : null), num(rec.roseAllowanceMm) || 0.2).full; }
+  try { const shapes = await forSheet(ctx, rec, { noMembers: true, placements: fresh }); return !!Rose.plan(shapes, wPt, hPt, (guard && guard.profile) || (stock && stock.profileJson ? JSON.parse(stock.profileJson) : null), num(rec.roseAllowanceMm) || 0.2,rec.metal==="rose"?"x":null).full; }
   catch (_) { return false; }
 }
 

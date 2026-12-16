@@ -130,7 +130,7 @@ module.exports = function ({ db, col, FV, sheetLabel, setLabel, revDoc, configRe
     const sheetName = String((sheetLabel && sheetLabel(sheet)) || sheet.fileBase || sheetId).slice(0, 80), setName = sheet.setId ? String((setLabel && setLabel(sheet.setId)) || (sheet.setSeq ? 'Set ' + sheet.setSeq : '')).slice(0, 40) : '';
     // reads first: the leftover this cut was made on (the stock's previous revision), if it was saved; the first cut of a sheet a person made (stock.made) was made on its revision-0 record
     const prevRef = revision > 1 || (revision === 1 && stock.made === true) ? coll().doc(`${stock.id}-${revision - 1}`) : null, prev = prevRef ? await tx.get(prevRef) : null;
-    const g = leftover(plan.profile), usable = !!stock.available && g.areaMm2 > 0, metalKey = String(metal || sheet.metal || 'rose').slice(0, 20);
+    const g = leftover(plan.profile), usable = (!!stock.available || !!stock.continuation) && g.areaMm2 > 0, metalKey = String(metal || sheet.metal || 'rose').slice(0, 20);
     const rec = {
       v: 1, metal: metalKey, code: CODES[metalKey] || '', sheetId, sheetName, setId: sheet.setId || null, setName, fileBase: String(sheet.fileBase || sheet.folder || sheetId).slice(0, 120),
       stockId: stock.id, revision, via: via === 'library' ? 'library' : 'nest', cutAt: at, by,
@@ -138,6 +138,7 @@ module.exports = function ({ db, col, FV, sheetLabel, setLabel, revDoc, configRe
       status: usable ? 'available' : 'discarded', statusAt: at, statusBy: '', createdAt: FV.serverTimestamp(),
       lastUsedAt: at, lastUsedBy: by, lastUsedSheet: sheetName, lastUsedSheetId: sheetId, ...NOT_HELD   // (the last use of a new leftover is the cut that made it)
     };
+    if (usable && stock.continuation) Object.assign(rec,{status:'inUse',inUseBySheetId:stock.continuation,inUseAt:at,inUseBy:by});
     if (!usable) Object.assign(rec, { auto: true, reason: g.areaMm2 > 0 ? 'Too small to reuse' : 'No metal left' });
     // what the cut was made of (PAIRPARTIAL): how many pieces, how many pairs among them, how many orders of which only some pieces were cut. Numbers only; the groups themselves
     // (which pieces of which order line) are on the cut's own record. A leftover cut before this was kept has none: readers treat that as not recorded.

@@ -112,7 +112,7 @@ function intakeWorld() {
     const members = () => w.members(w.sets()[0]).map(p=>p.sheetId).sort().join();
     await w.assemble(); await settle(w);
     ok('all five sheets retain their original set', members()==='GF1,GF2,RG1,RG2,SS1' && w.sets().length===1,w.word());
-    ok('the two uncut sheets wait for consolidation', !s.rg1.roseCutAt && !s.rg2.roseCutAt && /2 Rose Gold sheets/.test(s.rg1.autoCutWait||''),s.rg1.autoCutWait);
+    ok('existing duplicates are kept separate and blocked', !s.rg1.roseCutAt && !s.rg2.roseCutAt && /already has a Rose Gold sheet/.test(s.rg1.autoCutWait||''),s.rg1.autoCutWait);
     const after=w.selfCheck();
     ok('the checker keeps the green line wait visible',after.ok && after.lines.some(x=>/waiting for the green line cut/.test(x)), (after.lines||[]).join(' | '));
     w.refuse=null; s.rg1.jobId='j2'; await w.assemble(); await settle(w);
@@ -174,7 +174,7 @@ function intakeWorld() {
     ok('an available unpair plan never moves order B automatically', !moves.length && originalPair(), JSON.stringify(moves));
     ok('no sheet leaves the formed set', intact() && !w.inSet(ss2), w.word());
     ok('the cut stays with RG 2 in its original set', rg2.roseCutAt === CUT2 && rg2.setId === set.setId);
-    ok('a second partial waits with a reason', !rg1.roseCutAt && /two partial Rose Gold/.test(rg1.autoCutWait||''), rg1.autoCutWait);
+    ok('a second partial waits with a reason', !rg1.roseCutAt && /already has a Rose Gold sheet/.test(rg1.autoCutWait||''), rg1.autoCutWait);
     ok('the original pair remains available for manual review', vm.runInContext('Gate.unpairPlan(B.run)',w.c).length === 1);
     await w.assemble(); await settle(w);
     ok('a repeat pass preserves the group and the pair', intact() && !moves.length && originalPair(), w.word());

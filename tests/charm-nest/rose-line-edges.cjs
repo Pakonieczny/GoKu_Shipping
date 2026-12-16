@@ -85,9 +85,10 @@ const top=lines=>{const pts=lines.flat(),y=Math.min(...pts.map(p=>p[1]));return 
   const sheet=()=>store.get('Charm_Nest_Sheets/sheet-edges');
   const saved=JSON.parse((await api.rosePlan({sheetId:'sheet-edges',stockId,revision:0,fingerprint:create.fingerprint(sheet()),shapesJson:JSON.stringify([...b1,...b2]),allowanceMm:.2,cut:true})).planJson);
   assert.deepEqual(edgeRuns(saved.lines,saved.profile),[],'the saved lines no longer run along the edge');
-  assert.deepEqual(saved.stages.map(s=>[s.n,s.at,s.ids.length]),[[1,now-3600000,8],[2,now,8]],'both lines keep their dates and charms');
-  const line1=saved.lines.slice(...saved.stages[0].lines),line2=saved.lines.slice(...saved.stages[1].lines);
-  assert(line1.length&&line2.length,'each dated line still has its own path');
+  assert.deepEqual(saved.stages.map(s=>[s.n,s.at,s.ids.length]),[[1,now-3600000,8]],'the original stage keeps its date and pieces');
+  assert.deepEqual(saved.shapes.map(x=>x.id),b1.map(x=>x.id),'the eight later charms remain on the right of the first cut');
+  const line1=saved.lines.slice(...saved.stages[0].lines);
+  assert(line1.length,'the protected line retains a real path');
   assert.deepEqual(top(line1).map(p=>p[1]),[0],'line 1 now meets the top edge where it leaves the charms');
   assert(Math.min(...line1.flat().map(p=>p[0]))>EDGE,'line 1 no longer runs back to the sheet\'s start');
   assert(clearance(line1,b1)>=allowance-1e-3,'the tidied line keeps its allowance');
@@ -103,12 +104,18 @@ const top=lines=>{const pts=lines.flat(),y=Math.min(...pts.map(p=>p[1]));return 
   const fullClaim=await api.roseClaim({sheetId:'sheet-full',wPt:W,hPt:H,fresh:true});
   store.set('Charm_Nest_Runs/run-full',{lines:{a:{poolIds:dense.map(s=>s.id),spec:{engraveCandidate:false}}}});
   store.set('Charm_Nest_Sheets/sheet-full',{id:'sheet-full',metal:'rose',verification:{ok:true},status:'complete',dirty:false,saving:false,draft:false,setId:'set-full',runId:'run-full',poolIds:dense.map(s=>s.id),placedCount:dense.length,placements:dense.map(place),outputs:{ai:{url:'full.ai'},preview:{url:'full.png'}},label:{files:[{path:'qr',url:'qr.png',payload:'test',orders:[]}]},orders:[]});
+  store.set('Charm_Nest_Sets/set-full',{runId:'run-full',sheetIds:['sheet-full','gf-full','ss-full']});
+  for(const metal of ['gold','silver']){
+    const id=metal==='gold'?'gf-full':'ss-full';
+    store.set('Charm_Nest_Sheets/'+id,{id,metal,runId:'run-full',setId:'set-full',draft:false,releaseFull:true,placedCount:5});
+  }
   const fullSheet=()=>store.get('Charm_Nest_Sheets/sheet-full');
   // (no Cut Sheet press: a full sheet is planned by itself, since it adds no line)
   const planned=await api.rosePlan({sheetId:'sheet-full',stockId:fullClaim.stock.id,revision:0,fingerprint:create.fingerprint(fullSheet()),shapesJson:JSON.stringify(dense),allowanceMm:.2});
   const fullPlan=JSON.parse(planned.planJson);
   assert(fullPlan.full&&!fullPlan.lines.length&&!fullPlan.stages.length,'the saved plan has no green line to date');
   const cut=await api.roseRecordCut({sheetId:'sheet-full',stockId:fullClaim.stock.id,revision:0,planHash:planned.planHash,by:'test'});
+  assert(fullSheet().roseExhausted && !fullSheet().roseNext && !cut.stock.owner,'no successor when no material remains');
   assert.equal(cut.stock.available,false,'nothing is left for later layouts');
   console.log('Rose line edges OK: new and saved green lines stop at the sheet edge by their charms, keep the allowance, trace the whole frontier, and a full sheet needs no line');
 })().catch(e=>{console.error(e);process.exit(1)});

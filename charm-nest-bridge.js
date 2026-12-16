@@ -4647,6 +4647,7 @@ function placedOfRecord(d) {
 let placeRulesMade = null;
 function placeRules() {
   return placeRulesMade || (placeRulesMade = window.CharmNestPlace.create({
+    setById: id => typeof B !== "undefined" && B.sets?.get?.(id),
     sheets: () => allSheets(), pagesOf: m => pagesOf(m), closed: p => !!(window.LiveNest && window.LiveNest.closed(p)),
     holding: p => !!(window.Gate && typeof window.Gate.holding === "function" && window.Gate.holding(p)),
     fixedSet: p => { try { return typeof Sets !== "undefined" && !!Sets && typeof Sets.ofRun === "function" && Sets.ofRun(p.runId).some(s => (s.committedAt || s.processReady || s.laserSetPending || +s.laserDoneAt > 0) && (s.sheetIds || []).includes(p.sheetId)); } catch (_) { return false; } },
@@ -5106,7 +5107,7 @@ const Pool = window.Pool = (() => {
     const pg = addPage(metal);
     try {
       const PN = window.PartialNest;
-      if (PN && typeof PN.mode === "function" && PN.mode(metal) === "new") return pg;   // (Paul's Options choice: always a brand new sheet at the size he set)
+      if (metal !== "rose" && PN && typeof PN.mode === "function" && PN.mode(metal) === "new") return pg;   // (Paul's Options choice: always a brand new sheet at the size he set)
       const left = greenLeftover(metal, pg); if (!left) return pg;
       pg.roseStock = left.stock; pg._partialId = left.partialId; pg._partialPending = true; pg._partialChain = [];
       if (run) pg.runId = run.runId;
@@ -5116,9 +5117,9 @@ const Pool = window.Pool = (() => {
   }
   /** After a green line is cut (RoseStock.record): the lines that waited for it are placed again, on the leftover the cut made. */
   function greenResume(sh) {
-    if (!sh || !lineCuts(sh.metal)) return 0;
+    if (!sh || !lineCuts(sh.metal) || (sh.metal === "rose" && !sh.roseCutAt)) return 0;
     delete sh.greenWaitNote;
-    const rows = Orders.rows().filter(r => r.state === "waiting" && r.wait && r.wait.kind === "green" && r.wait.material === sh.metal);
+    const rows = Orders.rows().filter(r => r.state === "waiting" && r.wait && r.wait.kind === "green" && r.wait.material === sh.metal && (sh.metal !== "rose" || (r.wait.sheetId ? r.wait.sheetId === sh.sheetId : greenWaits.get(r.key)?.page === sh)));
     if (!rows.length) return 0;
     for (const r of rows) { greenWaits.delete(r.key); r.state = "pulled"; r.wait = null; r.reason = null; }
     try { agent({ metal: sh.metal, pool: true }, "nest", `${greenName(sh)}: green line cut — ${rows.length} waiting line${rows.length === 1 ? "" : "s"} now continue${rows.length === 1 ? "s" : ""} on its leftover`); } catch (_) { /* a note only */ }
@@ -6247,48 +6248,6 @@ const Gate = window.Gate = (() => {
      the set's Approve for laser cutting still waits for it. A 10K / 14K sheet's cut stays a person's press (Paul, 26 Oct 2026), never refused for readiness either. */
   const autoCuts = m => m === "rose";
   const autoCutTried = new Map();
-  /* ═══ RGONE · ONE Rose Gold sheet per set (Paul, 9 Nov 2026: "There should never be just one piece on a rose gold sheet to be cut that's ridiculous and the system should never automatically do this and
-     there should never be two partial rose gold sheets in one set") ═══
-     The live Sandbox Set-1 of 8 Nov held RG Sheet 1 (11 pieces) AND RG Sheet 2 (1 piece): both had their ONE set in Set 1 (greenHomesOf) and the automatic cut cut each of them into it. Now, before any
-     automatic cut, the uncut Rose Gold sheets whose one set is the same set are made ONE sheet: the pieces of the smaller ones move, order by order, onto the one holding the most (the sheet window's own
-     verified move, SheetWin.holdKit.move, as UNPAIR moves a GF / SS order; the sheet left behind is written as it stands), and only that sheet is cut. While they move, none of them is cut.
-     A second Rose Gold sheet is never cut into a set that already holds a CUT Rose Gold sheet by itself: it waits, says so, and a person decides (its own Cut Sheet press still works). Only when the pieces
-     do not fit on the fuller sheet (it is full: no room) are both cut, since then the fuller one is not partial. */
-  const rgOneTried = new Map(), rgOneSay = new Map(); let rgOneRunning = false;
-  // (GREENCORE: which sheets are one set's Rose Gold sheets, and which of them is the fullest, is charm-nest-assembly-core.js rgOneGroups, the cloud's copy)
-  /** Move the pieces of the smaller uncut Rose Gold sheets of one set onto the fullest one (one order at a time). true when something moved. */
-  async function rgOneMerge(run, home, list, setName) {
-    const SW = window.SheetWin, kit = SW && SW.holdKit; if (rgOneRunning || !kit || typeof kit.move !== "function") return false;
-    if ((kit.busy && kit.busy()) || committingRun(run)) { rgOneSay.set(home, `${setName}: its Rose Gold pieces go onto ONE sheet as soon as the change running in the sheet window is done`); return false; }
-    // (GREENCORE: a sheet that takes or gives nothing now, the orders to move, their pieces, once a minute each, and the move's own guard: the core's rgOne*, the cloud's merge runs the same)
-    const G = coreGate(run), target = list[0], busy = p => G.rgOneBusy(p);
-    if (busy(target)) return false;
-    const guard = sh => G.rgOneGuard(sh);
-    rgOneRunning = true; let did = false;
-    try {
-      for (const src of list.slice(1)) {
-        if (busy(src)) continue;
-        for (const o of G.rgOneOrders(src)) {
-          const key = G.rgOneKey(home, src, o); if (!G.rgOneDue(rgOneTried, key)) continue;
-          const pieces = G.rgOnePieces(src, o); if (!pieces.length) continue;
-          rgOneTried.set(key, { at: Date.now() });
-          rgOneSay.set(home, `${setName}: its Rose Gold pieces go onto ONE sheet: order ${o} is moving from ${sheetNameOf(src)} to ${sheetNameOf(target)}`); liveRefresh(src);
-          try {
-            const ok = await kit.move({ rid: o, pieces: pieces.map(c => ({ c, src, placed: (src.placements || []).some(q => q.id === c.id) })) }, target, "Brites Manager (automatic)", { guard });
-            if (!ok) continue;
-            did = true;
-            try { agent({ run: run.runId, metal: "rose" }, "ok", `Order ${o}: its Rose Gold piece${pieces.length === 1 ? "" : "s"} moved from ${sheetNameOf(src)} to ${sheetNameOf(target)} automatically, so ${setName} has ONE Rose Gold sheet`); } catch (_) {}
-          } catch (e) {
-            const why = String(e && e.message || e), room = /room|space|fit/i.test(why);
-            rgOneTried.set(key, { at: Date.now(), room });
-            try { agent({ run: run.runId, metal: "rose" }, "warn", `Order ${o}: its Rose Gold piece${pieces.length === 1 ? "" : "s"} could not move from ${sheetNameOf(src)} to ${sheetNameOf(target)} yet (${why})`); } catch (_) {}
-          }
-        }
-      }
-    } finally { rgOneRunning = false; }
-    if (did) { rgOneSay.delete(home); try { await assemble(run); } catch (e) { console.warn("[Gate.rgOne] assemble", e && e.message); } liveRefresh(null); }
-    return did;
-  }
   /* ═══ RGCLEAR · a Rose Gold sheet's green line holds only its own set's orders (Paul, 12 Nov 2026: "This breaks the rule on this rose gold sheet. There are orders that belong to other sheets ...
      This specific order should have been placed after the green cut line"; "The system must be smart enough to do this retroactively in order to clear a rose gold sheet to be put onto a given set, and the
      noncomplying orders must be put beyond the green line and then ... that part of the sheet must be remastered to accommodate for the removed pieces ... the grey already used parts must not be renewed") ═══
@@ -6336,11 +6295,11 @@ const Gate = window.Gate = (() => {
   }
   /* GREENCORE (Paul, 20 Nov 2026: the Rose Gold cut is one copy too): WHAT the automatic cut does, and in which order, is charm-nest-assembly-core.js autoCutPlan, the copy the cloud's green-line
      unit runs (A1 the RGCLEAR releases, A2 the retroactive clear, then per Rose Gold sheet: RGREST, a person's take-out, RGONE, its ONE set complete, RGCLEAR, the retry key and its wait, the cut).
-     This page hands it its own memory (autoCutTried, rgOneTried, run.rgClearHeld) and its flags, and carries each step out here, as it always did. */
+     This page hands it its own memory (autoCutTried, run.rgClearHeld) and its flags, and carries each step out here, as it always did. */
   function autoCut(run) {
     if (window.CNViewer && CNViewer.on()) return;   // (CLOUDDRIVE build step 14: the cloud cuts the green line)
     try {
-      const plan = coreGate(run).autoCutPlan({ clearHeld: (run && run.rgClearHeld) || {}, tried: autoCutTried, oneTried: rgOneTried }), RS = window.RoseStock;
+      const plan = coreGate(run).autoCutPlan({ clearHeld: (run && run.rgClearHeld) || {}, tried: autoCutTried }), RS = window.RoseStock;
       for (const x of plan.steps) {
         const p = x.sheet;
         if (x.kind === "release") { rgClearReleaseOne(run, x.order); continue; }
@@ -6350,8 +6309,7 @@ const Gate = window.Gate = (() => {
           if (!p._rgOneSaid) { p._rgOneSaid = true; try { agent({ run: run.runId, metal: p.metal }, "warn", `${sheetNameOf(p)}: not cut automatically: ${x.setName} already holds ${sheetNameOf(x.other)} (one Rose Gold sheet per set)`); } catch (_) {} }
           liveRefresh(p); continue;
         }
-        if (x.kind === "mergeWait") { p.autoCutWait = x.words; continue; }
-        if (x.kind === "merge") { const home = x.home, list = x.list, stName = x.setName; Promise.resolve().then(() => rgOneMerge(run, home, list, stName)).catch(e => console.warn("[Gate.rgOne]", e && e.message)); continue; }
+        if (x.kind === "separate") { p.autoCutWait = x.words; continue; }
         if (x.kind === "passOne") { delete p._rgOneSaid; continue; }
         if (x.kind !== "cut") continue;
         const st = x.set, tried = { key: x.key, at: Date.now() }; autoCutTried.set(p.sheetId, tried);
@@ -29874,7 +29832,8 @@ const CardNow = window.CardNow = (() => {
   const num = v => (Number.isFinite(+v) ? +v : 0);
   const SL = () => { const L = window.CNSheetLive; return L && typeof L.on === "function" && L.on("library") ? L : null; };
   const isFull = r => !!r && Array.isArray(r.charms) && Array.isArray(r.placements);
-  const behind = r => !!r && r.previewRev != null && r.previewRev !== "" && Number.isFinite(+r.previewRev) && +r.previewRev < num(r.layoutRev);
+  const behind = r => !!r && ((r.previewRev != null && r.previewRev !== "" && Number.isFinite(+r.previewRev) && +r.previewRev < num(r.layoutRev)) ||
+    (r.metal === "rose" && (r.rosePlanHash || r.roseCutAt || r.roseProtectedJson) && Math.max(num(r.roseCutAt),num(r.roseLineAt)) > num(r.previewAt)));
   const imgsOf = id => [...document.querySelectorAll("img[data-sheet-preview]")].filter(i => i.dataset.sheetPreview === id && i.isConnected);
   const STD = () => (typeof CHARM_SCALE === "number" ? CHARM_SCALE : 0.971);
   const FACES = ["front", "back"];
@@ -29893,7 +29852,7 @@ const CardNow = window.CardNow = (() => {
   const artDiffers = (row, c) => { const a = row && row.artEdit && typeof row.artEdit === "object" ? row.artEdit : {}; return FACES.some(f => (+a[f] > 0 ? +a[f] : 0) !== ((c && c.artEdit && c.artEdit[f] && +c.artEdit[f].at) || 0)); };
   // (what of the sheet itself its picture shows: its metal, cut, stock, Rose Gold cuts, saved front engravings (FRONTPIC draws them, with their font once it has landed))
   const cutsOf = m => m === "rose" || !!safe(() => typeof CharmNestRose !== "undefined" && CharmNestRose.cuts(m), false);
-  const roseKey = rec => (cutsOf(rec.metal) && rec.roseStockId ? [rec.roseStockId, num(rec.roseRevision), sid(rec.roseCutAt), sid(rec.rosePlanHash)].join("|") : "");
+  const roseKey = rec => (cutsOf(rec.metal) && rec.roseStockId ? [rec.roseStockId, num(rec.roseRevision), sid(rec.roseCutAt), sid(rec.rosePlanHash), num(rec.roseCutRevision), num(rec.roseLineAt)].join("|") : "");
   const frontsOf = rec => (rec && Array.isArray(rec.backPool) ? rec.backPool : []).filter(b => b && b.face === "front");
   const landed = () => safe(() => (typeof FrontPic !== "undefined" && FrontPic && typeof FrontPic.landed === "function" ? FrontPic.landed() : 0), 0);
   const sheetSig = rec => JSON.stringify([rec.metal || "", sid(rec.roseCutAt), num(rec.laserDoneAt), rec.stock ? [num(rec.stock.wPt), num(rec.stock.hPt)] : 0, roseKey(rec), frontsOf(rec), frontsOf(rec).length ? landed() : 0]);
@@ -29963,7 +29922,9 @@ const CardNow = window.CardNow = (() => {
     if (!rk) { for (const f of ["roseStock", "roseHistory", "roseMore", "rosePlan", "rosePlanHash", "roseProtected", "roseRevision"]) delete copy[f]; e.rose = ""; }
     else if (rk !== e.rose) {
       // (its earlier cuts: as a page of it built here holds them, else read as a sheet built from its record reads them, RoseStock.restore)
-      const pg = safe(() => allSheets().find(p => p && p.sheetId === id && p._roseLoaded && p.roseStock && sid(p.roseStock.id) === sid(rec.roseStockId)), null);
+      const pg = safe(() => allSheets().find(p => p && p.sheetId === id && p._roseLoaded && p.roseStock && sid(p.roseStock.id) === sid(rec.roseStockId) &&
+        num(p.roseRevision) === num(rec.roseRevision) && num(p.roseCutAt) === num(rec.roseCutAt) &&
+        sid(p.rosePlanHash) === sid(rec.rosePlanHash) && !!p.roseProtected === !!rec.roseProtectedJson), null);
       if (pg) Object.assign(copy, { roseStock: pg.roseStock, roseHistory: pg.roseHistory, roseMore: pg.roseMore, rosePlan: pg.rosePlan, rosePlanHash: pg.rosePlanHash, roseProtected: pg.roseProtected, roseRevision: pg.roseRevision });
       else if (window.RoseStock && typeof RoseStock.restore === "function") { st.roseReads++; try { await RoseStock.restore(copy, rec); for (let i = 0; i < 40 && copy._roseOlder; i++) await new Promise(res => setTimeout(res, 250)); } catch (err) { st.failed++; console.warn("[cardnow] cuts", id, err && err.message); return; } }   // (its older cuts too, as Recall.repicture waits for them)
       e.rose = rk;
@@ -29980,6 +29941,7 @@ const CardNow = window.CardNow = (() => {
   function urlOf(id) {
     const e = E.get(sid(id)); if (!e || !e.url || !e.rec) return "";
     const L = SL(), r = L && L.get(sid(id));
+    if (r && r.metal === "rose" && roseKey(r) !== roseKey(e.rec)) return "";
     if (r && r.previewRev != null && r.previewRev !== "" && Number.isFinite(+r.previewRev) && +r.previewRev > e.lr) return "";
     return e.url;
   }

@@ -47,7 +47,7 @@
   const DERIVED = ['engraving', 'orderReadiness', 'laser'];
   /* (the fields a list row and a whole record carry in the same shape: a list drawn from the one copy keeps its rows list-shaped (their outputs, backs, label, sources as a list row has them) and
      takes these from a newer whole record, as the Library's own patchRow always took its ROW_FIELDS) */
-  const ROWSAFE = ['poolIds', 'orders', 'charmCount', 'placedCount', 'rejectCount', 'density', 'freePt2', 'updatedAt', 'setId', 'setSeq', 'sheetIndex', 'draft', 'solidIncluded', 'laserDoneAt', 'laserDoneBy', 'roseCutAt', 'archived',
+  const ROWSAFE = ['poolIds', 'orders', 'charmCount', 'placedCount', 'rejectCount', 'density', 'freePt2', 'updatedAt', 'setId', 'setSeq', 'sheetIndex', 'draft', 'solidIncluded', 'laserDoneAt', 'laserDoneBy', 'roseCutAt', 'rosePlanHash', 'roseLineAt', 'roseStockId', 'roseRevision', 'roseCutRevision', 'roseContinuation', 'roseNext', 'archived',
     'status', 'saving', 'layoutRev', 'contentRev', 'previewRev', 'previewAt', 'releaseFull', 'draftOrder', 'engraving', 'orderReadiness', 'laser'];
   const picOf = r => (r && (typeof r.preview === 'string' ? r.preview : r.outputs && r.outputs.preview && r.outputs.preview.url)) || null;
   const KINDS = 'stpxo';   // (the feed's names it follows: sheets, sets, and an order's pieces, cancel and timeline)
@@ -115,7 +115,9 @@
          stays, its revision is learned, and NO view is told. Every such copy was taken as a new object and told to every view, about every 5 s on an open page, and the Library drew the card again each time. */
       if (e && !e.min && sameRec(rec, e.rec)) { if (r && (!e.rev || !revBefore(r, e.rev))) e.rev = r; st.echo++; return e.rec; }
       let next = rec, nf = f, nr = r;
-      if (e && c === 0 && !e.min) {
+      const boundaryChanged = rec.metal === 'rose' && e && ['rosePlanHash','roseCutAt','roseLineAt','roseStockId','roseRevision','roseCutRevision'].some(k =>
+        k in rec && (rec[k] || null) !== (e.rec[k] || null));
+      if (e && c === 0 && !e.min && !boundaryChanged) {
         if (e.full && !f) { next = withDerived(e.rec, rec); nf = true; nr = e.rev || r; if (next === e.rec) return e.rec; st.merged++; }   // (the same version as a list row: the whole record stays, with its readiness)
         else if (!r) nr = e.rev;   // (the same version, its revision not said: the one held kept)
       }
