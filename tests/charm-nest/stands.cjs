@@ -70,6 +70,16 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     w.__f.artChanged(P, 'back'); await sleep(20);
     ok('S4 an approval with no saved file to keep goes back to be approved, as before', !j.standing && j.row.engrave.approved === false && j.state === 'ready', { standing: j.standing, engrave: j.row.engrave });
   }
+  // Late backs must not turn an edit into a withdrawal. Only a saved
+  // file for this copy, face, sheet and approval can stand in for the job.
+  for (const patch of [null, {}, {face:'front'}, {invalidated:true}, {approvedAt:12}, {sheetId:'elsewhere'}, {poolId:'elsewhere'}]) {
+    const w=world(),j=job({backs:[]});w.__items.set(P,j);
+    if(patch) w.sheets[0].backPool.push({...rec(),...patch});
+    w.__f.artChanged(P,'back');await sleep(10);
+    const match=!!patch && !Object.keys(patch).length;
+    ok('S4b no withdrawal while loading '+JSON.stringify(patch),!w.calls.some(c=>c.op==='backInvalidate') &&
+       w.sheets[0].backPool.length===(patch?1:0) && !!j.standing===match && j.row.engrave.approved===match && j.state==='ready');
+  }
   /* S5 */
   {
     const sb = cut('  function sheetBacks(sheet) {', '  const backsMarkup');

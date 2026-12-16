@@ -124,6 +124,21 @@ async function pass(items) {
   { const s=sheet(D1); s.verification={ok:true}; s.layoutRev++; s.previewRev=s.layoutRev; F.seed('Charm_Nest_Sheets/'+D1,s); }
   await pass();
   ok('a verified new layout retries immediately',!!sheet(D1).roseCutAt && !sheet(D1).roseLinkCut);
+  // A stale partial-sheet explanation cannot overwrite a newer contour or membership.
+  seed(()=>{
+    const x=sheet(D1);
+    Object.assign(x,{rosePlanHash:'current-plan',roseLinkCut:null,autoMatched:'set-test-1',setId:'set-test-1',draft:false});
+    F.seed('Charm_Nest_Sheets/'+D1,x);
+  });
+  const waits=[];
+  await pass([{name:'partialWait',lane:'rosecut',unit:async ctx=>{
+    for(const [plan,set] of [['obsolete','set-test-1'],['current-plan','old-set'],['current-plan','set-test-1']]){
+      const r=await ctx.call({op:'putSheet',waitPlanBase:plan,waitSetBase:set,sheet:{id:D1,autoCutWhy:'partial '+plan}},'wait|'+plan+'|'+set);
+      waits.push(r.status);
+    }
+  }}]);
+  ok('a hold reason is written only to the same partial and its current set',waits.join()==='409,409,200' &&
+     sheet(D1).autoCutWhy==='partial current-plan' && !sheet(D1).roseCutAt && sheet(D1).setId==='set-test-1',waits);
   ok('rule · Etsy was never called', !F.etsy || !(F.etsy.calls || []).length);
   log0(failed ? `FAIL rg-link-cut (${failed})` : 'PASS rg-link-cut'); process.exit(failed ? 1 : 0);
 })().catch(e => { log0('FAIL rg-link-cut: ' + (e && e.stack || e)); process.exit(1); });

@@ -1,10 +1,8 @@
 /* ART EDIT (Paul, 27 Oct 2026): ONE piece's own artwork edit on the real sorter page (charm-nest-1.html with charm-nest-art-edit.js and the bridge), in headless Chromium against the
    in-memory stand-in of tests/charm-nest/bridge-server.cjs (the real charmNestLibrary handler). No live service, no credential.
      A  the page loads the module before the bridge and the bridge lends it the page's ways (setHost); nothing on the page errs
-     B  a save on a piece of a written sheet: the cloud's record and the piece's pool row stamp; the sheet holds the piece's NEW charm (same id, its own parts, a hash of its own) while the
-        shared master's members are untouched; the front approved on it is withdrawn in the plain words ("This charm's front changed since the words were approved — fit the words again"),
-        the cloud's front record invalidated, the back untouched; the sheet writes its files again as it stands (writeAsPlaced) and its record no longer owes them
-     C  a cut line of that placed piece is refused on the page, before anything is sent
+     B  A saved engraving belongs to artFront. The last approval stands until replaced (STANDS).
+     C  Editing the cut triggers a placement check on the same sheet (CESAVE).
    PW_DIR=<dir with playwright-core> CHROMIUM=<chrome> node tests/charm-nest/art-edit-page.cjs        (skipped without a browser) */
 'use strict';
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
@@ -26,7 +24,7 @@ let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
     await page.goto(`${srv.sorterOrigin}/charm-nest-1.html`, { waitUntil: 'load' });
     await page.waitForFunction(() => window.CN && window.Engrave && window.Pool && CN.S.cloud.ok === true, null, { timeout: 60000 });
     const host = await page.evaluate(() => Object.keys(CharmNestArtEdit.host()).sort().join());
-    ok(host === 'api,changed,charmOf,flag,liveCharms,note,parsedOf,placed,rowOf,swap,who' && await page.evaluate(() => typeof Engrave.artChanged === 'function'), 'A the bridge lends the module the page\'s ways: ' + host);
+    ok(host === 'api,changed,charmOf,flag,freshRows,liveCharms,note,parsedOf,placed,rowOf,swap,who' && await page.evaluate(() => typeof Engrave.artChanged === 'function'), 'A the bridge lends the module the page\'s ways: ' + host);
 
     const PID = '4170000001_10010_1', SHEET = 'gold-art-page-1', b64 = fs.readFileSync(path.join(__dirname, 'fixtures', 'MASTER_5X8_5.ai')).toString('base64');
     st.put('Charm_Pool', PID, { poolId: PID, orderId: '4170000001', sku: 'MASTER_5X8_5', state: 'written', sheetId: SHEET });
@@ -47,27 +45,33 @@ let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
       Engrave.items().set(job.key, job); Engrave.items().set(back.key, back);
       const ids = CharmNestArtEdit.memberIds(piece), line = piece.members.findIndex(m => CharmNestArtEdit.roleOf(m, piece) === 'line'), view = { M: [1, 0, 0, 1, 0, 0], R: [1, 0, 0, 1, 0, 0] };
       const res = await CharmNestArtEdit.save(PID, 'front', { removed: [ids[line]], added: [{ id: 'dot', kind: 'text', role: 'hatch', subpaths: [[['m', [9, -16]], ['l', [11, -16]], ['l', [11, -14]], ['l', [9, -14]], ['h']]] }] }, { view, by: 'Paul K' });
-      for (let i = 0; i < 50 && !writes.length; i++) await new Promise(r => setTimeout(r, 20));
+
       const live = Pool.charmOf(PID);
-      let cut = null; const before = performance.now();
-      try { await CharmNestArtEdit.save(PID, 'front', { added: [{ id: 'hole', role: 'cut', subpaths: [[['m', [9, -16]], ['l', [10, -16]], ['l', [10, -15]], ['h']]] }] }, { view, by: 'Paul K' }); } catch (e) { cut = e.refused && e.refused[0] && e.refused[0].why; }
+
       return { swapped: live === res.charm, sameId: live.id === piece.id, members: live.members.length, was: piece.members.length, masterClean: master.members.every(m => !m.artRedraw && !m.synthetic), sharedArray: piece.members === master.members,
-        hash: live.hash, flag: B.pool.rows.get(PID).artEdit, job: [job.state, job.reason, job.approvedAt, !!job.fit], back: [back.state, back.approvedAt], writes, cut, ms: performance.now() - before };
+        artFront:live.artFront?.length, hash: live.hash, flag: B.pool.rows.get(PID).artEdit, job: [job.state, job.reason, job.approvedAt, !!job.fit], back: [back.state, back.approvedAt], writes, standing:job.standing?.backs?.[0]?.approvedAt };
     }, [b64, PID, SHEET]);
-    for (let i = 0; i < 50 && !(st.doc('Charm_Pool_Back', PID + '~front') || {}).invalidated; i++) await new Promise(r => setTimeout(r, 50));
     const rec = st.doc('Charm_Pool_Art', PID + '~front');
     ok(rec && rec.by === 'Paul K' && rec.removed.length === 1 && rec.added.length === 1 && rec.sheetId === SHEET, 'B the cloud keeps the edit, who made it, on which sheet');
     ok(out.flag && out.flag.front === rec.at && st.doc('Charm_Pool', PID).artEdit.front === rec.at, 'B the pool row says so, on the page and in the cloud');
-    ok(out.swapped && out.sameId && out.members === out.was && /~ae[0-9a-z]+$/.test(out.hash), 'B the sheet holds the piece\'s new charm: same id, one part removed and one added, a hash of its own (' + out.hash + ')');
+    ok(out.swapped && out.sameId && out.members === out.was - 1 && out.artFront===1 && /~ae[0-9a-z]+$/.test(out.hash), 'B the sheet holds the piece\'s new charm: same id, one part removed and one added, a hash of its own (' + out.hash + ')');
     ok(out.masterClean && out.sharedArray, 'B the shared master is untouched');
-    ok(out.job[0] === 'ready' && out.job[1] === 'This charm\'s front changed since the words were approved — fit the words again' && out.job[2] === null && !out.job[3], 'B the front approved on it goes back to be fitted, in the plain words: ' + JSON.stringify(out.job));
-    ok(out.back[0] === 'written' && out.back[1] === 6, 'B the back is untouched');
-    ok(st.doc('Charm_Pool_Back', PID + '~front').invalidated === true && st.doc('Charm_Pool_Back', PID).invalidated === false, 'B the cloud\'s front record is withdrawn, the back\'s kept');
-    ok(out.writes.join() === SHEET, 'B the sheet writes its files again, as it stands');
-    for (let i = 0; i < 50 && st.doc('Charm_Nest_Sheets', SHEET).filesOwed; i++) await new Promise(r => setTimeout(r, 50));
-    ok(!st.doc('Charm_Nest_Sheets', SHEET).filesOwed, 'B and its record no longer owes them (filesOwed set by the save, cleared after the write)');
-    ok(/nested with/.test(out.cut || ''), 'C a cut line of the placed piece is refused on the page: ' + out.cut);
-    ok(!errors.length, 'A nothing on the page erred: ' + errors.join(' | '));
-    console.log(`PASS ${n} checks: ART EDIT on the page — the module and its host, a save on a written sheet (the new charm, the master untouched, the front approval withdrawn, the files written again), a cut line refused`);
+    ok(out.job[0] === 'ready' && out.job[2] === null && !out.job[3] && out.standing === 5, 'B changed front waits for approval with the old approval standing');
+    ok(out.back[0] === 'written' && out.back[1]===6, 'B front-only changes leave the back alone');
+    const approved = face => st.doc('Charm_Pool_Back',PID+face)?.invalidated === false;
+    ok(approved('~front') && approved(''), 'B both approved files stand');
+    const before = st.doc('Charm_Nest_Sheets',SHEET);
+    ok(!out.writes.length && before.filesOwed===rec.at && before.artOwed===rec.at && !before.cutCheck, 'B cloud writer owes the new artwork, no reseat for an engraving');
+    // Save a change to the cut only after checking the front-only save.
+    const changed = await page.evaluate(async pid=>{
+      const view={M:[1,0,0,1,0,0],R:[1,0,0,1,0,0]};
+      const result=await CharmNestArtEdit.save(pid,'front',{added:[{id:'hole',role:'cut',subpaths:[[['m',[9,-16]],['l',[10,-16]],['l',[10,-15]],['h']]]}]},{view,by:'Paul K'});
+      return {cut:result.cutChanged,at:result.record.at};
+    }, PID);
+    const after=st.doc('Charm_Nest_Sheets',SHEET);
+    ok(changed.cut && after.cutCheck?.[PID]?.at===changed.at && after.filesOwed===changed.at && after.artOwed===changed.at, 'C cut edit must be checked on its own sheet before export');
+    ok(approved('~front') && approved(''), 'C a shape edit alone cannot revoke either approval');
+    ok(!errors.length,'no browser errors: '+errors.join(' | '));
+    console.log(`PASS ${n} checks for front engraving, saved approvals and placement verification`);
   } finally { await browser.close(); srv.close(); }
 })().catch(e => { console.error(e); process.exit(1); });

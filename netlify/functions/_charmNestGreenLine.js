@@ -326,6 +326,18 @@ async function autoUnit(ctx) {
       }
     }
   }
+  // A successful drawing can leave an older refusal on an included sheet.
+  // Replace it once when the remaining wait is the other partial, without
+  // requesting another cut or changing the membership or the placement.
+  for (const step of plan.steps || []) {
+    if (step.kind !== "cutOther" || Date.now() > ctx.budgetEnd) continue;
+    const p = step.sheet;
+    if (!p.rosePlanHash || !p.setId || p.draft || p.autoMatched !== p.setId || p.roseCutAt || p.leftSet) continue;
+    const why = `Another partial Rose Gold sheet (${G.sheetNameOf(step.other)}) belongs to ${step.setName}. Review both sheets before including a second partial.`;
+    if (p.autoCutWhy === why) continue;
+    await ctx.call({ op:"putSheet", sheet:{ id:p.sheetId, autoCutWhy:why }, contentBase:p.contentRev,
+      waitPlanBase:p.rosePlanHash, waitSetBase:p.setId }, `green-partial|${p.sheetId}|${p.rosePlanHash}|${hashOf(why)}`);
+  }
   // A12 · the cut, each into its ONE set
   for (const x of plan.cut) {
     if (Date.now() > ctx.budgetEnd) break;

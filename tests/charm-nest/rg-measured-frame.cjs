@@ -57,6 +57,9 @@ Maker.create=()=>({masterCharm:async(e,size)=>{assert.equal(e.aiPath,piece.aiPat
   const prev=reads; drawing=piece; await Shapes.forSheet(ctx,sheet);assert.equal(reads,prev);
   assert.match(Name.whereOf({...sheet,draft:true,roseLinkCut:{why:'check drawing'}}).stage,/blocked.*check drawing/);
   assert.match(Name.whereOf({...sheet,draft:true,roseLinkCut:{at:1}}).stage,/requested/);
+  const ready={...sheet,rosePlanHash:'1',autoCutWhy:'the old design changed'};
+  assert.equal(Name.greenStatus(ready),'Green line prepared · cut not recorded');
+  assert.match(Name.greenStatus({...ready,autoCutWhy:'Another partial Rose Gold sheet belongs to this set.'}),/prepared.*partial/);
   assert.equal(Name.greenStatus({...sheet,roseCutAt:2,autoCutWhy:'stale'}),'');
   console.log('PASS measured frames, mismatch refusal, recorded size, retry status and fast path');
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{Maker.create=make;});

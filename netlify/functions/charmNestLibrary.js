@@ -1314,6 +1314,9 @@ async function op_putSheet(b) {
   const refused = await db.runTransaction(async tx => {
     if (FENCE) await fenceTx(tx);
     const ex = await tx.get(ref), old = ex.exists ? ex.data() : {};
+    if (b.waitPlanBase != null && (!ex.exists || old.archived || old.roseCutAt || old.laserDoneAt || old.draft || old.autoCutOff || old.leftSet ||
+        old.rosePlanHash !== b.waitPlanBase || old.setId !== b.waitSetBase || old.autoMatched !== old.setId))
+      return { error: "The green line or set has changed. Check its current wait", status:409 };
     if (b.linkBase != null && (!ex.exists || old.archived || num(old.roseLinkCut?.at) !== b.linkBase || (s.roseLinkCut && (old.roseCutAt || old.laserDoneAt || old.metal !== "rose" || (old.setId && !old.draft))))) return { error: "The green line request changed. Refresh this sheet", status: 409, conflict: true };
     // (G8, Paul 21 Nov 2026: the cloud's sheet writer says which person pins its layout holds (pinsBase, _charmNestNest.js pinKeyOf): a Pin / Unpin pressed since (sheetPinPatch moves no
     //  revision) refuses the write, nothing written, and the writer makes the layout again holding it: a pin is never written over)

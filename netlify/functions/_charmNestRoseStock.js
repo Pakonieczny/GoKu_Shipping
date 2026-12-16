@@ -313,7 +313,7 @@ module.exports=function({db,col,FV,Readiness,decisionsOfRun,productionReadiness,
       }else plan.stages=earlier;
       const planJson=JSON.stringify(plan);if(Buffer.byteLength(JSON.stringify({...sheet,rosePlanJson:planJson}))>950000)throw new Error('Cut geometry is too complex to save');
       const planHash=hash(planJson+fingerprint(sheet)+stock.revision);
-      tx.update(sr,{roseStockId:stock.id,roseRevision:stock.revision,rosePlanJson:planJson,rosePlanHash:planHash,roseFingerprint:fingerprint(sheet),updatedAt:FV.serverTimestamp()});
+      tx.update(sr,{roseStockId:stock.id,roseRevision:stock.revision,rosePlanJson:planJson,rosePlanHash:planHash,roseFingerprint:fingerprint(sheet),...(sheet.metal==="rose" && sheet.autoCutWhy ? {autoCutWhy:null}:{}),updatedAt:FV.serverTimestamp()});
       return {planJson,planHash};
     });
   }

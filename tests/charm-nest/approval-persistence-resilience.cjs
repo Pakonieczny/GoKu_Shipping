@@ -24,7 +24,7 @@ function fixture({ holdPress = false, holdPool = false, writeFiles = false, real
   const press = deferred(), pool = deferred();
   const control = { presses: 0, checkpoints: [], backCheckpoints:[], writes: 0, builds:0, uploads:[], poolAttempts: 0, apiCalls: [], networkDown: false, failPoolOnce: false, loseBackReplyOnce:false, requireExactBackRetry:false, checkpointFailure: false, scheduled: 0, poolGate:holdPool ? pool.promise : null, idbPending:[], idbCommits:0, holdIDB:false };
   const context = vm.createContext({ assert, console, Blob, structuredClone, Promise, performance, setImmediate,
-    setTimeout: () => 1, clearTimeout() {}, Date,
+    setTimeout: () => 1, clearTimeout() {}, setInterval, clearInterval, Date,
     CNListActivity: activity, CNEngravingSeals: { ...seals, press: async () => { control.presses++; if (holdPress) await press.promise; } }, control });
   const db = { createObjectStore() {}, transaction() {
     const tx = {commit(){control.idbCommits++;},objectStore:()=>({put(value,key){
@@ -48,6 +48,7 @@ function fixture({ holdPress = false, holdPool = false, writeFiles = false, real
     const sheet = {sheetId:'sheet-test',fileBase:'GF_Sheet_1',folderPath:'charmnest/test',metal:'gold',charms:[],placements:[],backPool:[]};
     const B = {run:null,carry:null,orders:{rows:[row],byKey:new Map([[row.key,row]])},pool:{rows:new Map([[row.poolIds[0],{copy:1}]])},sets:new Map(),engrave:{items:jobs},review:{items:[]}};
     const EG = {cardKey:null,card:null,drafts:{}};
+    const sheetName = sh => sh.fileBase, SheetEvents = {label:sheetName};
     const PT = 72/25.4;
     const allSheets = () => [sheet], items = () => jobs;
     const charmFor = () => ({sourceId:'source-test'}), sheetFor = () => sheet, sourceOf = () => ({parsed:{}});
@@ -103,10 +104,13 @@ function fixture({ holdPress = false, holdPool = false, writeFiles = false, real
     };
     `, context);
   }
-  vm.runInContext(approvalSection(), context);
+  vm.runInContext(section('  function engRec(row) {','\n'),context);
+  vm.runInContext(section('  const faceArtOf =','  const faceHasEditorArt ='),context);
+  vm.runInContext(section('  const minutesOf =', '  /** The commit, its piece') + approvalSection(), context);
   if (writeFiles) {
     vm.runInContext(section('  let backQueue = Promise.resolve();', '  /* Paul, 24 Sep: "nothing may accumulate"'), context);
   } else {
+    vm.runInContext(section('  function healBlockedApproval(job)', '  function writeBacks(job)'), context);
     vm.runInContext(`
       async function writeBacks(j) {
         control.writes++;

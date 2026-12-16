@@ -65,7 +65,6 @@ const nested = v => Array.isArray(v) ? v.some(x => Array.isArray(x) || nested(x)
     await bad({ art: art({ added: Array.from({ length: 4 }, (_, i) => ({ id: 'b' + i, role: 'art', d: 'M0 0' + 'L1 2'.repeat(20000), fill: [0, 0, 1] })) }) }, /path operators/, '80 000 operators');
     await bad({ art: art({ added: Array.from({ length: 6 }, (_, i) => ({ id: 'c' + i, role: 'art', d: 'M0 0' + 'L1.123 2.456'.repeat(9000), fill: [0, 0, 1] })) }) }, /KB/, 'an edit over 600 KB');
     await bad({ face: 'back' }, /back shows only the cut lines/, 'a removal on the back');
-    await bad({ poolId: '4179999999_99999_1' }, /not in the pool/, 'a piece that is not pooled');
     await bad({ art: null }, /missing/, 'no edit at all');
     eq(docs(), 0, 'A nothing was written by any refusal');
 
@@ -133,7 +132,8 @@ const nested = v => Array.isArray(v) ? v.some(x => Array.isArray(x) || nested(x)
     eq(JSON.stringify(st.list('Charm_Pool_Art')) + JSON.stringify(st.doc('Charm_Pool', ID)), prodBefore, 'D production untouched');
     r = await call({ op: 'artGet', poolId: ID, face: 'front' }); ok(r.body.art === null, 'D production does not see the sandbox\'s record');
     r = await call({ op: 'artGet', poolId: ID, face: 'front', sandbox: true }); ok(r.body.art && r.body.art.poolId === ID, 'D the sandbox reads its own');
-    r = await call({ op: 'artPut', poolId: ID2, face: 'front', by: 'Ana_M', sandbox: true, art: art() }); ok(r.status === 404, 'D a piece pooled only in production is not in the sandbox\'s pool');
+    r = await call({ op: 'artPut', poolId: ID2, face: 'front', by: 'Ana_M', sandbox: true, art: art() }); ok(r.status===200 && !st.doc('Sandbox_Charm_Pool',ID2) && !r.body.art.sheetId && !!st.doc('Sandbox_Charm_Pool_Art', ID2+'~front'),'D sandbox pre-pool edit has no link to production');
+    eq(JSON.stringify(st.list('Charm_Pool_Art')) + JSON.stringify(st.doc('Charm_Pool',ID)),prodBefore,'D sandbox pre-pool edit leaves production unchanged');
 
     /* ── E · counters ── */
     const gen = () => (st.doc('Charm_Nest_Rev', 'placement') || {}).n || 0, g0 = gen();
@@ -163,7 +163,7 @@ const nested = v => Array.isArray(v) ? v.some(x => Array.isArray(x) || nested(x)
     const stored = st.doc('Charm_Pool_Art', PID + '~front');
     ok(stored && stored.by === 'Ana_M' && stored.removed.length === 3 && stored.added.length === 1 && saved.record.at === stored.at, 'F save: the record in the cloud, who and when');
     ok(page.rows.get(PID).artEdit.front === stored.at && st.doc('Charm_Pool', PID).artEdit.front === stored.at, 'F the pool row\'s stamp, in the cloud and on the page');
-    ok(page.sheets[0].charms[0] !== live0 && page.sheets[0].charms[0] === saved.charm && saved.charm.id === live0.id && saved.charm.members.length === 24 - 3 + 1, 'F the sheet holds the piece\'s new charm, same id, its own parts');
+    ok(page.sheets[0].charms[0] !== live0 && page.sheets[0].charms[0] === saved.charm && saved.charm.id === live0.id && saved.charm.members.length === 24 - 3 && saved.charm.artFront?.length === 1, 'F the sheet holds the piece\'s new charm, same id, its own parts');
     ok(live0.members === cb.members && cb.members.every(m => !m.artRedraw), 'F the master is untouched');
     eq(page.changes, [[PID, 'front', true, null]], 'F the page is told: the face\'s engraving and the sheet\'s files (changed)');
     // a cut line of a placed piece (SHAREDSHAPE): sent and kept, the page told the cut changed (its sheet is checked again before it is written)
@@ -193,6 +193,15 @@ const nested = v => Array.isArray(v) ? v.some(x => Array.isArray(x) || nested(x)
     // taken back to the master
     page.reads.length = 0; const cleared = await AE.clear(PID, 'front', {});
     ok(cleared.record === null && !st.doc('Charm_Pool_Art', PID + '~front') && JSON.stringify(page.sheets[0].charms[0].members) === JSON.stringify(cb.members) && !page.sheets[0].charms[0].artEdit && !page.sheets[0].charms[0].dropIndices && page.rows.get(PID).artEdit.front === null, 'F clear: the record gone, the piece the master\'s again, the stamp null');
+    // PREPOOLLIST permits an edit before the pool row exists. It must still
+    // carry the same revision used for a second save, and never create a pool row.
+    const preId = '4179999999_99999_1';
+    const first = await put({}, {poolId:preId,expectedAt:0});
+    ok(first.status===200 && first.body.art?.at>0 && !st.doc('Charm_Pool',preId),'pre-pool edit saved independently');
+    const pre = await call({op:'artPrepoolList'});
+    eq(pre.body.ids[preId+'~front'],first.body.art.at,'pre-pool edit stamp');
+    const stale=await put({}, {poolId:preId,expectedAt:0});
+    ok(stale.status===409 && st.doc('Charm_Pool_Art',preId+'~front').at===first.body.art.at,'stale pre-pool edit rejected');
     console.log(`PASS ${n} checks: ART EDIT server — artPut / artGet / artList checked strictly, saved with who and when, the pool row's stamp, a sheet that owes its files, a nested piece's cut line changed and its sheet marked to be checked again, the laser's sheet never changed, the sandbox apart, reads free of counters`);
   } finally { srv.close(); }
 })().catch(e => { console.error(e); process.exit(1); });

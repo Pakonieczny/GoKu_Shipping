@@ -14741,9 +14741,30 @@ const Engrave = window.Engrave = (() => {
      replaces it only when a person presses Approve (the cloud's backPut supersedes the old record then); a person who withdraws an approval on purpose (revokeBacks) ends it. */
   function artChanged(poolId, face, why, since) {
     face = face === "front" ? "front" : "back"; since = +since > 0 ? +since : 0;
-    const standOn = j => { if (!j.standing && (j.backs || []).some(b => b && b.approvedAt && !b.invalidated)) j.standing = { backs: (j.backs || []).filter(b => b && b.approvedAt && !b.invalidated).map(b => Object.assign({}, b)), approvedAt: +j.approvedAt || 0, approvedBy: j.approvedBy || null, state: j.state, at: Date.now() }; if (j.standing) j.backs = []; return !!j.standing; };
+    // An edit is never a withdrawal. A job can arrive before its backs.
+    // Use only the matching saved approval already on the sheet, never an
+    // approval inferred from a timestamp or the other face. If no file is
+    // loaded, require review locally and leave the cloud record alone.
+    const standOn = j => {
+      if (j.standing) return;
+      const kept = (j.backs || []).filter(b => b && b.approvedAt && !b.invalidated && faceOf(b) === face);
+      const missing = new Set((j.copies || []).filter(id => !kept.some(b => b.poolId === id)));
+      if (missing.size && +j.approvedAt > 0 && typeof allSheets === "function") {
+        for (const sh of allSheets()) {
+          if (!sh || sh.archived || sh.recalled) continue;
+          for (const b of sh.backPool || []) {
+            if (!b || b.invalidated || !missing.has(b.poolId) || faceOf(b) !== face || +b.approvedAt !== +j.approvedAt ||
+                (b.sheetId && b.sheetId !== (sh.sheetId || sh.id))) continue;
+            kept.push(b); missing.delete(b.poolId);
+          }
+          if (!missing.size) break;
+        }
+      }
+      if (!kept.length) return;
+      j.standing = { backs: kept.map(b => Object.assign({}, b)), approvedAt: +j.approvedAt || 0, approvedBy: j.approvedBy || null, state: j.state, at: Date.now() };
+      j.backs = [];
+    };
     const standing = j => !!(j && j.standing && (j.standing.backs || []).length && !["none", "skipped"].includes(j.state));   // (STANDS, above)
-    const lo = since ? { local: true } : undefined;   // (SAVEAPPROVES: an edit read from the cloud is withdrawn on this page only)
     const said = why || `This charm's ${face} changed since the words were approved — fit the words again`;
     let n = 0, busy = false;
     for (const j of [...items().values()]) {
@@ -14768,7 +14789,7 @@ const Engrave = window.Engrave = (() => {
       // new drawing as if a person had asked for them. The face is placed as the editor drew it and waits for Approve; a person who wants words as well types them (they are fitted as ever).
       const settled = ["skipped", "none"].includes(j.state) || decidedBusy(j);
       if (!settled && faceHasEditorArt(j) && wordsOffered(j)) {
-        if (["approved", "written"].includes(j.state) || j.approvedAt) { if (!standOn(j)) revokeBacks(j, said, lo); Object.assign(j, { approvedBy: null, approvedAt: null });
+        if (["approved", "written"].includes(j.state) || j.approvedAt) { standOn(j); Object.assign(j, { approvedBy: null, approvedAt: null });
           // (SAVEAPPROVES, order 4238855149: its handwriting fronts were edited after their approval: the files were withdrawn here but the face stayed "written", so it said approved with no file and the set
           //  could not go to the laser. A face whose file is withdrawn waits for its approval: the Charm Editor's Save that made the edit gives it at once, signed by the person who saved)
           if (["approved", "written"].includes(j.state)) { j.state = "review"; if (j.row && j.row.engrave) Object.assign(j.row.engrave, standing(j) ? { reason: said } : { state: "review", approved: false, reason: said }); } }
@@ -14777,12 +14798,12 @@ const Engrave = window.Engrave = (() => {
       }
       // (the edit took every added part off a face that had no words: it asks for its words again)
       if (!settled && j.fit && j.fit.artOnly && !faceHasEditorArt(j)) {
-        if (["approved", "written"].includes(j.state) || j.approvedAt) if (!standOn(j)) revokeBacks(j, said, lo);
+        if (["approved", "written"].includes(j.state) || j.approvedAt) standOn(j);
         Object.assign(j, { view: null, mask: null, fit: null, verify: null, writtenFit: null, approvedBy: null, approvedAt: null });
         toWords(j, `Say what to engrave on the ${face}`); n++; continue;
       }
       if (["approved", "written"].includes(j.state) || j.approvedAt) {
-        if (!standOn(j)) revokeBacks(j, said, lo); holdDrawing(j); keepPlace(j);   // (REFIT: drawn, dimmed, until the new fit lands, which keeps the words where they were placed)
+        standOn(j); holdDrawing(j); keepPlace(j);   // (REFIT: drawn, dimmed, until the new fit lands, which keeps the words where they were placed)
         Object.assign(j, { state: "ready", view: null, mask: null, fit: null, writtenFit: null, verify: null, approvedBy: null, approvedAt: null, reason: said });
         if (j.row && j.row.engrave) Object.assign(j.row.engrave, standing(j) ? { reason: said } : { state: "ready", approved: false, reason: said });   // (STANDS: the line keeps its approval)
         n++;

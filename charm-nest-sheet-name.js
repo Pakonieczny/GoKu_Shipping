@@ -139,7 +139,8 @@
     if (!r || r.metal !== 'rose' || r.roseCutAt || +r.laserDoneAt > 0) return '';
     if (r.dirty || r.saving || +r.filesOwed > 0 || +r.artOwed > 0) return r.roseLinkCut || r.setId || r.releaseFull ? 'Green line waits for the saved layout' : '';
     if (r.verification?.ok === false) return 'Green line blocked · check the layout before cutting';
-    if (r.rosePlanHash) return 'Green line prepared · cut not recorded';
+    if (r.rosePlanHash) return /^Another partial Rose Gold sheet/.test(r.autoCutWhy || '') ?
+      'Green line prepared · ' + r.autoCutWhy : 'Green line prepared · cut not recorded';
     if (r.roseLinkCut?.why || r.autoCutWhy) return 'Green line blocked · ' + (r.roseLinkCut?.why || r.autoCutWhy);
     if (r.roseLinkCut) return 'Green line requested · waiting for the cloud';
     return r.setId || r.releaseFull ? 'Waiting for the green line' : '';
