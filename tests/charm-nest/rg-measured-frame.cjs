@@ -8,10 +8,11 @@ const pos = { id:'key', hash:'aabbcc', cxPt:53.507, cyPt:43.37, angle:138, scale
 const piece = { id:pos.id, hash:pos.hash, sku:'KEY2', poolId:'1234_4321_1', aiPath:'charmnest/master/KEY_2.ai#fit-12MM@1.33508', widthPt:30.32, heightPt:35.57 };
 const sheet = { id:'rg-1', metal:'rose', stock:{wPt:283,hPt:142}, placements:[pos], charms:[piece], layoutRev:125, previewRev:125,
   verification:{ok:true}, outputs:{ai:{path:'charmnest/sheets/day/draft.ai'},report:{path:'charmnest/sheets/day/draft_nest-report.json'}} };
+const setOutputs={ai:{path:'charmnest/sets/2026-12-02/Set-2/RG/RG.ai'},report:{path:'charmnest/sets/2026-12-02/Set-2/RG/RG_nest-report.json'}};
 const frame = {...piece,widthPt:30.57,heightPt:35.82};
 const proof = { sheetId:sheet.id,metal:'rose',stock:sheet.stock,placements:[pos],charms:[frame],verification:{ok:true} };
 let report=proof, reads=0, drawing=frame, badMaster=false;
-const ctx = { bucket:{file(path){assert.equal(path,sheet.outputs.report.path);return {download:async()=>{reads++;return [Buffer.from(JSON.stringify(report))];}};}},
+const ctx = { bucket:{file(path){assert.ok([sheet.outputs.report.path, setOutputs.report.path].includes(path));return {download:async()=>{reads++;return [Buffer.from(JSON.stringify(report))];}};}},
   db:{collection:name=>({doc:id=>({id,name})}),getAll:async(...refs)=>refs.map(r=>({exists:true,id:r.id,data:()=>r.name==='Charm_Pool'?
     {sku:'KEY2',size:'9MM',masterHash:'original'}:{aiPath:'charmnest/master/another.ai',masterHash:badMaster?'changed':'original'}}))}};
 const unit={outline:{subpaths:[[['m',[0,0]],['l',[1,0]],['l',[1,1]],['h']]]},centerPt:[0,0],members:[]};
@@ -32,6 +33,25 @@ Maker.create=()=>({masterCharm:async(e,size)=>{assert.equal(e.aiPath,piece.aiPat
   }
   report=proof;
   for(const patch of [{dirty:true},{filesOwed:1},{artOwed:1},{previewRev:124},{outputs:{ai:sheet.outputs.ai}},{verification:{ok:false}}])await refuse({...sheet,...patch});
+  // A moved set report and a writer-applied artwork edit must prove the
+  // same placement, including its edit revision, even on the fast path.
+  const edited={...pos,hash:pos.hash+'~ae7rathh'};
+  const moved={...sheet,outputs:setOutputs,placements:[edited]};
+  drawing={...frame,hash:edited.hash};
+  report={...proof,frontInSheet:1,placements:[edited],charms:[drawing]};
+  assert.equal((await Shapes.forSheet(ctx,moved)).length,1);
+  const good=report;
+  for(const patch of [{frontInSheet:0},{placements:[pos]},{charms:[frame]}]){
+    report={...good,...patch};await refuse(moved);
+  }
+  report=good;
+  for (const hash of [piece.hash, piece.hash+'~aeold']) {
+    drawing={...piece,hash}; await assert.rejects(()=>Shapes.forSheet(ctx,moved),/artwork edit/);
+  }
+  drawing={...frame,hash:edited.hash};
+  await assert.rejects(()=>Shapes.forSheet(ctx,{...moved,charms:[{...piece,hash:'wrong'}]}),/artwork edit/);
+  await refuse({...moved,outputs:{...setOutputs,report:sheet.outputs.report}});
+  report=proof;drawing=frame;
   badMaster=true;await refuse();badMaster=false;
   await assert.rejects(()=>Shapes.forSheet(ctx,{...sheet,placements:[pos,pos]}),/ambiguous/);
   const prev=reads; drawing=piece; await Shapes.forSheet(ctx,sheet);assert.equal(reads,prev);

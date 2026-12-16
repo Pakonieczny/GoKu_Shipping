@@ -55,12 +55,18 @@ function makeHost(ctx, cache) {
 // stroke/padding and size fit). The writer keeps the measured frame in its report,
 // but deliberately does not replace the intake charms. Never loosen the tolerance
 // or accept another revision's measurements. Read at most once, only on a mismatch.
+const EDIT = /~ae[0-9a-z]+$/;
+// FinishHost writes the base charm hash with the applied edit suffix on
+// the placement and report. Intake can legitimately still hold just the base.
+const sameDrawing = (c, hash) => !!c?.hash && !!hash &&
+  (c.hash === hash || (EDIT.test(hash) && c.hash === hash.replace(EDIT, "")));
 async function measuredFrames(ctx, rec) {
   const path = rec.outputs?.report?.path, ai = rec.outputs?.ai?.path;
   const positions = rec.placements || [];
   if (!rec.verification?.ok || rec.archived || rec.saving || rec.dirty || num(rec.filesOwed) || num(rec.artOwed) ||
       (rec.previewRev != null && num(rec.previewRev) !== num(rec.layoutRev)) || !positions.length ||
-      !/^charmnest\/(?:sandbox\/)?sheets\/.+\.ai$/i.test(ai || "") || path !== ai.slice(0, -3) + "_nest-report.json") return null;
+      !/^charmnest\/(?:sandbox\/)?(?:sheets|sets)\/.+\.ai$/i.test(ai || "") || ai.split("/").some(x => !x || x === "." || x === "..") ||
+      path !== ai.slice(0, -3) + "_nest-report.json") return null;
   const bucket = ctx.bucket || require("./firebaseAdmin").storage().bucket();
   const [bytes] = await bucket.file(path).download();
   const report = JSON.parse(bytes.toString("utf8"));
@@ -71,9 +77,9 @@ async function measuredFrames(ctx, rec) {
   if (frames.size !== report.charms.length || chars.size !== rec.charms.length) return null;
   for (let i = 0; i < positions.length; i++) {
     const p = positions[i], q = report.placements[i], c = chars.get(p.id), f = frames.get(p.id);
-    if (p.id !== q?.id || !c?.hash || c.hash !== q.hash || (p.hash && p.hash !== q.hash) || f?.hash !== q.hash ||
+    if (p.id !== q?.id || !sameDrawing(c, q.hash) || (p.hash && p.hash !== q.hash) || f?.hash !== q.hash ||
         !(num(f.widthPt) > 0 && num(f.heightPt) > 0) || !(p.scale > 0 && q.scale > 0) ||
-        (/~ae[0-9a-z]+$/.test(c.hash) && !report.frontInSheet)) return null;
+        (EDIT.test(q.hash) && (p.hash !== q.hash || !(num(report.frontInSheet) >= 1)))) return null;
     for (const [k, tolerance] of [["cxPt", .000500001], ["cyPt", .000500001], ["scale", 1e-5], ["angle", 1e-7]]) {
       if (!Number.isFinite(p[k]) || !Number.isFinite(q[k]) || Math.abs(p[k] - q[k]) > tolerance) return null;
     }
@@ -87,6 +93,7 @@ async function charmsOf(ctx, rec) {
   const db = ctx.db, placed = new Set((rec.placements || []).map(p => p.id)), recCharms = (rec.charms || []).filter(c => c && placed.has(c.id));
   if (recCharms.length !== placed.size) throw new ShapeError("A placement of this sheet names no piece: nest the sheet again");
   if (placed.size !== rec.placements.length || new Set(recCharms.map(c => c.id)).size !== placed.size || recCharms.some(c => c.excluded)) throw new ShapeError("The placed pieces are ambiguous: verify this layout again");
+  const placedById = new Map(rec.placements.map(p => [p.id,p]));
   let measured;
   const cache = { rows: new Map(), sources: new Map(), entries: new Map() };
   const ids = [...new Set(recCharms.map(c => c.poolId).filter(Boolean).map(String))];
@@ -120,6 +127,11 @@ async function charmsOf(ctx, rec) {
     let charm = H.cloneCharm(base, rc.id); charm.poolId = rc.poolId;
     const AE = require("../../charm-nest-art-edit.js");
     try { charm = await AE.piece(charm, rc.poolId, row); } catch (e) { throw new ShapeError(`${name}: ${(e && e.message) || e}`); }
+    const placedHash = placedById.get(rc.id).hash || rc.hash;
+    const applied = EDIT.exec(String(charm.hash || ""))?.[0] || "";
+    if ((applied || EDIT.test(placedHash) || EDIT.test(rc.hash)) &&
+        (!sameDrawing(rc, placedHash) || (EDIT.exec(placedHash)?.[0] || "") !== applied))
+      throw new ShapeError(`the saved artwork edit of ${name} does not match this placement: verify its drawing before cutting`);
     // (the owner's rule: a cloud outline may differ from the page's by at most 0.06 mm; its extent is measured against the record's)
     const w = num(charm.widthPt), h = num(charm.heightPt);
     if (num(rc.widthPt) > 0 && num(rc.heightPt) > 0 && !withinFrame(charm, rc)) {
