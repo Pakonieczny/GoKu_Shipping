@@ -791,7 +791,7 @@
     const f = L.finds.get(q), res = f && f.res;
     const ids = new Set(res ? [...(res.sheets || []), ...(res.rows || [])].map(s => s.id) : []);
     const has = list => (list || []).some(v => String(v) === q);
-    return { q, loading: !!(f && !res && !f.error), error: f && f.error || null, res: res || null, ids, rows: res ? res.sheets || [] : [], sets: res ? res.sets || [] : [],
+    return { q, loading: !res && !f?.error, error: f && f.error || null, res: res || null, ids, rows: res ? res.sheets || [] : [], sets: res ? res.sets || [] : [],
       test: r => ids.has(r.id || r.sheetId) || has(r.orders) || has(r.listings) };
   }
   /** Current's records, with the sheets the search found and those moved back that its list does not hold. */

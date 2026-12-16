@@ -137,6 +137,28 @@ const sets = () => F.list('Charm_Nest_Sets').map(x => Object.assign({ setId: x.i
     ok('G · the minute pass puts both lifted pieces of O1 on ONE sheet', threw === null && g1.length === 1 && g2.length === 1 && g1[0].id === g2[0].id, { threw, res2, g1: g1.map(x => x.id), g2: g2.map(x => x.id) });
     ok('G · neither is listed as lifted any more', [pid(O1, 1), pid(O1, 2)].every(x => !(F.doc('Charm_Pool/' + x) || {}).gatheredAt)); }
 
+  // RGCLEAR uses the same persistent recovery path. It must not lift a
+  // shipped piece, touch the GF partner, or run before the source cut.
+  seed();
+  {
+    const rid='4260000001', k=pid(rid,5), keep=pid(Y,8), source='rg-clear', key='Charm_Nest_Sheets/'+source;
+    const rg={id:source,metal:'rose',runId:R,page:1,layoutRev:3,contentRev:5,draft:true,status:'complete',releaseFull:true,
+      poolIds:[k,keep],orders:[rid,Y],charms:[charm(k,rid),charm(keep,Y)],placements:[pose(k),pose(keep)]};
+    F.seed(key,{...rg,shippedOut:{[k]:{at:T0}}});
+    F.seed('Charm_Pool/'+k,{poolId:k,orderId:rid,runId:R,state:'nested',material:'rose',sku:'HEART_3750',sheetId:source,areaPt2:300,widthPt:20,heightPt:20});
+    const ask={op:'cloudTakeOff',kind:'gather',ids:[k],greenWait:source,orderId:rid,sheetId:source,layoutBase:3,contentBase:5,who:'Cloud',at:T0};
+    const {c}=await ctx();
+    const denied=await c.call(ask,'rg-shipped');
+    ok('RG · shipped history stays',denied.status===409 && F.doc(key).poolIds.includes(k),denied);
+    F.seed(key,rg);
+    const moved=await c.call(ask,'rg-clear');
+    ok('RG · only that order moved', moved.removed?.length===1 && F.doc(key).poolIds.join()===keep && F.doc('Charm_Pool/'+k).greenWait===source,moved);
+    await PlaceUnit.placeAll({...c,gatherOnly:true});
+    ok('RG · no early placement',!sheetsListing(k).length);
+    F.seed(key,{...F.doc(key),roseCutAt:T0});
+    await PlaceUnit.placeAll({...c,gatherOnly:true});
+    ok('RG · placement resumes once, after the line',sheetsListing(k).length===1 && !F.doc('Charm_Pool/'+k).greenWait && !F.doc(key).poolIds.includes(k),F.doc('Charm_Pool/'+k));
+  }
   ok('rule · Etsy was never called', F.etsy.calls === 0);
   log0(failed ? `${failed} FAILED` : 'all passed');
   process.exit(failed ? 1 : 0);

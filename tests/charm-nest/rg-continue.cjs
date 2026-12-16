@@ -20,7 +20,7 @@ assert(a > 0 && b > a && code.slice(a, b).includes('function attachPool(') && co
 const SLICE = code.slice(a, b);
 
 function world(o = {}) {
-  const c = vm.createContext({ console, log: [], OPTS: o }); require('./_poolMake.cjs')(c);   // (PMAKE: attachPool reads poolPut's answer through the piece maker, charm-nest-pool-make.js poolAnswer)
+  const c = vm.createContext({ console, log: [], OPTS: o, Place:require('../../charm-nest-place.js') }); require('./_poolMake.cjs')(c);   // (PMAKE: attachPool reads poolPut's answer through the piece maker, charm-nest-pool-make.js poolAnswer)
   vm.runInContext(`
 const S = { sheets: { gold: { pages: [] }, silver: { pages: [] }, rose: { pages: [] }, gold14k: { pages: [] } }, settings: { nospread: 'off' } };
 const B = { run: { runId: 'r', step: 'pool' }, pool: { rows: new Map() } };
@@ -39,6 +39,8 @@ const closed = p => !!p.roseCutAt || !!p.recalled || !!p.releaseFull || !!p.lase
 const window = { LiveNest: { intakePage: (m) => pagesOf(m).at(-1) || addPage(m), closed, orderHome: () => null, lineFits: () => true, pairFits: () => true }, CN: { showPage() {} },
   PartialNest: { mode: m => (OPTS.mode && OPTS.mode[m]) || 'auto' }, Gate };
 const LiveNest = window.LiveNest;
+window.CharmNestPlace=Place;window.Pool={greenPage:(...a)=>greenPage(...a)};O.FAST_MATERIALS=new Set(['gold','silver']);
+${code.slice(code.indexOf('let placeRulesMade = null;'),code.indexOf('/* ═══ 20 · Pool'))}
 const P = {}, MM = 25.4 / 72, Master = {}, PoolPieces = null;
 const { poolAnswer } = CharmNestPoolMake.create({ window, get S() { return S; }, get B() { return B; }, get O() { return O; }, get P() { return P; }, get MM() { return MM; }, get Master() { return Master; }, get PoolPieces() { return PoolPieces; }, charmOf: id => charmOf(id), cancelled: rid => window.Cancelled?.has?.(rid) });
 ${SLICE}
@@ -79,7 +81,7 @@ this.api = { S, B, rows, attachPool, greenFits, greenResume, greenHeld, greenPag
     w.place(rA1);
     const L1 = A.pagesOf(metal)[0];
     w.place(rB1);
-    ok('rose: an order the open layout refuses goes on a new draft at once, never waiting', A.pagesOf(metal).length === 2 && rB1.state !== 'waiting' && A.pagesOf(metal)[1].charms.some(ch => ch.order === 'B1'), JSON.stringify(rB1.reason));
+    ok('RGSETS: two GF and two SS drafts without distinct sets can share the open RG layout', A.pagesOf(metal).length === 1 && rB1.state !== 'waiting' && L1.charms.some(ch => ch.order==='B1'));
     w.place(rA3);
     ok('rose: the open layout still takes the orders that fit it', L1.charms.some(ch => ch.order === 'A3'));
   }
@@ -139,15 +141,19 @@ this.api = { S, B, rows, attachPool, greenFits, greenResume, greenHeld, greenPag
     w.page('gold', ['A1']); w.page('silver', ['A1']);
     w.page('gold', ['B1'], 'set-2'); w.page('silver', ['B1'], 'set-2');
     const rA = w.line('A1'), rB = w.line('B1'); w.place(rA); w.place(rB);
-    ok('an order whose GF / SS sheets are in a formed set does not wait for another set\'s layout', rB.state !== 'waiting' && A.pagesOf('rose').length === 2, rB.reason);
+    ok('a different closed set must wait for the RG link cut',rB.state==='waiting' && A.pagesOf('rose').length===1,rB.reason);
   }
   {
     const w = world({ mode: { rose: 'new' } }), { A } = w;
     w.page('gold', ['A1']); w.page('silver', ['A1']); w.page('gold', ['B1']); w.page('silver', ['B1']);
     const rA = w.line('A1'), rB = w.line('B1'); w.place(rA); w.place(rB);
-    // (NOWAIT, Paul 14 Nov 2026: a Rose Gold order never waits for the open layout)
+    // RGSETS allows links to other drafts. Force a real boundary before
+    // checking that the fresh-plate option is honored.
+    ok('no second RG for unassigned drafts',A.pagesOf('rose').length===1);
+    await w.cut(A.pagesOf('rose')[0]);
+    const rC = w.line('C1'); w.place(rC);
     const pg = A.pagesOf('rose')[1];
-    ok('with Options set to a new sheet the order goes on a new sheet at once', rB.state !== 'waiting' && !!pg);
+    ok('with Options set to a new sheet the order goes on a new sheet at once', rC.state !== 'waiting' && !!pg);
     ok('and that layout is the brand-new sheet Paul set (no leftover is taken by itself)', pg && pg.charms.length === 1 && !pg.roseStock && !pg._partialId);
   }
 

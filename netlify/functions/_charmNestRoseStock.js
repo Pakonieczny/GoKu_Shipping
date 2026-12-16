@@ -132,6 +132,16 @@ module.exports=function({db,col,FV,Readiness,decisionsOfRun,productionReadiness,
     // Resume a reservation after browser recovery before assigning another sheet.
     const held=await stocks().where('owner','==',b.sheetId).limit(1).get();
     let stockId=held.docs[0]?.id||b.stockId;
+    // An existing verified layout cannot move to make room. Only a free
+    // plate that contains every piece in its saved position is suitable.
+    const recovery=b.recover, fitsLayout=s=>{
+      if(!recovery)return true;
+      if(!s.profileJson)return !s.revision;
+      const prior=parse(s.profileJson);Rose.validate(prior,b.wPt,b.hPt);
+      return recovery.boxes.every(([x,y,r,t])=>!Rose.intersects(prior,x,y,r-x,t-y,.2/Rose.MM));
+    };
+    if(recovery&&(metal!=='rose'||b.swap||b.exact||b.stockId||b.nesting||!Array.isArray(recovery.boxes)||!recovery.boxes.length||
+      recovery.boxes.some(a=>!Array.isArray(a)||a.length!==4||!a.every(Number.isFinite)||a[0]>=a[2]||a[1]>=a[3])))throw new Error('Invalid layout recovery');
     /* LEFTOVERNOROOM (Paul, 27 Nov 2026, RG Draft 1 of Nov 26: "Preview unavailable", 0 of its 22 pieces placed): the draft opened on the newest cut's leftover (RGLINK, the nest's hint)
        took it with no look at its room, a strip about 16 pt wide that holds no piece, and stood there for good. A leftover only NAMED (no exact choice, not held by this sheet) is taken
        when the room check takes it and this sheet has not found it without room before (b.skip, the sheet's greenNoRoom); else the automatic choice below, as with no name given. */
@@ -150,7 +160,7 @@ module.exports=function({db,col,FV,Readiness,decisionsOfRun,productionReadiness,
     //  then any other sheet on the list oldest first as before, and a brand-new sheet only when none fits. Every metal with a green line. A chosen sheet (stockId, exact) and fresh are as they were)
     if(!stockId&&!b.fresh){const available=(await roseList({metal})).stocks,room=fitCheck(b.fit),left=s=>+s.revision>0||!!s.profileJson,cutAt=s=>+s.lastCutAt||0;
       const order=available.filter(left).sort((x,y)=>cutAt(y)-cutAt(x)).concat(available.filter(s=>!left(s)));
-      stockId=order.find(s=>Math.abs(s.wPt-b.wPt)<.01&&Math.abs(s.hPt-b.hPt)<.01&&room(s)&&!skip.has(String(s.id)))?.id;}
+      stockId=order.find(s=>Math.abs(s.wPt-b.wPt)<.01&&Math.abs(s.hPt-b.hPt)<.01&&room(s)&&!skip.has(String(s.id))&&fitsLayout(s))?.id;}
     // onlyRemnant (10K and 14K nest on a leftover when one fits, and otherwise claim nothing): no leftover, nothing is created or written
     if(b.onlyRemnant&&!stockId)return {stock:null,protectedJson:null};
     if(stockId&&!id(stockId))throw new Error('Invalid '+metalWord(metal)+' sheet');
@@ -165,6 +175,13 @@ module.exports=function({db,col,FV,Readiness,decisionsOfRun,productionReadiness,
       if(old?.owner&&old.owner!==b.sheetId)throw new Error('This '+metalWord(metal)+' sheet is reserved for another layout');
       if(old&&b.revision!=null&&old.revision!==b.revision)throw new Error('This remnant changed. Reload its history before nesting');
       const sd=await tx.get(sheets().doc(b.sheetId)),own=sd.exists?sd.data():null;
+      if(recovery){
+        if(!own||own.archived||own.roseStockId||own.roseCutAt||own.laserDoneAt||own.roseProtectedJson||own.rosePlanJson||own.rosePlanHash||own.roseRevision||
+           own.roseReseated?.length||!own.verification?.ok||!own.outputs?.ai||own.saving||own.dirty||+own.filesOwed>0||+own.artOwed>0||
+           own.stock?.wPt!==b.wPt||own.stock?.hPt!==b.hPt||(+own.layoutRev||0)!==recovery.layout||fingerprint(own)!==recovery.fingerprint||
+           own.placements.length!==recovery.boxes.length)throw new Error('The layout changed before the plate could be recovered');
+        if((stockId&&!old)||(old&&(!fitsLayout(old)||(!old.available&&old.owner!==b.sheetId))))throw new Error('The plate changed before it could be recovered');
+      }
       // a recorded cut (Paul, 7 Oct: "This sheet is already in use so why can't I choose to use it?"): only a re-seat (an exact claim with swap) may set it aside, and only while the
       // metal is not really cut. Cut Sheet records the cut and draws the green line; the metal is cut for good when the laser marks the sheet (or its set) Completed (laserDoneAt).
       const reseat=b.exact===true&&b.swap===true,wasCut=!!(own&&own.roseCutAt);
@@ -252,6 +269,7 @@ module.exports=function({db,col,FV,Readiness,decisionsOfRun,productionReadiness,
     return db.runTransaction(async tx=>{
       await fenced(tx);
       const ref=stocks().doc(b.stockId),sr=sheets().doc(b.sheetId),d=await tx.get(ref),sd=await tx.get(sr),stock=d.exists&&d.data(),sheet=sd.exists&&sd.data();
+      if(sheet&&(sheet.archived||sheet.laserDoneAt||+sheet.filesOwed>0||+sheet.artOwed>0||(sheet.roseStockId&&sheet.roseStockId!==b.stockId)))throw new Error('The layout or plate changed before planning. Refresh this sheet');
       if(!sheet||!Rose.cuts(sheet.metal)||!sheet.verification?.ok||sheet.saving||sheet.dirty||sheet.roseCutAt||!sheet.outputs?.ai)throw new Error('Save and verify this '+metalWord(sheet&&sheet.metal)+' layout first');
       if(!stock||stock.owner!==b.sheetId||stock.revision!==b.revision)throw new Error('The physical sheet changed. Nest it again');
       if(metalOf(stock)!==sheet.metal)throw new Error('This physical sheet is '+metalWord(metalOf(stock))+', not '+metalWord(sheet.metal));
@@ -317,6 +335,9 @@ module.exports=function({db,col,FV,Readiness,decisionsOfRun,productionReadiness,
       const er=ref.collection('cuts').doc(again?`${b.sheetId}-${(+b.revision||0)+1}`:b.sheetId),ed=await tx.get(er);
       if(ed.exists){if(ed.data().planHash!==b.planHash)throw new Error('This cut was already recorded with a different plan');return {ok:true,cut:ed.data(),stock};}
       if(!stock||stock.owner!==b.sheetId||stock.revision!==b.revision||!sheet||sheet.rosePlanHash!==b.planHash||sheet.roseFingerprint!==fingerprint(sheet)||sheet.roseCutAt)throw new Error('The layout or remnant changed. Refresh before recording a cut');
+      if(sheet.archived||sheet.laserDoneAt||sheet.dirty||sheet.saving||sheet.verification?.ok===false||+sheet.filesOwed>0||+sheet.artOwed>0||sheet.roseStockId!==b.stockId||
+         (b.setBaseId!=null&&(sheet.draft||sheet.setId!==b.setBaseId||sheet.autoCutOff))||
+         (b.linkBase!=null&&(sheet.roseLinkCut?.at!==b.linkBase||sheet.autoCutOff||sheet.leftSet||(sheet.setId&&!sheet.draft))))throw new Error('The layout or green line request changed. Refresh before recording a cut');
       if(!Rose.cuts(sheet.metal)||metalOf(stock)!==sheet.metal)throw new Error('This physical sheet is '+metalWord(metalOf(stock))+', not '+metalWord(sheet.metal));
       const run=sheet.runId?await tx.get(col('Charm_Nest_Runs').doc(sheet.runId)):null,runData=run?.exists?run.data():null;
       // the lines of orders the run is done with are in its line archive (charmNestLibrary: decisionsOfRun)
@@ -352,7 +373,7 @@ module.exports=function({db,col,FV,Readiness,decisionsOfRun,productionReadiness,
       // GC3: the leftover sheet this cut makes (its exact outline, real size, who, when) is saved in THIS transaction: a cut never exists without it.
       // It reads (the stock's previous leftover) before it writes, so it comes before the first write below. Rose Gold, 10K and 14K all end here.
       if(recordRemnant)await recordRemnant(tx,{stock:{...next,id:ref.id},cut,sheet,plan,metal:sheet.metal,device:b.device,via:b.via,summary:taken.groups.length?taken.summary:null});
-      tx.set(er,cut);tx.set(ref,next);tx.update(sr,{roseCutAt:at,roseCutRevision:revision,roseReopened:null,updatedAt:FV.serverTimestamp()});   // (roseReopened: a cut set aside by a change by hand is recorded again: the card's note goes)
+      tx.set(er,cut);tx.set(ref,next);tx.update(sr,{roseCutAt:at,roseCutRevision:revision,...(sheet.metal==="rose"?{autoCutWhy:null,roseLinkCut:null,...(b.linkBase!=null?{roseLinkCutAt:at}:{})}:{}),roseReopened:null,updatedAt:FV.serverTimestamp()});   // (roseReopened: a cut set aside by a change by hand is recorded again: the card's note goes)
       return {ok:true,cut:{...cut,createdAt:null},stock:{...next,updatedAt:null},cutSheet:sheet};
     });
     // every order on the sheet gets the cut on its timeline (charmNestLibrary's stamp never throws); the revision is its id
@@ -443,6 +464,7 @@ module.exports=function({db,col,FV,Readiness,decisionsOfRun,productionReadiness,
       const sr=sheets().doc(b.sheetId),sd=await tx.get(sr);
       if(!sd.exists)return {ok:true,changed:false,missing:true};
       const sheet=sd.data(),name=String((sheetLabel&&sheetLabel(sheet))||sheet.fileBase||'This sheet').slice(0,80);
+      if(b.planBase!=null&&(sheet.rosePlanHash!==b.planBase||sheet.roseCutAt||sheet.roseProtectedJson))throw new Error('The contour changed. Keep the newer line');
       // (IPL2, Paul 9 Nov 2026: "Unless the sheet has been laser cut, the update must be allowed to proceed": a charm REPLACED by an updated SKU or an updated charm from the repository (b.replace) sets
       //  aside a Rose Gold sheet's green line too; a change by hand on Rose Gold stays refused, as before)
       if(!REOPEN_METALS.has(sheet.metal)&&!(b.replace===true&&sheet.metal==='rose'))throw new Error('Only a 10K or 14K Gold sheet changes after its green line');

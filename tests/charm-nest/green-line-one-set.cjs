@@ -1,20 +1,7 @@
-// Paul, 26 Oct 2026, the live Set 1 ("Set-1 · 2026-10-26": GF Sheet 1 and 2 full, RG Sheet 1 and 2 partial, SS Sheet 1 full): "How am I supposed to have two partial rose gold sheets here???
-// Why are there two full GF sheets when I gave you the rules for that?"
-// The causes, each reproduced here with the page's REAL code (the intake, the overflow, the set assembly, the checker), and what the code does now:
-//   1  PAIR · the intake sent each piece to the earliest open sheet of its metal: SS Sheet 1, filling its gaps, took the SS piece of order 4200987085 whose GF piece was on GF Sheet 2. A GF / SS sheet now
-//      takes a piece of an order only when the order's other GF / SS pieces are on its ONE partner of the other metal (or it has none yet): LiveNest.pairFits, in intakePage, attachPool, the overflow
-//      (with the pieces still waiting on the other metal's sheets following, LiveNest.follow) and greenFits (two draft partners only when they are each other's pair).
-//   2  ONE SET · a Rose Gold / 10K / 14K sheet never ties two GF / SS units together, cut or uncut: an RG sheet filled before the intake rule, with orders of GF Sheet 1 and GF Sheet 2, chained GF Sheet 2
-//      into Set 1 once it was ticked or cut. It belongs to ONE set (its partners' earliest-formed set); its orders with the others are a known split, said plainly, never a violation, a hold or a pull.
-//      A set that already holds the surplus unit is corrected by the assembly itself: the unit leaves with its own green-line sheet (Decision 1's trim).
-//   3  UNPAIR · the five-sheet state as it is live (order 4200987085 ties GF Sheet 2 to SS Sheet 1 DIRECTLY, a GF + SS order): the assembly moves that order's SS piece off SS Sheet 1 to SS Sheet 2
-//      (the sheet window's own move, SheetWin.holdKit.move), then the trim takes GF Sheet 2 out WITH the cut RG Sheet 2 ("the cut RG2 must leave Set 1 together with GF2": its cut, stock and remnant
-//      stay recorded, only its set changes; only a sheet the laser cut, an approved set and a committed set never move). Set 1 = GF Sheet 1 + SS Sheet 1, RG Sheet 1 the partner to add, then
-//      GF 1 + SS 1 + RG 1 once its cut is accepted; GF Sheet 2 and RG Sheet 2 wait outside for SS Sheet 2 and form Set 2 with it. Never two RG sheets in Set 1.
-//   4  AUTOCUT · the automatic Cut Sheet put RG Sheet 1 in the set first, the server refused the cut (an order waited for its own design), the include stayed: the include is undone on a refusal (the
-//      sheet waits outside, its card says why in the server's words) and it is cut and joins once the server accepts.
-//   5  RED LINE · a green-line sheet whose back engraving is open is what the set's Approve waits for: one plain waiting line, never "breaks your rules" with Rebuild.
-//   node tests/charm-nest/green-line-one-set.cjs
+// October five-sheet incident replay under the later PAIR2, MINFLOOR,
+// NOAUTOTRIM and NOSETPULL rules. A manual plan may be offered, but
+// neither a larger set nor an interrupted cut permits automatic removal.
+// node tests/charm-nest/green-line-one-set.cjs
 'use strict';
 process.env.SETSIM_QUIET = '1';
 const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm'), path = require('node:path');
@@ -30,8 +17,10 @@ const A = '4202194362', B = '4200987085', C = '4200871209';    // the three orde
 /** the page's own intake (LiveNest.intakePage, closed, the gap fill's topupRoom / topupTakes) in setsim's page world, greenFits sliced in */
 function intakeWorld() {
   const sim = new Sim({ root }), ctx = sim.ctx;
-  const a = code.indexOf('  const lineCuts = m =>'), b = code.indexOf('    return true;\n  }', code.indexOf('  function greenFits(', a)) + '    return true;\n  }'.length;
-  vm.runInContext(code.slice(a, b) + '\nthis.greenFits = greenFits; this.partnerSheets = partnerSheets;', ctx);
+  require('./_place.cjs')(ctx);
+  vm.runInContext(code.slice(code.indexOf('let placeRulesMade = null;'),code.indexOf('/* ═══ 20 · Pool')),ctx);
+  ctx.window.LiveNest={closed:ctx.closed}; const rules=ctx.placeRules();
+  ctx.greenFits = rules.greenFits; ctx.partnerSheets = rules.partnerSheets;
   const pc = (id, metal) => ({ id, poolId: id, order: id.split('_')[0], metal, areaPt2: 300, widthPt: 20, heightPt: 20, index: 0 });
   const place = (p, c) => { p.charms.push(c); p.placements.push({ id: c.id, cxPt: 10, cyPt: 10, angle: 0 }); return c; };
   const run = { runId: 'run-1' };
@@ -53,7 +42,7 @@ function intakeWorld() {
     ok('SS 1 is filling its gaps and has room: the earliest open SS sheet', ctx.topupRoom(ss1) > 0 && ctx.closed(ss1) === false);
     const onGF = intake('gold', B, 1), onSS = intake('silver', B, 2);
     ok('order B: its GF piece goes to GF 2 (GF 1 is closed)', onGF === gf2);
-    ok('and its SS piece to SS 2, the sheet that pairs with GF 2, not to SS 1 (paired with GF 1): one GF sheet and one SS sheet share an order', onSS === ss2, 'SS page ' + onSS.page);
+    ok('PAIR2: SS 1 has room and can pair with two GF sheets', onSS === ss1);
     ok('a single-metal order still goes to the earliest open sheet with room (SS 1 filling its gaps)', intake('silver', '4500001', 1) === ss1);
     // the "will go to" side: GF 1 filling its gaps while its partner SS 1 is closed: an order whose SS line is still to come does not go on GF 1 (its SS piece could not go to SS 1)
     const w2 = intakeWorld(), g1 = w2.G.addPage(), s1 = w2.S.addPage(); for (let i = 0; i < 20; i++) { w2.place(g1, w2.pc(`51000${i}_1_1`, 'gold')); w2.place(s1, w2.pc(`52000${i}_1_1`, 'silver')); }
@@ -115,24 +104,19 @@ function intakeWorld() {
     return s;
   };
   {
-    // 2a · the set has formed already with all five (RG 1 and RG 2 ticked, uncut): the next look corrects it by itself
+    // 2a. All five sheets already belong to the same formed set.
     const w = world(); recStub(w, { refuse: 'its production checks are not done' }); const s = chain(w); s.rg1.solidPick = true; s.rg2.solidPick = true;
     formAll(w, [s.gf1, s.ss1, s.gf2, s.rg1, s.rg2]); s.rg1.autoMatched = 'set-live';
     const before = I.check(w.input().sets, w.input().sheets, { skipExempt: true });
-    ok('the checker now calls the five-sheet set bigger than the minimum: GF 2 and its RG 2 are not needed', before.violations.some(v => v.rule === 'surplus' && v.unit.includes('GF2') && v.unit.includes('RG2') && !v.unit.includes('RG1')), I.explain(before).join(' | '));
+    ok('the minimum is a floor, never an instruction to trim', !before.violations.some(v=>v.rule==='surplus'),I.explain(before).join(' | '));
+    const members = () => w.members(w.sets()[0]).map(p=>p.sheetId).sort().join();
     await w.assemble(); await settle(w);
-    const set1 = w.sets()[0], m = w.members(set1).map(p => p.sheetId).sort();
-    ok('Set 1 = GF 1 + SS 1 (+ RG 1 once its cut is accepted): GF 2 and RG 2 left it by themselves', ['GF1', 'SS1'].every(x => m.includes(x)) && !m.includes('GF2') && !m.includes('RG2'), w.word());
-    ok('RG 1 is not left in the set uncut: its automatic cut was refused, so it waits outside, and its card says why', !w.inSet(s.rg1) && /production checks are not done/.test(s.rg1.autoCutWait || ''), (s.rg1.autoCutWait || '') + ' ' + w.word());
-    ok('GF 2 waits for an SS sheet of its own; RG 2 waits for GF 2\'s set', !w.inSet(s.gf2) && !w.inSet(s.rg2) && /in no set yet/.test(s.rg2.cardinalHold || ''), s.rg2.cardinalHold);
-    const after = w.selfCheck();
-    ok('the checker reports no violation for the RG split', after.ok, (after.lines || []).join(' | '));
-    ok('the split is said in a plain line: RG 1 belongs to Set 1, order 300 with GF 2 ships in two parts', (after.splits || []).some(x => x.sheet === 'RG1' && x.orders.includes('300') && /ships in two parts/.test(x.message)), JSON.stringify(after.splits));
-    ok('Set 1 waits for RG 1 as the partner still to come (R10: Approve grey), never for GF 2', after.partners.some(p => p.sheet === 'RG1' && p.set === set1.setId) && !after.partners.some(p => p.sheet === 'GF2'));
-    // the server accepts the cut now: RG 1 is cut and joins Set 1
-    w.refuse = null; s.rg1.jobId = 'j2'; vm.runInContext('Gate.autoCut(B.run)', w.c); await settle(w);
-    ok('once the server accepts the cut, RG 1 is cut and in Set 1, with GF 1 and SS 1', w.inSet(s.rg1) && s.rg1.setId === set1.setId && !!s.rg1.roseCutAt, w.word());
-    ok('and GF 2 is still not pulled in by it', !w.inSet(s.gf2), w.word());
+    ok('all five sheets retain their original set', members()==='GF1,GF2,RG1,RG2,SS1' && w.sets().length===1,w.word());
+    ok('the two uncut sheets wait for consolidation', !s.rg1.roseCutAt && !s.rg2.roseCutAt && /2 Rose Gold sheets/.test(s.rg1.autoCutWait||''),s.rg1.autoCutWait);
+    const after=w.selfCheck();
+    ok('the checker keeps the green line wait visible',after.ok && after.lines.some(x=>/waiting for the green line cut/.test(x)), (after.lines||[]).join(' | '));
+    w.refuse=null; s.rg1.jobId='j2'; await w.assemble(); await settle(w);
+    ok('a retry cannot auto-trim or cut the two partials',members()==='GF1,GF2,RG1,RG2,SS1' && !w.calls.length, w.word());
   }
   {
     // 2b · the set has not formed yet: the same sheets form Set 1 = GF 1 + SS 1, RG 1 joins it by its automatic cut, GF 2 and RG 2 wait
@@ -140,7 +124,7 @@ function intakeWorld() {
     await w.assemble(); await settle(w);
     const set1 = w.sets()[0];
     ok('Set 1 = GF 1 + SS 1 + RG 1 (cut automatically): the earliest set of RG 1\'s partners', set1 && ['GF1', 'SS1', 'RG1'].every(id => w.members(set1).some(p => p.sheetId === id)) && !!s.rg1.roseCutAt, w.word());
-    ok('GF 2 is not in Set 1 (RG 1 ties nothing): it waits for an SS sheet of its own', !w.inSet(s.gf2) && /needs a completed SS sheet/.test(s.gf2.setWait || ''), s.gf2.setWait);
+    ok('GF 2 is not in Set 1 (RG 1 ties nothing): it waits for an SS sheet of its own', !w.inSet(s.gf2) && /[Ww]aits for a completed SS sheet/.test(s.gf2.setWait || ''), s.gf2.setWait);
     ok('RG 2 is not cut and not in a set: its one partner GF 2 is in none', !w.inSet(s.rg2) && !s.rg2.roseCutAt && !w.calls.includes('RG2'));
     const r = w.selfCheck(); ok('the checker accepts it, the split said plainly', r.ok && (r.splits || []).some(x => x.sheet === 'RG1'), (r.lines || []).join(' | '));
     // a second SS sheet comes: GF 2 forms Set 2 with it, and RG 2 belongs there (never to Set 1)
@@ -184,30 +168,22 @@ function intakeWorld() {
     };
     vm.runInContext('window.SheetWin = { holdKit: { busy: () => false, move: (k, t, who, o) => __move(k, t, who, o) } }; var SheetWin = window.SheetWin;', w.c);
     await w.assemble(); await settle(w, 60);
-    ok('the assembly moved order B\'s SS piece from SS 1 to SS 2 by itself, with the sheet window\'s move (automatic, nothing cut or approved in the way)', moves.length === 1 && moves[0].rid === B && moves[0].from === 'SS1' && moves[0].to === 'SS2' && moves[0].guard === '' && /automatic/.test(moves[0].who), JSON.stringify(moves));
-    const m = w.members(set).map(p => p.sheetId).sort();
-    ok('then the trim took GF 2 out WITH the cut RG 2: Set 1 = GF 1 + SS 1', m.join() === 'GF1,SS1', w.word());
-    ok('RG 2\'s cut is not undone: only its set changed', !w.inSet(rg2) && rg2.roseCutAt === CUT2 && !w.calls.includes('RG2'), w.word());
-    ok('RG 1, uncut, is not left in the set: its automatic cut was refused (order 4199104309 waits for its own design) and its card says so', !w.inSet(rg1) && /order 4199104309: waiting for its own design/.test(rg1.autoCutWait || ''), rg1.autoCutWait);
-    ok('GF 2 waits with SS 2 until SS 2 is full (they share order B now)', !w.inSet(gf2) && /not full yet/.test(gf2.cardinalHold || ''), gf2.cardinalHold);
-    ok('RG 2 waits with GF 2 for their set, never for Set 1', !w.inSet(rg2) && /shared with GF \w+ 2, which is in no set yet: it joins their set once it forms/.test(rg2.cardinalHold || '') && rg2.cardinalHome !== set.setId && !rg2.cardinalPull, JSON.stringify({ hold: rg2.cardinalHold, home: rg2.cardinalHome, pull: rg2.cardinalPull }));
-    const r = w.selfCheck();
-    ok('the checker: no violation (a cut green-line sheet outside every set is none); Set 1 waits for RG 1 (its partner still to come), Approve grey meanwhile', r.ok && r.partners.some(p => p.sheet === 'RG1' && p.set === set.setId) && !r.partners.some(p => p.sheet === 'RG2' || p.sheet === 'GF2') && r.sets.find(x => x.id === set.setId).canApprove === false, (r.lines || []).join(' | '));
-    ok('the move is done once: a later look plans nothing', vm.runInContext('Gate.unpairPlan(B.run)', w.c).length === 0);
+    // A plan can be offered to the operator. Assembly must not invoke it.
+    const intact = () => w.members(set).map(p=>p.sheetId).sort().join() === 'GF1,GF2,RG1,RG2,SS1';
+    const originalPair = () => ss1.charms.some(c=>c.order === B) && !ss2.charms.some(c=>c.order === B);
+    ok('an available unpair plan never moves order B automatically', !moves.length && originalPair(), JSON.stringify(moves));
+    ok('no sheet leaves the formed set', intact() && !w.inSet(ss2), w.word());
+    ok('the cut stays with RG 2 in its original set', rg2.roseCutAt === CUT2 && rg2.setId === set.setId);
+    ok('a second partial waits with a reason', !rg1.roseCutAt && /two partial Rose Gold/.test(rg1.autoCutWait||''), rg1.autoCutWait);
+    ok('the original pair remains available for manual review', vm.runInContext('Gate.unpairPlan(B.run)',w.c).length === 1);
     await w.assemble(); await settle(w);
-    ok('a later look does not pull RG 2 back into Set 1', !w.inSet(rg2) && w.members(set).map(p => p.sheetId).sort().join() === 'GF1,SS1', w.word());
-    // the server accepts RG 1's cut: it joins Set 1, the one RG sheet there
+    ok('a repeat pass preserves the group and the pair', intact() && !moves.length && originalPair(), w.word());
     w.refuse = null; rg1.jobId = 'j2'; vm.runInContext('Gate.autoCut(B.run)', w.c); await settle(w);
-    ok('once RG 1\'s cut is accepted: Set 1 = GF 1 + SS 1 + RG 1', w.members(set).map(p => p.sheetId).sort().join() === 'GF1,RG1,SS1' && !!rg1.roseCutAt, w.word());
-    ok('never two RG sheets in Set 1', rgsIn1().join() === 'RG1', rgsIn1().join());
-    ok('GF 2 and RG 2 still wait outside', !w.inSet(gf2) && !w.inSet(rg2), w.word());
-    // SS 2 is full: GF 2 + SS 2 form Set 2, and the cut RG 2 joins it (R12: a cut sheet in NO set may join one)
+    ok('a willing server cannot bypass the second partial rule', !rg1.roseCutAt && !w.calls.includes('RG1') && intact(),w.word());
     w.full(ss2); await w.assemble(); await settle(w);
-    const set2 = w.sets().find(x => x.setId !== set.setId);
-    ok('GF 2 + SS 2 form Set 2 and RG 2 joins it', set2 && w.members(set2).map(p => p.sheetId).sort().join() === 'GF2,RG2,SS2', w.word());
-    ok('its cut is the one recorded before (never cut again)', rg2.roseCutAt === CUT2 && !w.calls.includes('RG2'));
-    ok('Set 1 is untouched, and still never two RG sheets in it', w.members(set).map(p => p.sheetId).sort().join() === 'GF1,RG1,SS1' && rgsIn1().join() === 'RG1', w.word());
-    const r2 = w.selfCheck(); ok('the checker accepts both sets', r2.ok, (r2.lines || []).join(' | '));
+    ok('a new full SS sheet does not take GF 2 or its cut RG partner', intact() && originalPair() && !moves.length,w.word());
+    ok('no repeat cut or reassignment', rg2.roseCutAt===CUT2 && !w.calls.includes('RG2') && rgsIn1().length===2);
+    const r2 = w.selfCheck(); ok('no surplus violation', r2.ok && !r2.violations.some(v=>v.rule==='surplus'), (r2.lines||[]).join(' | '));
     // never a set approved for laser cutting, committed, or a sheet that is cut
     const w2 = world(); const g1 = w2.full(w2.page('gold', base)), s1 = w2.full(w2.page('silver', base)), g2 = w2.full(w2.page('gold', base)), s2 = w2.page('silver', Object.assign({ density: .3 }, base));
     w2.put(g1, `${A}_1_1`); w2.put(s1, `${A}_2_1`, `${B}_2_1`); w2.put(g2, `${B}_1_1`); w2.put(s2, '8300_1_1'); vm.runInContext('var pagesOf = m => pages.filter(p => p.metal === m);', w2.c);
@@ -217,16 +193,16 @@ function intakeWorld() {
     st2.committedAt = 5; st2.status = 'complete'; ok('a committed set is never repaired', vm.runInContext('Gate.unpairPlan(B.run)', w2.c).length === 0);
   }
 
-  /* ═══ 4 · AUTOCUT: the include is undone when the server refuses the cut ═════════════════════════════════════════════════════════════════════════ */
+  // 4. A refused automatic cut retains membership and retries only on change.
   {
     const w = world(); recStub(w, { refuse: 'order 4199104309: waiting for its own design' });
     const gf = w.full(w.page('gold', base)), ss = w.full(w.page('silver', base)), rg = w.page('rose', Object.assign({ density: .3 }, base));
     w.put(gf, '7001_1_1', '7002_1_1'); w.put(ss, '7001_2_1'); w.put(rg, '7002_2_1');
     await w.assemble(); await settle(w);
-    ok('the press was tried, the server refused: the RG sheet was put in, then taken out again', w.calls.includes('RG1') && !w.inSet(rg) && !rg.roseCutAt, w.word());
-    ok('its card says why, in the server\'s words', /^Its green line is cut automatically, and it joins Set-1, once it is ready: order 4199104309: waiting for its own design$/.test(rg.autoCutWait || ''), rg.autoCutWait);
-    ok('its tick is not left behind (it would come back uncut)', rg.solidPick !== true);
-    const r = w.selfCheck(); ok('the set names it as the partner still to come (R10), no violation', r.ok && r.partners.some(p => p.sheet === 'RG1'), (r.lines || []).join(' | '));
+    ok('a refused cut stays in its set and uncut', w.calls.includes('RG1') && w.inSet(rg) && !rg.roseCutAt, w.word());
+    ok('its card names the set and the server refusal', /In Set-1.*order 4199104309: waiting for its own design/.test(rg.autoCutWait || ''), rg.autoCutWait);
+    ok('the original include is retained', rg.solidPick === true);
+    const r = w.selfCheck(); ok('the refusal is a visible wait, not a missing partner', r.ok && r.lines.some(x=> /waiting for the green line cut.*4199104309/.test(x)), (r.lines || []).join(' | '));
     const n = w.calls.length; await w.assemble(); await settle(w); ok('nothing changed: it is not tried again at every look', w.calls.length === n);
     w.refuse = null; rg.jobId = 'j2'; await w.assemble(); await settle(w);
     ok('something changed and the server accepts: cut and in its set', w.inSet(rg) && !!rg.roseCutAt && !rg.autoCutWait, w.word());
@@ -245,5 +221,5 @@ function intakeWorld() {
     ok('the Approve gate is grey with that line', gate.applies && !gate.ok && /Waiting for the back engraving approval of RG Sheet 1/.test(gate.line) && !gate.breaks, JSON.stringify(gate));
     ok('a remedy that is only a back engraving to approve never draws a Rebuild button', !/data-rebuild-set/.test(SRp.lineHtml({ setId: 's1', setBreaks: { line: 'x', rules: [], remedy: { kind: 'backs', say: 'Approve the back engraving of RG Sheet 1 (Engraving tab).' } } })));
   }
-  console.log('PASS: green-line one set: one GF + one SS sheet share an order at the intake, the overflow and greenFits; a green-line sheet ties no two units and belongs to one set (a set holding a surplus unit is corrected by itself); the live five-sheet set is repaired (order B\'s SS piece moved, GF 2 out with the cut RG 2, which join Set 2 with SS 2; RG 1 joins Set 1 once cut, never two RG sheets in it); an automatic cut refused undoes its include; an open back engraving is a wait, never a red line');
+  console.log('PASS: green-line intake, partner sets, manual unpair, preserved membership, automatic retry and engraving waits');
 })().catch(e => { console.error(e); process.exit(1); });

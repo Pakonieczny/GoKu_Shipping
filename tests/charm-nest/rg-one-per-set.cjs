@@ -15,9 +15,8 @@ const settle = async (n = 60) => { for (let i = 0; i < n; i++) await new Promise
 (async () => {
   /* ── 1 · the intake ── */
   {
-    const a = code.indexOf('  const lineCuts = m =>'), b = code.indexOf('    return true;\n  }', code.indexOf('  function greenFits(', a)) + '    return true;\n  }'.length;
-    assert(a > 0 && b > a, 'greenFits found');
-    const c = vm.createContext({ pages: [] }); vm.runInContext('const allSheets = () => pages;\n' + code.slice(a, b) + '\nthis.greenFits = greenFits;', c);
+    const c = { pages: [] };
+    c.greenFits = require('../../charm-nest-place.js').create({sheets:()=>c.pages,pagesOf:m=>c.pages.filter(p=>p.metal===m)}).greenFits;
     const pg = (metal, page, orders) => ({ metal, page, runId: 'r', setId: null, draft: true, charms: orders.map(o => ({ order: o })) });
     const gf1 = pg('gold', 1, ['100', '4216261140']), ss1 = pg('silver', 1, ['200', '4217138816']), rg1 = pg('rose', 1, ['4216261140']);
     c.pages.push(gf1, ss1, rg1);
@@ -25,7 +24,8 @@ const settle = async (n = 60) => { for (let i = 0; i < n; i++) await new Promise
     const gf2 = pg('gold', 2, ['300', '400']), ss2 = pg('silver', 2, ['500']), ss3 = pg('silver', 3, ['400']), rg2 = pg('rose', 2, ['300']);
     c.pages.push(gf2, ss2, ss3, rg2);
     ok('a GF draft paired with another SS sheet is still refused (it could end in another set)', !c.greenFits(rg2, '500', { runId: 'r' }));
-    const c2 = vm.createContext({ pages: [] }); vm.runInContext('const allSheets = () => pages;\n' + code.slice(a, b) + '\nthis.greenFits = greenFits;', c2);
+    const c2 = { pages: [] };
+    c2.greenFits = require('../../charm-nest-place.js').create({sheets:()=>c2.pages,pagesOf:m=>c2.pages.filter(p=>p.metal===m)}).greenFits;
     const g = pg('gold', 1, ['10']), s1 = pg('silver', 1, ['20']), s2 = pg('silver', 2, ['30']), r = pg('rose', 1, ['10']);
     c2.pages.push(g, s1, s2, r);
     ok('GF 1 with SS 2 (SS 1 is ahead of it): refused', !c2.greenFits(r, '30', { runId: 'r' }));

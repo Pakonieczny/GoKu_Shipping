@@ -10,9 +10,8 @@ const ok = (name, cond, detail) => { assert(cond, name + (detail ? ' :: ' + deta
 (async () => {
   /* ── 1 · the intake rule (greenFits, the page's own code) ── */
   {
-    const a = code.indexOf('  const lineCuts = m =>'), b = code.indexOf('    return true;\n  }', code.indexOf('  function greenFits(', a)) + '    return true;\n  }'.length;
-    assert(a > 0 && b > a, 'greenFits found');
-    const c = vm.createContext({ pages: [] }); vm.runInContext('const allSheets = () => pages;\n' + code.slice(a, b) + '\nthis.greenFits = greenFits;', c);
+    const c = { pages: [] };
+    c.greenFits = require('../../charm-nest-place.js').create({sheets:()=>c.pages,pagesOf:m=>c.pages.filter(p=>p.metal===m)}).greenFits;
     const pg = (metal, setId, orders) => ({ metal, runId: 'r', setId: setId || null, draft: !setId, charms: orders.map(o => ({ order: o })) });
     const gf1 = pg('gold', 'set-1', ['1', '2']), ss1 = pg('silver', 'set-1', ['3']), gf2 = pg('gold', null, ['4']), ss2 = pg('silver', 'set-2', ['5']), rg = pg('rose', null, ['1']);
     c.pages.push(gf1, ss1, gf2, ss2, rg);
@@ -53,7 +52,8 @@ const ok = (name, cond, detail) => { assert(cond, name + (detail ? ' :: ' + deta
     // (NOAUTOTRIM, Paul 14 Nov 2026: spare sheets leave a set "only manually, not automatically")
     ok('the spare unit stays in Set 1 until a person takes it out', w.inSet(gf1) && gf1.setId === set1.setId, w.word());
     ok('Set 1 keeps the sheets tied by orders', [ss1, gf2, ss2].every(p => p.setId === set1.setId && !p.draft), w.word());
-    ok('the spare unit is flagged for a person', w.selfCheck().violations.some(v => v.rule === 'surplus'));
+    // MINFLOOR (20 Nov): the minimum is a floor. A larger valid set is allowed.
+    ok('having more than the minimum is no surplus violation', !w.selfCheck().violations.some(v => v.rule === 'surplus'));
   }
-  console.log('PASS: green-line sets: one GF / SS partner of one set, the automatic Cut Sheet once that set is complete, a set made too big flagged for a person to trim');
+  console.log('PASS: green-line sets: one GF / SS partner of one set, the automatic Cut Sheet once that set is complete, a larger valid set stays together');
 })().catch(e => { console.error(e); process.exit(1); });

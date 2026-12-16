@@ -22,12 +22,12 @@ const Placement = require("./_charmNestPlacement");
 const SheetName = require("../../charm-nest-sheet-name.js");
 
 const SHEETS = "Charm_Nest_Sheets", SETS = "Charm_Nest_Sets", POOL = "Charm_Pool", MASTER = "Charm_Master_Index";
-const SHEET_FIELDS = ["metal", "runId", "page", "draft", "setId", "setSeq", "sheetIndex", "charms", "placements", "poolIds", "orders", "releaseFull", "roseCutAt", "roseCutRevision", "laserDoneAt", "archived",
+const SHEET_FIELDS = ["metal", "runId", "page", "draft", "setId", "setSeq", "sheetIndex", "charms", "placements", "poolIds", "orders", "releaseFull", "shippedOut", "roseLinkCut", "roseCutAt", "roseCutRevision", "laserDoneAt", "archived",
   "processReady", "problem", "intakeFinalized", "rosePlanHash", "roseProtectedJson", "topup", "usablePt2", "freePt2", "density", "status", "manualEdit", "nestJob", "filesJob", "keepInSet", "ownerSet",
   "label", "roseStockId", "roseRevision", "cardStartedAt", "draftOrder", "createdAt", "layoutRev", "contentRev", "stock", "keptStock", "newStock", "nestOwed", "dirty", "cardinalPull", "greenLeftover", "fileBase", "metalLabel", "solidIncluded"];
 const SET_FIELDS = ["setId", "sheetIds", "committedAt", "processReady", "laserSetPending", "laserDoneAt", "status", "runId", "seq", "labels"];   // (labels: GATHER reads a labelled set as sent)
 const POOL_FIELDS = ["poolId", "state", "sheetId", "runId", "orderId", "orderDate", "arrivedAt", "frontAt", "transactionId", "sku", "material", "metal", "size", "copy", "quantity", "charmHash", "aiPath", "lineKey",
-  "side", "mirror", "bodyIndex", "groupKey", "groupSize", "oneBody", "custom", "cloudPlace", "hand", "customPiece", "customId", "customName", "orderless", "by", "heldAt", "removedAt", "heldBy", "removedBy", "repooledAt", "areaPt2", "widthPt", "heightPt"];
+  "side", "mirror", "bodyIndex", "groupKey", "groupSize", "oneBody", "custom", "cloudPlace", "hand", "customPiece", "customId", "customName", "orderless", "by", "heldAt", "removedAt", "heldBy", "removedBy", "repooledAt", "greenWait", "areaPt2", "widthPt", "heightPt"];
 const MASTER_FIELDS = ["sku", "sizes", "aiPath", "widthPt", "heightPt", "areaPt2"];
 const MADE = new Set(["committed", "engraved", "labelled"]);
 const LABEL = { gold: "Gold Filled", silver: "Sterling Silver", rose: "Rose Gold", gold10k: "10K Gold", gold14k: "14K Gold" };
@@ -130,7 +130,10 @@ async function placeAll(ctx) {
   /* CUSTOMSEND (task A, 21 Nov 2026): a custom piece is placed when it is a piece of one of the run's order lines (a card's Send to Sheet, made by the cloud's intake from the card's
      designs, its size on its row). A free custom piece of the Charm Editor (no line of the run, no size on the row) is still left alone here, as before. */
   const customOfLine = r => !!(r.lineKey && lines[r.lineKey] && (lines[r.lineKey].poolIds || []).map(String).includes(String(r.poolId)) && +r.areaPt2 > 0 && +r.widthPt > 0 && +r.heightPt > 0);
-  const placeable = r => !!r && !listed.has(String(r.poolId)) && !Placement.takenOff(r) && !Placement.TAKE_OFF_STATES.has(r.state) && !MADE.has(r.state) && (customOk(r) || customOfLine(r)) && (!r.runId || r.runId === runId) && Place.METALS.includes(r.material || r.metal);
+  // RGCLEAR pieces stay in the normal recovery queue until the source
+  // contour is recorded. Re-use this pass's sheets; no extra reads.
+  const waitingGreen = r => r.greenWait && W.views().some(s => s.sheetId === r.greenWait && !s.roseCutAt && !s.laserDoneAt && s.charms.length);
+  const placeable = r => !!r && !waitingGreen(r) && !listed.has(String(r.poolId)) && !Placement.takenOff(r) && !Placement.TAKE_OFF_STATES.has(r.state) && !MADE.has(r.state) && (customOk(r) || customOfLine(r)) && (!r.runId || r.runId === runId) && Place.METALS.includes(r.material || r.metal);
   const todo = cand.map(([key, l]) => ({ key, l, rows: l.poolIds.map(id => rows.get(String(id))).filter(placeable) })).filter(x => x.rows.length);
   /* GATHER (Paul, 2 Dec 2026: "A: keep orders whole"; R16: "the WHOLE order passes on"). A late line of a multi-line order that did not fit on its order's sheet went onto another sheet
      of the same colour, and the set rules then asked for both sheets in one set: with late lines of orders from several sets on one draft, no set could be right ("breaks your rules"
@@ -143,7 +146,7 @@ async function placeAll(ctx) {
      pieces, an order of one colour at a time, on the sheet that takes them all. Read: the pool rows still marked lifted (gatheredAt; placeOnSheet clears it), a handful at most. */
   async function placeLifted() {
     let snap; try { snap = await db.collection(POOL).where("gatheredAt", ">", 0).limit(200).get(); } catch (e) { if (e && (e.fenced || e.yielded || e.fatal)) throw e; say(`lifted pieces could not be read: ${(e && e.message) || e}`); return; }
-    const left = snap.docs.map(d => Object.assign({ poolId: d.id }, d.data())).filter(r => !r.sheetId && r.runId === runId && !listed.has(String(r.poolId)) && !Placement.takenOff(r) && !Placement.TAKE_OFF_STATES.has(r.state) && !["committed", "labelled"].includes(r.state) && Place.METALS.includes(r.material || r.metal));
+    const left = snap.docs.map(d => Object.assign({ poolId: d.id }, d.data())).filter(r => !r.sheetId && !waitingGreen(r) && r.runId === runId && !listed.has(String(r.poolId)) && !Placement.takenOff(r) && !Placement.TAKE_OFF_STATES.has(r.state) && !["committed", "labelled"].includes(r.state) && Place.METALS.includes(r.material || r.metal));
     if (!left.length) return;
     const need = [...new Set(left.filter(r => !(+r.areaPt2 > 0)).map(r => String(r.sku || "").trim().toUpperCase()).filter(x => x && !x.includes("/")))], ent = new Map();
     for (let i = 0; i < need.length; i += 100) for (const s0 of await db.getAll(...need.slice(i, i + 100).map(x => db.collection(MASTER).doc(x)), { fieldMask: MASTER_FIELDS })) if (s0.exists) ent.set(s0.id, s0.data());
@@ -154,6 +157,7 @@ async function placeAll(ctx) {
       const list = rs.map(r => customCharm(Place.charmOfRow(Object.assign({}, r, { material: r.material || r.metal }), geometryOf(ent.get(String(r.sku || "").trim().toUpperCase()), r), Date.now()), r));
       const info = Place.orderInfoRec(rid, metal, list, new Map([[k, list]]), Place.pieceTotalsRec(lines, W.views()));
       const d = R.chooseSheet({ metal, rid, run, list, info, matePages: [], byMetalSize: 1 });
+      if (d.wait?.cut === "link") await markLinkCut(d.wait.sheet,rid,d.wait.why);
       if (d.wait || !d.page) { say(`order ${rid}: its ${list.length} lifted ${LABEL[metal]} piece(s) wait for a sheet that takes them all`); continue; }
       const got = await place(d.page, list, d.back && d.page === d.back ? rid : null, "gather-left|" + rid, metal);
       if (got === "ok") { out.gathered++; say(`Split order ${rid} put back together: its ${list.length} lifted ${LABEL[metal]} piece(s) → ${nameOf(W.views().find(v => v.sheetId && list.every(c => listed.get(String(c.poolId)) === v.sheetId)) || d.page)}`); }
@@ -240,12 +244,12 @@ async function placeAll(ctx) {
   }
 
   /* RGLINK: a Rose Gold draft an order would mix a second SET on (RGSETS) is marked to be cut at once, once (the mark is the green line's link cut's to-do; the draft takes nothing meanwhile) */
-  const linkWords = (nm, why) => (why === "third" ? `it would tie ${nm} to a third Gold Filled / Sterling Silver sheet` : `its other pieces go with another set than ${nm}'s`);
+  function linkWords(nm, why) { return (why === "third" ? `it would tie ${nm} to a third Gold Filled / Sterling Silver sheet` : `its other pieces go with another set than ${nm}'s`); }
   async function markLinkCut(view, rid, why) {
     if (!view || !view.sheetId || view.roseLinkCut || view.metal !== "rose") return;
     const mark = { at: Date.now(), orderId: String(rid), by: "Cloud" };
-    const res = await call({ op: "putSheet", sheet: { id: view.sheetId, roseLinkCut: mark } }, "rg-link|" + runId + "|" + view.sheetId);
-    if (res && res.status < 400) { view.roseLinkCut = mark; if (view._rec) view._rec.roseLinkCut = mark; say(`${nameOf(view)}: its green line is cut now (order ${rid}: ${linkWords(nameOf(view), why)}); the order goes on its leftover`); }
+    const res = await call({ op: "putSheet", linkBase: 0, sheet: { id: view.sheetId, roseLinkCut: mark } }, "rg-link|" + runId + "|" + view.sheetId + "|" + rid + "|" + mark.at);
+    if (res && res.status < 400) { view.roseLinkCut = mark; if (view._rec) view._rec.roseLinkCut = mark; say(`${nameOf(view)}: its green line was requested (order ${rid}: ${linkWords(nameOf(view), why)}); the order goes on its leftover`); }
     else say(`${nameOf(view)}: its green line cut could not be asked (${(res && res.error) || "no answer"}); asked again on the next pass`);
   }
 

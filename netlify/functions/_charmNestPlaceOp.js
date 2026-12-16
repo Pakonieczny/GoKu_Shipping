@@ -113,6 +113,7 @@ module.exports = function placeOp(d) {
         const shut = adding.filter(x => !own.has(String(orderOfKey(x))));
         if (shut.length) return { error: `${label} is in a set: it takes no new order (${shut.slice(0, 3).join(", ")}${shut.length > 3 ? "…" : ""})`, status: 409, refused: "setShut", pieces: shut.slice(0, 20) };
       }
+      if (old.metal === "rose" && old.roseLinkCut && adding.some(x => !own.has(String(orderOfKey(x))))) return { error: `${label} waits for its green line`, status: 409, refused: "closed" };
       // a sheet that takes no new order, unless it is these pieces' own order's sheet and reopens for it (R16)
       if (!create && Place.closedRec(Object.assign({ id }, old), listing, run, now)) {
         const mine = !!home && own.has(home) && adding.every(x => String(orderOfKey(x)) === home);
@@ -151,7 +152,7 @@ module.exports = function placeOp(d) {
       if (bytes > SHEET_DOC_BYTES) return { error: `${label}: its record would be ${Math.round(bytes / 1024)} KB, over what one sheet record holds: nothing was placed`, status: 413, refused: "size" };
       if (create) { tx.create(ref, patch); tx.set(stateRef, { draftSeq: seq }, { merge: true }); }
       else tx.set(ref, patch, { merge: true });
-      for (const x of adding) tx.set(col(POOL).doc(x), Object.assign({ sheetId: id, placedAt: now, placedBy: "Cloud", updatedAt: FV.serverTimestamp() }, num((rows.get(x) || {}).gatheredAt) > 0 ? { gatheredAt: null, gatheredTo: id } : {}), { merge: true });   // (GATHER: placed again; it leaves the gather's list of lifted pieces)
+      for (const x of adding) tx.set(col(POOL).doc(x), Object.assign({ sheetId: id, placedAt: now, placedBy: "Cloud", updatedAt: FV.serverTimestamp() }, num((rows.get(x) || {}).gatheredAt) > 0 ? { gatheredAt: null, gatheredTo: id, greenWait: null } : {}), { merge: true });   // (GATHER: placed again; it leaves the gather's list of lifted pieces)
       for (const x of relink) tx.set(x.ref, { sheetId: id, relinkedAt: now, updatedAt: FV.serverTimestamp() }, { merge: true });   // (RELINK)
       answer = { ok: true, sheetId: id, created: !!create, layoutRev, contentRev, placed: adding, already };
       return null;

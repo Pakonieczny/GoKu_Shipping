@@ -107,6 +107,13 @@ module.exports = function (d) {
       const live = !!(s && !s.archived), out = { ok: true, orderId: rid, sheetId, kind, removed: [], extended: [], kept: [], onSheet: [] };
       const want = new Set(ids), at = FV.serverTimestamp();
       let rows = [], sheetUpd = null, setRef = null, setOrders = null, setRevNow = 0, backRows = [], backOf = new Map(), writeRows = [];
+      if (b.greenWait) {
+        if (kind!=="gather" || b.greenWait!==sheetId || !live || s.metal!=="rose" || s.roseLinkCut || s.rosePlanHash || s.roseProtectedJson ||
+            s.rosePlanJson || s.autoCutOff || s.ownerSet || s.dirty || s.saving || num(s.layoutRev)!==b.layoutBase || num(s.contentRev)!==b.contentBase ||
+            !(s.poolIds||[]).some(id=>ridOfPiece(id)!==rid) || ids.some(id=>s.shippedOut?.[id] || !(s.poolIds||[]).includes(id)))
+          return { error:"The layout changed or has protected pieces. No Rose Gold pieces moved", status:409 };
+        patch.greenWait=sheetId;
+      }
       if (live) {
         out.label = Placement.labelOf(s) || ""; out.setId = s.draft ? null : s.setId || null; out.metal = s.metal || null;
         // the laser's mark (the sheet's, or its set's) alone keeps a piece on its sheet (Placement.editable). An order shipped or completed, found by the cloud itself, also leaves what a recorded cut or a set sent to the station holds
@@ -144,6 +151,8 @@ module.exports = function (d) {
         const take = new Set(mine);
         for (const id of Placement.groupMates(s, take, grouped)) if (!take.has(id)) { take.add(id); out.extended.push(id); }
         if (out.extended.length) rows = rows.concat(await txGetAll(tx, out.extended.map(id => col(N.POOL).doc(id)), d.POOL_EVENT_FIELDS));
+        if (b.greenWait && (rows.some(r=>!r.exists || r.data().sheetId!==sheetId || ["committed","labelled"].includes(r.data().state) || Placement.takenOff(r.data())) ||
+            [...take].some(id=>s.shippedOut?.[id] || ridOfPiece(id)!==rid))) return {error:"The group has changed. Nothing moved", status:409};
         if (!take.size) { out.already = true; return out; }
         // the sheet's own fields, as a page's take-off writes them, and the pieces out of its layout (every other pose stays as it is)
         const t = Placement.takeOffUpdate(s, take, at);

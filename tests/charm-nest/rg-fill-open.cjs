@@ -30,8 +30,23 @@ const withD1 = patch => clone(FX.records).map(r => (r.id === D1 ? Object.assign(
 // an order tied to GF Draft 20 (RG Draft 1's own GF sheet): a copy of order 4243151567's GF piece under a new order id
 const tieToGF20 = (recs, order) => recs.map(r => { if (r.id !== GF20) return r; const c = r.charms.find(x => String(x.poolId).startsWith('4243151567')); r.charms = r.charms.concat([Object.assign({}, c, { poolId: `${order}_9_1`, id: `pool:${order}_9_1`, order })]); r.poolIds = (r.poolIds || []).concat([`${order}_9_1`]); return r; });
 
+// RGSETS: separate GF drafts can still end up together. Only different
+// sets (or a third sheet) force the line.
+function separated() {
+  const recs = clone(FX.records);
+  for (const r of recs) if (r.metal === 'gold' && [20, 21].includes(r.page)) {
+    r.setId = 'set-2026-11-22-' + r.page; r.draft = false;
+  }
+  return recs;
+}
+{ const same = choose(clone(FX.records), 'rose');
+  ok('two GF drafts without distinct sets can still share one RG', same.id===D1 && !same.wait);
+  const recs = separated(); recs.find(r => r.id===GF20).setId='set-2026-11-22-21';
+  const shared = choose(recs,'rose');
+  ok('two GF sheets already in one set can share one RG', shared.id===D1 && !shared.wait);
+}
 /* 1 · the second link */
-{ const r = choose(clone(FX.records), 'rose');
+{ const r = choose(separated(), 'rose');
   ok('1 · order 4244381926 (GF Draft 21) waits on RG Draft 1 (tied to GF Draft 20) while its green line is cut at once: not placed there, no new draft, no fresh plate', !!r.wait && r.wait.kind === 'green' && r.wait.cut === 'link' && r.waitOn === D1 && !r.fresh, { id: r.id, fresh: r.fresh, wait: r.wait && { kind: r.wait.kind, cut: r.wait.cut, on: r.waitOn } });
 }
 /* 2 · RG-only and the draft's own GF sheet */
@@ -60,7 +75,7 @@ const tieToGF20 = (recs, order) => recs.map(r => { if (r.id !== GF20) return r; 
   ok('5 · RG Draft 1 cut: order 4244381926 goes on a new draft on the leftover of RG Draft 1\'s own plate (revision 1), not a fresh plate', r.fresh && !r.wait && r.left && r.left.stockId === PLATE && r.left.revision === 1, { id: r.id, fresh: r.fresh, left: r.left, wait: r.wait });
 }
 /* 6 · a Rose Gold nest's overflow */
-{ const recs = clone(FX.records), W = host(recs), d1 = W.views().find(v => v.sheetId === D1);
+{ const recs = separated(), W = host(recs), d1 = W.views().find(v => v.sheetId === D1);
   const from = Object.assign({}, d1, { sheetId: 'rg-from', id: 'rg-from', charms: pieces('rose'), placements: [], roseLinkCut: null });
   const next = W.rules.nextSheet(from, pieces('rose'), {});
   ok('6 · what a Rose Gold nest passes on never goes on RG Draft 1 when it would tie it to a second GF sheet', !next || (next.sheetId || next.id) !== D1, { next: next && (next.sheetId || next.id), fresh: !!(next && next._new) });

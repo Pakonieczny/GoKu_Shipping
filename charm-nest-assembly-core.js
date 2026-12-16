@@ -83,6 +83,7 @@
       verification: rec.verification || null, status: rec.status || null, dirty: !!rec.dirty, endedBy: rec.endedBy || null,
       outputs, cloud: outputs, persisted: true, persistedDone: !!outputs && !rec.saving && !(num(rec.filesOwed) > 0),
       density: rec.density, placedCount: rec.placedCount, stock: rec.stock || null,
+      shippedOut: rec.shippedOut || null, roseLinkCut: rec.roseLinkCut || null,
       roseCutAt: num(rec.roseCutAt) || null, rosePlan: parse(rec.rosePlanJson), roseProtected: parse(rec.roseProtectedJson), rosePlanHash: rec.rosePlanHash || null,
       roseFingerprint: rec.roseFingerprint || null, roseStockId: rec.roseStockId || null, roseRevision: rec.roseRevision, roseAllowanceMm: rec.roseAllowanceMm,
       autoMatched: rec.autoMatched || null, autoCutOff: !!rec.autoCutOff, autoCutWhy: rec.autoCutWhy || null,
@@ -165,7 +166,9 @@
     function fromPage(sh) {
       if (!sh || sh.recalled || !SOcore) return null;
       const byId = new Map((sh.charms || []).map(c => [c.id, c])), placed = new Set((sh.placements || []).map(p => p.id));
-      const keys = [...placed].map(i => byId.get(i)).filter(Boolean).map(c => c.poolId).filter(Boolean);
+      // SHIPPEDSTAYS: the physical layout and history keep these pieces.
+      // Only outstanding pieces are candidates for a new link or transfer.
+      const keys = [...placed].map(i => byId.get(i)).filter(c => c && !c.excluded && !sh.shippedOut?.[c.poolId]).map(c => c.poolId).filter(Boolean);
       const pieceSides = {}; for (const i of placed) { const c = byId.get(i), sd = c && sideOk(c.side || (c.orderInfo && c.orderInfo.side)); if (c && c.poolId && sd) pieceSides[c.poolId] = sd; }
       const isSolid = solid(sh.metal), on = isSolid ? (picked(sh) || !!sh.cardinalPull || staysCut(sh)) : true;
       const rec = { id: pageId(sh), metal: sh.metal, page: sh.page, sheetIndex: sh.sheetIndex, setId: sh.setId, draft: !!sh.draft, solidIncluded: on, poolIds: keys, runId: sh.runId, laserDoneAt: sh.laserDoneAt, roseCutAt: sh.roseCutAt, ...(Object.keys(pieceSides).length ? { pieceSides } : {}) };
@@ -538,6 +541,7 @@
          V.canCut()           a cut can run here (the page: RoseStock.record and the cloud reachable)
          V.lineOf(metal)      the sheets of a metal in line order (the page: S.sheets[m].pages; the cloud: charm-nest-place.js lineOrder over its records, the order a reload restores)
        The retry memory (tried, oneTried, clearHeld) is the caller's: the page's Maps and run.rgClearHeld, the cloud's Charm_Nest_Green/<runId>; read here, written by the caller. ══ */
+    const activePiece = (p,c) => !!c && !c.excluded && !p.shippedOut?.[c.poolId];
     const rgPlaced = p => (p.placements || []).length, orderOfCharm = c => String(c && c.order != null ? c.order : "").split("/")[0];
     const got = (m, k) => (m && typeof m.get === "function" ? m.get(k) : m ? m[k] : undefined);   // (a page's Map or a record's object)
     const busyOf = (p, kind) => typeof V.roseBusy === "function" && !!V.roseBusy(p, kind);
@@ -547,6 +551,9 @@
       const uncut = new Map(), cutIn = new Map(), add = (m, k, p) => { if (!m.has(k)) m.set(k, []); m.get(k).push(p); };
       for (const p of allSheets().filter(p => p.runId === run.runId && p.metal === "rose" && !(+p.laserDoneAt > 0) && !p.recalled)) {
         const h = W && GH.get(W.idOf.get(p));
+        // A released draft has no more room for a merge. Once cut, only
+        // the saved contour can prove that no partial plate remains.
+        if (p.roseCutAt ? p.rosePlan?.full : sheetFull(p)) continue;
         // (RGTWO: a cut sheet in no set yet counts in the set it will join, its home: at 10:13 on 23 Nov the second sheet of Set-1 was cut while the first, cut at 2:17, waited to join that very set)
         if (p.roseCutAt) { const sid = inSetNow(p) ? String(p.setId) : h && h.home && !(p.leftSet && String(p.leftSet) === String(h.home)) && !(ownerMoved(p) && String(p.ownerSet.setId || "") !== String(h.home)) ? String(h.home) : null; if (sid) add(cutIn, sid, p); continue; }
         if (!rgPlaced(p)) continue;
@@ -555,20 +562,20 @@
       for (const l of uncut.values()) l.sort((a, b) => rgPlaced(b) - rgPlaced(a) || (+a.page || 0) - (+b.page || 0));
       return { uncut, cutIn };
     }
-    const rgOneNoRoom = (tried, home, list) => list.slice(1).every(src => (src.charms || []).filter(c => !c.excluded).map(orderOfCharm).filter(Boolean).every(o => { const t = got(tried, home + "|" + src.sheetId + "|" + o); return t && t.room; }));
+    const rgOneNoRoom = (tried, home, list) => list.slice(1).every(src => (src.charms || []).filter(c => activePiece(src,c)).map(orderOfCharm).filter(Boolean).every(o => { const t = got(tried, home + "|" + src.sheetId + "|" + o); return t && t.room; }));
     /* RGONE's move, one order at a time (the page's rgOneMerge, the cloud's merge): a sheet being nested, saved, cut by hand or holding a drawn line takes and gives nothing; each order
        of a smaller sheet is tried at most once a minute; a sheet cut, cut on the laser or recalled is refused at the move itself (rgOneGuard) */
-    const rgOneBusy = p => !!(busyOf(p, "merge") || p.dirty || nesting(p) || !p.persistedDone || p._manualHold || p.rosePlan || p.roseProtected);
-    const rgOneOrders = src => [...new Set((src.charms || []).filter(c => !c.excluded).map(orderOfCharm).filter(Boolean))];
+    const rgOneBusy = p => !!(p.roseLinkCut || p.autoCutOff || p.leftSet || busyOf(p, "merge") || p.dirty || nesting(p) || !p.persistedDone || p._manualHold || p.rosePlan || p.roseProtected);
+    const rgOneOrders = src => [...new Set((src.charms || []).filter(c => activePiece(src,c)).map(orderOfCharm).filter(Boolean))];
     const rgOneKey = (home, src, o) => home + "|" + src.sheetId + "|" + o;
     const rgOneDue = (tried, key) => { const last = got(tried, key); return !(last && V.now - num(last.at) < 60000); };
-    const rgOnePieces = (src, o) => (src.charms || []).filter(c => orderOfCharm(c) === o);
+    const rgOnePieces = (src, o) => (src.charms || []).filter(c => activePiece(src,c) && orderOfCharm(c) === o);
     const rgOneGuard = sh => (sh.roseCutAt || +sh.laserDoneAt > 0 || sh.recalled ? "it is cut" : sh._manualHold ? "it is being changed by hand" : "");
     function rgForeign(p, home) {
       const prot = p.roseCutAt && p.roseProtected && Array.isArray(p.roseProtected.placements) ? new Set(p.roseProtected.placements.map(q => q.id)) : null;
       const ids = prot || new Set((p.placements || []).map(q => q.id));
-      const orders = [...new Set((p.charms || []).filter(c => !c.excluded && ids.has(c.id)).map(orderOfCharm).filter(Boolean))];
-      return orders.filter(o => allSheets().some(q => q !== p && !q.recalled && (q.charms || []).some(c => !c.excluded && orderOfCharm(c) === o) && !!q.setId && !q.draft && String(q.setId) !== home));
+      const orders = [...new Set((p.charms || []).filter(c => activePiece(p,c) && ids.has(c.id)).map(orderOfCharm).filter(Boolean))];
+      return orders.filter(o => allSheets().some(q => q !== p && !q.recalled && (q.charms || []).some(c => activePiece(q,c) && orderOfCharm(c) === o) && !!q.setId && !q.draft && String(q.setId) !== home));
     }
     /** RGSETS (Paul, 23 Nov 2026: one Rose Gold draft may be tied to GF / SS sheets that are in no set yet): the orders on this UNCUT sheet, about to be cut into `home`, whose other pieces are on a GF / SS sheet that is in no
         set and does not go with `home` (a formed set takes no more sheets by itself; one that shares an order with a GF / SS sheet of it still joins it): they go past the line too (RGCLEAR), with the set their own sheet forms. */
@@ -577,8 +584,8 @@
       const groups = formationOf(W, "set").groups, joins = new Map(), goesWith = q => { if (joins.has(q)) return joins.get(q);
         const id = W.idOf.get(q), g = groups.find(x => x.ids.includes(id) && !(x.anchors || []).includes(id) && !(x.ends || []).includes(id)) || groups.find(x => x.ids.includes(id)), r = !!g && g.ids.some(i => { const m = W.page.get(i); return m && m !== q && !goldFamily(m.metal) && inSetNow(m) && String(m.setId) === String(home); });
         joins.set(q, r); return r; };
-      const ids = new Set((p.placements || []).map(q => q.id)), orders = [...new Set((p.charms || []).filter(c => !c.excluded && ids.has(c.id)).map(orderOfCharm).filter(Boolean))];
-      return orders.filter(o => allSheets().some(q => q !== p && !q.recalled && !goldFamily(q.metal) && q.runId === p.runId && !inSetNow(q) && (q.charms || []).some(c => !c.excluded && orderOfCharm(c) === o) && !goesWith(q)));
+      const ids = new Set((p.placements || []).map(q => q.id)), orders = [...new Set((p.charms || []).filter(c => activePiece(p,c) && ids.has(c.id)).map(orderOfCharm).filter(Boolean))];
+      return orders.filter(o => allSheets().some(q => q !== p && !q.recalled && !goldFamily(q.metal) && q.runId === p.runId && !inSetNow(q) && (q.charms || []).some(c => activePiece(q,c) && orderOfCharm(c) === o) && !goesWith(q)));
     }
     /** RGLOOSE's held orders wait for the cut as RGCLEAR's do: their sheet is still uncut and goes with a formed set, and their own GF / SS sheet is still in no set. */
     function rgStillLoose(o, p) {
@@ -587,9 +594,9 @@
     }
     function rgStillForeign(o, p) {
       if (!p.roseCutAt && rgStillLoose(o, p)) return true;
-      const setsOf = rid => new Set(allSheets().filter(q => q !== p && !q.recalled && !!q.setId && !q.draft && (q.charms || []).some(c => !c.excluded && orderOfCharm(c) === rid)).map(q => String(q.setId)));
+      const setsOf = rid => new Set(allSheets().filter(q => q !== p && !q.recalled && !!q.setId && !q.draft && (q.charms || []).some(c => activePiece(q,c) && orderOfCharm(c) === rid)).map(q => String(q.setId)));
       const all = new Set(setsOf(o));
-      for (const r of new Set((p.charms || []).filter(c => !c.excluded).map(orderOfCharm).filter(Boolean))) for (const sid of setsOf(r)) all.add(sid);
+      for (const r of new Set((p.charms || []).filter(c => activePiece(p,c)).map(orderOfCharm).filter(Boolean))) for (const sid of setsOf(r)) all.add(sid);
       if (p.setId && !p.draft) all.add(String(p.setId));
       return all.size > 1;
     }
@@ -640,7 +647,7 @@
           if (!h || !h.home) continue;
           if (p.autoCutOff || (p.leftSet && !inSetNow(p) && String(p.leftSet) === String(h.home))) continue;   // A6 (a person's take-out wins)
           if (ownerMoved(p) && String(p.ownerSet.setId || "") !== String(h.home)) continue;                       // A6 OWNEROVERRIDE
-          { const home = String(h.home), stName = (setsNow.find(x => x.setId === h.home) || {}).name || "its set", cutOther = (RG1.cutIn.get(home) || []).filter(q => q !== p), sibs = RG1.uncut.get(home) || [];
+          { const home = String(h.home), stName = (setsNow.find(x => x.setId === h.home) || {}).name || "its set", cutOther = p.rosePlan?.full ? [] : (RG1.cutIn.get(home) || []).filter(q => q !== p), sibs = sheetFull(p) ? [] : RG1.uncut.get(home) || [];
             if (cutOther.length) { const words = `${stName} already has ${sheetNameOf(cutOther[0])} cut: a set never takes two partial Rose Gold sheets by itself, so ${sheetNameOf(p)} is not cut automatically. Press its Cut Sheet to add it anyway, or move its pieces`;
               out.said[p.sheetId] = words; out.steps.push({ kind: "cutOther", sheet: p, other: cutOther[0], setName: stName, words }); continue; }
             if (sibs.length > 1 && !rgOneNoRoom(st.oneTried || {}, home, sibs)) {

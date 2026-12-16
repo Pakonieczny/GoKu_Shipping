@@ -40,7 +40,7 @@ function harness() {
     document: { createElement: () => ({ getContext: () => ({ drawImage() {} }) }) },
     performance: { now: () => 100 },
     api: (...args) => { h.calls.push(args); return h.handler(...args); },
-    liveOf: id => h.live.get(id) || null,
+    recSources: r => r.sources || [], customOf: () => null, inPlaceFitOf: c => c.inPlaceFit || 0, slOn: () => null, pageLive: id => h.live.get(id) || null, liveOf: id => h.live.get(id) || null, orderLiveOf: id => h.live.get(id) || null,
     stockFor: () => ({ wPt: 280, hPt: 140 }), stockOf: r => r.stock,
     engOf: (x, rec) => ({ back: (rec.backPool || []).find(b => b.poolId === x.poolId) || null }),
     Pool: { cloneCharm: (c, id) => Object.assign({}, c, { id }) },

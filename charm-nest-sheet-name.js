@@ -135,6 +135,15 @@
      when the page holds it (its day, status, sheets); without it the record's own setId / day / setSeq say it. state: "cut" | "approved" | "review" | "set" | "full" | "filling". */
   const longDay = d => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(str(d)); return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], 12)).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) : ''; };
   const when = t => { const n = +t; return n > 0 ? new Date(n).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''; };
+  function greenStatus(r) {
+    if (!r || r.metal !== 'rose' || r.roseCutAt || +r.laserDoneAt > 0) return '';
+    if (r.dirty || r.saving || +r.filesOwed > 0 || +r.artOwed > 0) return r.roseLinkCut || r.setId || r.releaseFull ? 'Green line waits for the saved layout' : '';
+    if (r.verification?.ok === false) return 'Green line blocked · check the layout before cutting';
+    if (r.rosePlanHash) return 'Green line prepared · cut not recorded';
+    if (r.roseLinkCut?.why || r.autoCutWhy) return 'Green line blocked · ' + (r.roseLinkCut?.why || r.autoCutWhy);
+    if (r.roseLinkCut) return 'Green line requested · waiting for the cloud';
+    return r.setId || r.releaseFull ? 'Waiting for the green line' : '';
+  }
   function whereOf(r, set) {
     if (!r) return null;
     const s = set && typeof set === 'object' ? set : null, nm = name(r), metal = codeOf(r);
@@ -151,11 +160,12 @@
     } else {
       crumbs = numbered(r) ? ['Not in a set yet', nm] : ['Drafts', `${metal} Draft ${draftNo(r)}`];   // (a cut sheet outside every set has its number already: it waits for its set)
       if (+r.roseCutAt > 0) { state = 'full'; stage = `Green line cut${when(r.roseCutAt) ? ' · ' + when(r.roseCutAt) : ''} · joins its set when it forms`; }
-      else if (r.roseLinkCut) { state = 'full'; stage = 'Green line being cut'; }
+      else if (r.roseLinkCut) { state = 'full'; stage = greenStatus(r) || 'Green line requested'; }
       else if (r.releaseFull) { state = 'full'; stage = 'Full · waits for its set'; }
       else { state = 'filling'; stage = 'Filling · takes new orders'; }
     }
+    if (state !== 'cut' && greenStatus(r)) stage = greenStatus(r);
     return { name: nm, crumbs, stage, state };
   }
-  return { CODE, METAL_OF, codeOf, inSet, isCut, numbered, numberOf, draftNo, setDraftSource, setNoOf, fileTag, short, name, was, qualified, whereOf, uniqueNames, raise, mergeNos, nextNumber, claim };
+  return { CODE, METAL_OF, codeOf, inSet, isCut, numbered, numberOf, draftNo, setDraftSource, setNoOf, fileTag, short, name, was, qualified, whereOf, greenStatus, uniqueNames, raise, mergeNos, nextNumber, claim };
 });

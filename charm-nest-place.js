@@ -259,7 +259,7 @@
       if (fast && orderId != null) { const back = orderHome(m, run, orderId, { skip: pieces }); if (back) return back; }
       /* CUTDRAFTFILL (Paul, 21 Nov 2026: a 10K order opened 10K Draft 7 for one piece while 10K Draft 4 held three): a Rose Gold / 10K / 14K order tries every open draft of its metal,
          oldest first, before the newest; the green-line rules that follow (greenFits, RGC1) still decide, and a sheet planned or protected for its cut is passed over */
-      if (!fast) return pages.find(p => open(p) && !p.recalled && !(p.rosePlan || p.roseProtected)) || newest;
+      if (!fast) return pages.find(p => open(p) && !p.recalled && !(p.rosePlan || p.roseProtected)) || newest || (H.cuts(m) ? H.greenPage(m, run) : H.addPage(m));
       const room = p => hasRoom(p) && (!pieces || !H.topupTakes || H.topupTakes(p, pieces, order));
       const pairs = p => orderId == null || pairFits(p, [orderId], run);
       const pick = pages.find(p => p !== newest && open(p) && pairs(p) && room(p)) || newest;
@@ -272,8 +272,8 @@
       const ids = new Set([...orderIds].map(String).filter(Boolean)), out = { gold: new Set(), silver: new Set() };
       if (!ids.size) return out;
       for (const p of sheets()) {
-        if (!out[p.metal] || (run && p.runId && p.runId !== run.runId)) continue;
-        if (p.charms.some(c => !(skip && skip.has(c)) && ids.has(orderOf(c)))) out[p.metal].add(p);
+        if (!out[p.metal] || p.archived || p.recalled || (run && p.runId && p.runId !== run.runId)) continue;
+        if (p.charms.some(c => c && !c.excluded && !p.shippedOut?.[c.poolId] && !(skip && skip.has(c)) && ids.has(orderOf(c)))) out[p.metal].add(p);
       }
       return out;
     }
@@ -289,7 +289,7 @@
     /** greenFits(page, orderId | [orderId], run, {skip}): may this green-line sheet take pieces of these orders (skip: pieces on their way elsewhere, not counted). */
     function greenFits(page, orderId, run, o) {
       const skip = (o && o.skip) || null, add = partnerSheets([].concat(orderId), run, skip); if (!add.gold.size && !add.silver.size) return true;      // (an order with no GF / SS piece ties the sheet to nothing)
-      const mine = partnerSheets(page.charms.filter(c => !(skip && skip.has(c))).map(orderOf), run, skip);
+      const mine = partnerSheets(page.charms.filter(c => c && !c.excluded && !page.shippedOut?.[c.poolId] && !(skip && skip.has(c))).map(orderOf), run, skip);
       const gf = new Set([...mine.gold, ...add.gold]), ss = new Set([...mine.silver, ...add.silver]);
       if (gf.size > 2 || ss.size > 2) return false;
       // (PAIR2, Paul 20 Nov 2026: "the rose gold and a 10 K and a 14 K should be allowed to match to such a set and be able to have mixed orders with all the sheets and the given set"): with two GF or two SS
@@ -316,7 +316,7 @@
     const setTakes = id => !!(typeof H.setTakes === "function" && H.setTakes(id));
     function roseLinkWhy(page, orderId, run, o) {
       const skip = (o && o.skip) || null, add = partnerSheets([].concat(orderId), run, skip); if (!add.gold.size && !add.silver.size) return "";
-      const mine = partnerSheets(page.charms.filter(c => !(skip && skip.has(c))).map(orderOf), run, skip), gf = new Set([...mine.gold, ...add.gold]), ss = new Set([...mine.silver, ...add.silver]);
+      const mine = partnerSheets(page.charms.filter(c => c && !c.excluded && !page.shippedOut?.[c.poolId] && !(skip && skip.has(c))).map(orderOf), run, skip), gf = new Set([...mine.gold, ...add.gold]), ss = new Set([...mine.silver, ...add.silver]);
       const ids = new Set([...gf, ...ss].map(setOfSheet)), sets = [...ids].filter(Boolean);
       if (sets.length > 1 || (sets.length === 1 && ids.has(null) && !setTakes(sets[0]))) return "set";
       return gf.size > 2 || ss.size > 2 ? "third" : "";
@@ -329,7 +329,7 @@
     function greenMustWait(was, rid, run, metal, list) {
       if (!greenOpen(was, run)) return false;
       // (3: a formed set never waits for it: its GF / SS sheets are in a formed set the open layout's are not in)
-      const formed = p => p.setId && !p.draft ? String(p.setId) : null, mine = partnerSheets([rid], run), theirs = partnerSheets(was.charms.map(orderOf), run);
+      const formed = p => p.setId && !p.draft ? String(p.setId) : null, mine = partnerSheets([rid], run), theirs = partnerSheets(was.charms.filter(c => c && !c.excluded && !was.shippedOut?.[c.poolId]).map(orderOf), run);
       const mySets = new Set([...mine.gold, ...mine.silver].map(formed).filter(Boolean)), theirSets = new Set([...theirs.gold, ...theirs.silver].map(formed).filter(Boolean));
       if ([...mySets].some(s => !theirSets.has(s))) return false;
       // (the order's own sheet of this colour elsewhere, R16: it goes there, as before)

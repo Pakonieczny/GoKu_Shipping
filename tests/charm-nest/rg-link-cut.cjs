@@ -38,6 +38,14 @@ function seed(edit) {
   const d1 = clone(FX.tgt); Object.assign(d1, { roseLinkCut: MARK, outputs: { ai: { path: 'charmnest/x/RG_working.ai', url: 'https://example.invalid/x.ai' } }, nestJob: { id: 'nest-x', status: 'nested', at: T0 - 600e3 }, filesJob: null, nestOwed: null });
   F.seed('Charm_Nest_Sheets/' + D1, d1);
   for (const [id, s] of Object.entries(FX.stocks)) if (id === PLATE) F.seed('Charm_Nest_Rose_Stock/' + id, clone(s));
+  // RGSETS superseded the original two-draft trigger. The worker must
+  // re-check two distinct sets, including when a request was cancelled.
+  for (const [n, order] of [[1, d1.charms[0].order], [2, MARK.orderId]]) {
+    const id = 'gf-partner-' + n, piece = { id: 'c' + n, poolId: order + '_100_1', order };
+    F.seed('Charm_Nest_Sheets/' + id, { id, runId: R, metal: 'gold', setId: 'set-test-' + n, draft: false, orders: [order],
+      poolIds: [piece.poolId], charms: [piece], placements: [{ id: piece.id }], page: n });
+    F.seed('Charm_Nest_Sets/set-test-' + n, { setId: 'set-test-' + n, runId: R, sheetIds: [id], seq: n });
+  }
   if (edit) edit();
 }
 async function pass(items) {
@@ -85,6 +93,37 @@ async function pass(items) {
   F.clock.set(T0 + 600e3); await pass();
   ln = await lineNow();
   ok('5 · once RG Draft 1 is cut, the order line that waited on it goes on ("pooled", no wait): the placement puts it on the leftover', !!sheet(D1).roseCutAt && ln.state === 'pooled' && !ln.wait, { state: ln.state, wait: ln.wait, cut: !!sheet(D1).roseCutAt });
+  // The mark is a request, not proof. A changed or shipped partner cancels it.
+  seed(() => { const s = sheet('gf-partner-2'); s.shippedOut = { [s.poolIds[0]]:{at:T0} }; F.seed('Charm_Nest_Sheets/gf-partner-2',s); });
+  await pass();
+  ok('shipped historical link no longer forces a cut', !sheet(D1).roseCutAt && !sheet(D1).roseLinkCut);
+  seed(() => { const s = sheet(D1); s.autoCutOff = true; F.seed('Charm_Nest_Sheets/'+D1,s); });
+  await pass();
+  ok('manual removal wins', !sheet(D1).roseCutAt && !sheet(D1).roseLinkCut);
+  seed(() => { for(let i=0;i<23;i++) F.seed('Charm_Nest_Sheets/a-stale-'+i,{runId:'old',roseLinkCut:MARK}); });
+  await pass();
+  ok('another run cannot starve the next page of link requests', !!sheet(D1).roseCutAt);
+  seed(() => { const s = sheet(D1); s.roseStockId=null; F.seed('Charm_Nest_Sheets/'+D1,s); });
+  await pass();
+  ok('interrupted reservation resumes the owned plate without a duplicate', sheet(D1).roseStockId===PLATE && !!sheet(D1).roseCutAt, sheet(D1).roseLinkCut);
+  seed(() => { const s = sheet(D1); s.roseStockId=null; F.seed('Charm_Nest_Sheets/'+D1,s); const plate=stock(PLATE);plate.owner='different-sheet';F.seed('Charm_Nest_Rose_Stock/'+PLATE,plate); });
+  await pass();
+  ok('a missing plate never steals metal from another sheet', sheet(D1).roseStockId && sheet(D1).roseStockId!==PLATE && !!sheet(D1).roseCutAt && stock(PLATE).owner==='different-sheet',sheet(D1).roseLinkCut);
+  seed(() => {
+    const partner=sheet('gf-partner-2'), another=sheet(D1).charms[0].order;
+    partner.charms[0].order=another; partner.charms[0].poolId=another+'_101_1'; partner.orders=[another]; partner.poolIds=[partner.charms[0].poolId];
+    F.seed('Charm_Nest_Sheets/gf-partner-2',partner);
+  });
+  await pass();
+  ok('an existing multi-set conflict cannot be sealed by a pending request',!sheet(D1).roseCutAt && /different sets/.test(sheet(D1).roseLinkCut?.why),sheet(D1).roseLinkCut);
+  seed(() => { const s=sheet(D1); s.verification={ok:false}; F.seed('Charm_Nest_Sheets/'+D1,s); });
+  await pass(); const blocked=sheet(D1).roseLinkCut;
+  ok('failure is visible and backed off without a cut', !!blocked?.why && blocked.retryAt>T0 && !sheet(D1).roseCutAt,blocked);
+  await pass();
+  ok('an unchanged refused request does not repeat the work immediately',sheet(D1).roseLinkCut?.attempts===1);
+  { const s=sheet(D1); s.verification={ok:true}; s.layoutRev++; s.previewRev=s.layoutRev; F.seed('Charm_Nest_Sheets/'+D1,s); }
+  await pass();
+  ok('a verified new layout retries immediately',!!sheet(D1).roseCutAt && !sheet(D1).roseLinkCut);
   ok('rule · Etsy was never called', !F.etsy || !(F.etsy.calls || []).length);
   log0(failed ? `FAIL rg-link-cut (${failed})` : 'PASS rg-link-cut'); process.exit(failed ? 1 : 0);
 })().catch(e => { log0('FAIL rg-link-cut: ' + (e && e.stack || e)); process.exit(1); });

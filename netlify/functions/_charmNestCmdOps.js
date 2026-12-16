@@ -172,6 +172,17 @@ module.exports = function make(d) {
       if ((f.setId && !f.draft) || fSets.length) return words(409, `${fn} is in a set: take it out of its set first`);
       const ids = new Set((Array.isArray(b.poolIds) && b.poolIds.length ? b.poolIds : f.poolIds || []).map(String).filter(x => (f.poolIds || []).map(String).includes(x)));
       if (!ids.size) return words(409, `${fn} has no pieces to move`);
+      if (t.metal === "rose") {
+        if (f.roseLinkCut || t.roseLinkCut || f.rosePlanHash || t.rosePlanHash || [...ids].some(id => f.shippedOut?.[id]))
+          return words(409, "This Rose Gold move would change a pending line, a saved contour or a shipped piece");
+        if (b.green) {
+          if (t.releaseFull || f.releaseFull || t.autoCutOff || f.autoCutOff || tSets.length || t.setId || f.setId || t.ownerSet || f.ownerSet)
+            return words(409, "Only open Rose Gold drafts can be combined automatically");
+          const incoming = (f.charms || []).filter(c => ids.has(c.poolId));
+          const need = incoming.reduce((n,c) => n + num(c.areaPt2),0);
+          if (!need || incoming.some(c => !(num(c.areaPt2)>0)) || !(num(t.freePt2)>=need)) return words(409, "No confirmed room for that order");
+        }
+      }
       const w = without(f, ids);
       if (!w.going.length) return words(409, `${fn} has no pieces to move`);
       // the pieces' records: live, not committed, and listed by `from`
@@ -184,6 +195,7 @@ module.exports = function make(d) {
         if (shut.length) return words(409, `${tn} is in a set: it takes no new order (${shut.slice(0, 3).join(", ")}${shut.length > 3 ? "…" : ""})`, { refused: "setShut" });
         if (tSets.some(x => SetEdit.committedSet(x.data()))) return words(409, `${tn}'s set went to the station: it takes nothing more`, { refused: "committed" });
       }
+      if (b.green && rows.some(r => !r.exists || r.data().sheetId!==f.id || r.data().state==="labelled")) return words(409, "The source order changed. Refresh before combining");
       const off = rows.filter(r => r.exists && Placement.takenOff(r.data())).map(r => r.id), done = rows.filter(r => r.exists && r.data().state === "committed").map(r => r.id);
       if (off.length) return words(409, `${off.length} of these pieces were taken off on purpose (on hold or cancelled): nothing was moved`, { taken: off.slice(0, 20) });
       if (done.length) return words(409, `${done.length} of these pieces were already committed: nothing was moved`);
