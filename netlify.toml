@@ -7,6 +7,10 @@
 [functions]
   node_bundler = "esbuild"
 
+[functions."outreachDesk"]
+  external_node_modules = ["@google-cloud/firestore"]
+  included_files = ["outreach/public/**"]
+
 # Native packages and Firestore runtime proto files are copied only to endpoints
 # whose import graphs use them. Global externals are copied even when unused.
 
@@ -374,6 +378,13 @@
     Cache-Control = "max-age=0, no-cache, no-store, must-revalidate"
     Pragma = "no-cache"
     Expires = "0"
+
+# The application serves a sign-in page only. All campaign data requires a session.
+[[redirects]]
+  from = "https://outreach.goldenspike.app"
+  to = "/.netlify/functions/outreachDesk"
+  status = 200
+  force = true
 
 # ─── Charm Nesting Station — September 2026 ─────────────────────────────────
 # Serves charm-nest-1.html at its own subdomain. Nesting runs in the browser

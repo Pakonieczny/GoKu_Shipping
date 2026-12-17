@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Outreach · 1PromptGames</title>
+<link rel="icon" href="/.netlify/functions/outreachDesk?asset=mark.svg">
+<link rel="stylesheet" href="/.netlify/functions/outreachDesk?asset=ui.css">
+<script defer src="/.netlify/functions/outreachDesk?asset=ui.js"></script>
+</head>
+<body>
+<div id="notice" role="alert" hidden></div>
+<div id="app" class="workspace">
+<aside id="rail">
+ <div class="brand"><img src="/.netlify/functions/outreachDesk?asset=mark.svg" width="32" height="32" alt="">1PromptGames<button class="iconbtn mobile" id="close" aria-label="Close menu"></button></div>
+ <nav id="nav" aria-label="Outreach"></nav>
+ <div class="profile"><span class="me" id="badge">1P</span><div><strong id="role">Outreach</strong><small id="mode">Private</small></div><button id="logout">Sign out</button></div>
+</aside>
+<button id="shade" tabindex="-1" aria-label="Close sidebar"></button>
+<section id="inbox" aria-labelledby="heading">
+ <header class="listtop"><button class="iconbtn mobile" id="menu" aria-label="Open menu"></button><h1 id="heading">Outreach</h1><button class="iconbtn" id="find" aria-label="Search this list" title="Search"></button></header>
+ <div id="search" hidden><input id="query" type="search" autocomplete="off" placeholder="Search conversations" aria-label="Search conversations"></div>
+ <div id="rows" class="scroll"><div class="placeholder">Loading outreach…</div></div>
+</section>
+<main id="reading" aria-label="Conversation"></main>
+</div>
+<div id="toast" role="status" hidden></div>
+</body></html>

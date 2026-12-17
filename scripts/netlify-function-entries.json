@@ -147,6 +147,7 @@
     "openaiImageProxy-background.js",
     "openaiImageProxy.js",
     "openaiProxy.js",
+    "outreachDesk.js",
     "productReviewsFeed.js",
     "qz-sign.js",
     "refreshEtsyToken.js",

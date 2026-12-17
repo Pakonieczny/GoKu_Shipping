@@ -4,6 +4,7 @@
   "description": "Etsy listing and image upload application",
   "main": "index.js",
   "scripts": {
+    "test:outreach": "node --test tests/outreach/desk.test.mjs",
     "start": "netlify dev",
     "build": "vite build --config cherry-viewer/vite.config.js && cp cherry-viewer/_redirects cherry-viewer-dist/_redirects",
     "test:charm-nest": "node tests/charm-nest/solver.cjs && node tests/charm-nest/functions.cjs && node tests/charm-nest/workspace.cjs && node tests/charm-nest/releases.cjs",

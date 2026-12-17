@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Sign in · 1PromptGames Outreach</title>
+  <link rel="icon" href="/.netlify/functions/outreachDesk?asset=mark.svg">
+  <link rel="stylesheet" href="/.netlify/functions/outreachDesk?asset=login.css">
+  <script defer src="/.netlify/functions/outreachDesk?asset=login.js"></script>
+</head>
+<body>
+ <main>
+  <div class="brand"><img width="34" height="34" alt="" src="/.netlify/functions/outreachDesk?asset=mark.svg">1PromptGames</div>
+  <h1>Outreach</h1>
+  <p>Sign in to the private workspace.</p>
+  <form method="post" action="/.netlify/functions/outreachDesk">
+   <label for="username">Username</label>
+   <input type="text" id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required autofocus>
+   <label for="password">Password</label>
+   <input type="password" id="password" name="password" autocomplete="current-password" required maxlength="128" aria-describedby="error">
+   <p id="error" role="alert" hidden></p>
+   <button type="submit">Sign in</button>
+  </form>
+ </main>
+</body>
+</html>
