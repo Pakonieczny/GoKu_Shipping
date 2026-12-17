@@ -7124,9 +7124,22 @@ body.em-mobile .em-smart-pop-acts button { height: 36px; padding: 0 14px; font-s
     // shared documents (Etsy meter, scrape alarm, kill switch, Gmail pill). The answer and its time are kept in
     // localStorage, which this computer's tabs share: a tab whose copy is younger than maxAgeMs uses it and asks
     // nothing; an older one asks the server and publishes the answer for the others. Two tabs whose timers fire in the
-    // same instant may both ask (never more). Storage blocked → each tab asks, as before. `force` always asks.
+    // same instant take turns checking the cache where Web Locks are available. Storage blocked → each tab asks, as before. `force` always asks.
     // Nothing here changes what is shown; it only stops N tabs reading the same document N times.
     async function emShared(key, maxAgeMs, fetcher, force) {
+      // Serialize only the read-only polls. A manual refresh never waits on a background tab.
+      if (!force && typeof navigator !== "undefined" && navigator.locks && typeof AbortSignal !== "undefined" && AbortSignal.timeout) {
+        let entered = false;
+        try {
+          return await navigator.locks.request("etsymail_shared_" + key, { signal: AbortSignal.timeout(3000) }, () => {
+            entered = true;
+            return emReadShared(key, maxAgeMs, fetcher, false);
+          });
+        } catch (err) { if (entered) throw err; } // unavailable locks only, never retry a failed request
+      }
+      return emReadShared(key, maxAgeMs, fetcher, force);
+    }
+    async function emReadShared(key, maxAgeMs, fetcher, force) {
       const lk = "etsymail_shared_" + key;
       if (!force) {
         try {
@@ -9707,7 +9720,7 @@ body.em-mobile .em-smart-pop-acts button { height: 36px; padding: 0 14px; font-s
         if (_sendWatch.get(threadId) !== w) return;
         if (state.selectedId !== threadId) return stop(0);
         const e = state.sendDelivery.get(threadId);
-        if (!document.hidden && !(e && Date.now() - e.readAt < SEND_READ_FRESH_MS)) {
+        if (!document.hidden && isSignedInShown() && !sqLive(threadId) && !(e && Date.now() - e.readAt < SEND_READ_FRESH_MS)) {
           try {
             const r = await api("etsyMailDraftSend", { query: { op: "status", draftId: "draft_" + threadId } });
             w.failures = 0;
@@ -12116,10 +12129,10 @@ body.em-mobile .em-smart-pop-acts button { height: 36px; padding: 0 14px; font-s
       // we don't need to poll while the tab is hidden, and we refresh
       // on every visibility-resume below anyway.
       _killSwitchPoller = visibleInterval(pollKillSwitch, 30 * 1000);
-      pollKillSwitch();  // immediate
+      if (isSignedInShown()) pollKillSwitch();  // immediate
     }
     onTabBecameVisible(() => {
-      if (_killSwitchPoller) pollKillSwitch();
+      if (_killSwitchPoller && isSignedInShown()) pollKillSwitch();
     });
 
     /* ══════════════════════════════════════════════════════════════
@@ -21454,7 +21467,7 @@ body.em-mobile .em-smart-pop-acts button { height: 36px; padding: 0 14px; font-s
       SQ.busy = true; SQ.timer = 0;
       try {
         if (state.selectedId !== threadId || sqIsSandbox(threadId)) return;
-        if (!document.hidden) {
+        if (!document.hidden && isSignedInShown()) {
           const r = await api("etsyMailDraftSend", { query: { op: "queue_state", threadId, n: SQ.forThread === threadId ? SQ.n : null, open: "1" } });
           SQ.fails = 0;
           sqApply(threadId, r && r.queue);

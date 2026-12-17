@@ -62,7 +62,12 @@
     const key=typeof value==='string'?value:value?.url,target=url(key);
     if(!target || !target.startsWith(endpoint+'?'))return bytes(value);
     const k='image|'+key;
-    if(!requests.has(k))requests.set(k,request(target,{},'default').then(r=>r.status===200?r.data:bytes(value),()=>bytes(value)).finally(()=>requests.delete(k)));
+    if(!requests.has(k))requests.set(k,request(target,{},'default').then(r=>r.status===200?r.data:bytes(value),e=>{
+      // A byte range cannot repair a missing file or an expired token.
+      // Let the caller recover the current link. Oversized files still use ranges.
+      if([400,401,403,404,410].includes(e.status))throw e;
+      return bytes(value);
+    }).finally(()=>requests.delete(k)));
     return requests.get(k);
   }
   const imageTasks=new WeakMap();
@@ -91,7 +96,8 @@
       if(!sheet)throw error;
       try{const preview=sheet.outputs?.preview?.url;if(!preview)throw error;
         const url=typeof window!=='undefined' && window.picUrl?window.picUrl({preview,previewAt:sheet.previewAt,previewRev:sheet.previewRev}):preview;
-        await loadImage(img,url);return;}catch{}
+        if(url!==source){await loadImage(img,url);return;}
+      }catch{}
       if(replaced())return;
       await CN.ensurePdfJs();
       const data=await bytes(sheet.outputs?.ai),task=window.pdfjsLib.getDocument({data});

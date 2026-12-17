@@ -32,7 +32,20 @@ if (etsyPictureProblems.length) throw new Error(etsyPictures.explain(etsyPicture
 fs.rmSync(path.join(root, '.netlify/functions'), { recursive: true, force: true });
 fs.rmSync(output, { recursive: true, force: true });
 fs.mkdirSync(output, { recursive: true });
-for (const name of entries) {
+// Cherry Viewer also builds main. Omit the shop's scheduled entrypoints there
+// entirely: returning early inside a scheduled handler still bills an invocation.
+// Keep helpers in source for imports and keep every ordinary endpoint (including cherryRelay).
+const viewer = process.env.SITE_ID === '344050e3-0c6a-4e0b-bc36-7afe3732d71d';
+const scheduled = new Set();
+if (viewer) {
+  const config = fs.readFileSync(path.join(root, 'netlify.toml'), 'utf8');
+  for (const section of config.split(/^(?=\[)/m)) {
+    const entry = section.match(/^\[functions\."([\w-]+)"\]/);
+    if (entry && /^\s*schedule\s*=/m.test(section)) scheduled.add(entry[1] + '.js');
+  }
+}
+const staged = entries.filter(name => !scheduled.has(name));
+for (const name of staged) {
   // A forwarding entry preserves original paths for both esbuild and zisi.
   // zisi does not resolve a symlink's relative imports from its real location.
   const text = fs.readFileSync(path.join(source, name), 'utf8');
@@ -55,4 +68,4 @@ for (const name of ['fonts', 'prompts']) {
   fs.cpSync(path.join(source, name), path.join(output, name), { recursive: true });
 }
 require('./build-public.cjs');
-console.log(`Staged ${entries.length} callable functions; helpers, self-test modules and archives are not standalone endpoints.`);
+console.log(`Staged ${staged.length} callable functions; helpers, self-test modules and archives are not standalone endpoints.`);

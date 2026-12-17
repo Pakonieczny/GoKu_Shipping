@@ -7732,9 +7732,13 @@ async function answer(event) {
   /* reads { reads: [{ op, … }] } (FASTOPEN, 23 Nov 2026): the small reads a page asks for at the same moment, in one request, side by side: fifteen of them at a page's start each woke a function of its own, 4 s each.
      Each is answered as if sent alone ({ status, body }); a read that is not on the list is refused alone. Reads only, never a write, never the cloud's own. */
   if (body.op === "reads") {
-    const answers = await Promise.all((Array.isArray(body.reads) ? body.reads : []).slice(0, 24).map(async r => {
+    const reads = Array.isArray(body.reads) ? body.reads : [];
+    // Full sheets can include refreshed links. Bound parallel work to the
+    // six records the restore screen already asks for together.
+    const sheets = reads.length <= 6 && reads.every(r => r && r.op === "getSheet" && !r.pieces);
+    const answers = await Promise.all(reads.slice(0, 24).map(async r => {
       const op = r && typeof r.op === "string" ? r.op : "";
-      if (!PAGE_READS.has(op) || !Object.prototype.hasOwnProperty.call(OPS, op)) return { status: 400, body: { error: "not one of the reads", alone: true } };
+      if ((!sheets && !PAGE_READS.has(op)) || !Object.prototype.hasOwnProperty.call(OPS, op)) return { status: 400, body: { error: "not one of the reads", alone: true } };
       const q = Object.assign({}, r); delete q.mid; if (PREFIX) q.sandbox = true; else delete q.sandbox;
       try { const out = await OPS[op](q); return { status: out && out.error ? out.status || 400 : 200, body: out }; } catch (e) { return { status: 500, body: { error: (e && e.message) || String(e) } }; }
     }));
