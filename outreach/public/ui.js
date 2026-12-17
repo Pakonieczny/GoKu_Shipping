@@ -138,8 +138,8 @@ const byid=id=>store.threads.find(t=>t.id===id),events=id=>store.events.filter(e
 let recentApproval=0
 let store=null,view=routeView(),sel=null,editing=null,search='',busy=false,timer=null,disconnected=false
 const narrow=()=>matchMedia('(max-width:775px)').matches
-const titles={approve:'Draft approved',undo:'Approval withdrawn',edit:'Draft saved',hold:'Put on hold',resume:'Returned to review',new:'New conversation',block:'On hold',draft:'New draft',received:'Reply received',sent:'Message sent'}
-function title(e){return e.title||titles[e.kind]||'Update'}
+const titles={prepare:'Opened for sending',cancel:'Returned to approved',approve:'Draft approved',undo:'Approval withdrawn',edit:'Draft saved',hold:'Put on hold',resume:'Returned to review',new:'New conversation',block:'On hold',draft:'New draft',received:'Reply received',sent:'Message sent'}
+function title(e){return e.title||(e.actor?e.actor+' · ':'')+(titles[e.kind]||'Update')}
 function pickList(v){
  if(v==='updates')return store.events
  let list=store.threads.filter(t=>v==='received'?t.lastReceived:v==='sent'?t.lastSent:channels.includes(v)?channel(t)===v:t.state===v)
@@ -237,14 +237,37 @@ function msgHtml(t){
 function action(code,label,ico,cls=''){
  return '<button data-act="'+code+'" class="btn '+cls+'">'+(ico?icon(ico):'')+label+'</button>'
 }
+function author(){return store.role==='admin'?'Paul':'Mark'}
 function buttons(t){
- if(store.role!=='admin')return '<div class="access-note">View only</div>'
+ const owner=store.role==='admin'
  let html=''
  if(editing)html=action('cancel','Cancel','','ghost')+action('save','Save draft','check','right primary')
- else if(t.state==='review')html=action('edit','Edit','edit')+action('hold','Hold','held','ghost')+'<span class="spacer paused">Sending paused</span>'+action('approve',t.replyTo?'Approve reply':'Approve draft','check','primary')
- else if(t.state==='approved')html='<span class="statusnote">'+icon('approved')+'Approved · Not sent</span>'+action('undo','Undo approval','undo','right')
- else if(t.state==='held'&&!t.stop)html=action('edit','Edit','edit')+(!t.block?action('resume','Return to review','undo','right'):'<span class="spacer statusnote">'+esc(({Access:'No channel access','Sign-in':'Sign-in required',Alternate:'Alternative pitch',Destination:'No publishing destination'})[t.audit]||'Waiting for verification')+'</span>')
+ else if(t.state==='review'||(t.state==='held'&&!t.stop)){
+  html=action('edit','Edit','edit')
+  if(!owner)html+='<span class="spacer statusnote">Paul approves the final version</span>'
+  else if(t.state==='review')html+=action('hold','Hold','held','ghost')+action('approve',t.replyTo?'Approve reply':'Approve draft','check','right primary')
+  else if(!t.block)html+=action('resume','Return to review','undo','right')
+ }else if(t.state==='approved'){
+  if(t.preparedBy===author()){
+   html=action('release','Cancel','','ghost')+action('confirm','Confirm sent','check','right primary')
+  }else{
+   if(owner)html=action('undo','Undo approval','undo','ghost')
+   if(t.preparedBy)html+='<span class="spacer statusnote">Open with '+esc(t.preparedBy)+'</span>'
+   else html+=action('prepare',url(t.destination)?'Copy & open':'Open email','ext','right primary')
+  }
+ }
  return html?'<div class="action">'+html+'</div>':''
+}
+function compose(t){
+ const linkLines=Object.values(t.links||{}).filter(u=>url(u)&&!t.body.includes(u))
+ const text=[t.body,...new Set(linkLines),t.footer].filter(Boolean).join('\n\n')
+ if(url(t.destination)){
+  navigator.clipboard.writeText(text).then(()=>say('Copied. Paste in the original conversation.')).catch(()=>say('Copy the final version before posting.'))
+  window.open(url(t.destination),'_blank','noopener,noreferrer')
+ }else{
+  const recipient=encodeURIComponent(t.destination).replace('%40','@')
+  location.href='mailto:'+recipient+'?subject='+encodeURIComponent(t.subject)+'&body='+encodeURIComponent(text.replace(/\n/g,'\r\n'))
+ }
 }
 function context(h,s,cls=''){
  return s?'<div class="context '+cls+'"><h4>'+esc(h)+'</h4><p>'+esc(s)+'</p></div>':''
@@ -318,11 +341,12 @@ function detail(t){
     h+='<div class="editor">'+(t.subject?'<label for="subject">Subject</label><input id="subject" maxlength="500" value="'+esc(t.subject)+'">':'')+'<label for="body">Message</label><textarea maxlength="40000" id="body">'+esc(t.body)+'</textarea>'+(t.footer?'<div class="mailfooter">'+esc(t.footer)+'</div>':'')+'</div>'
    }else{
     if(hasThread||t.group==='Forums'||t.draftLabel)h+='<div class="subhead">'+esc(hasThread?'Suggested reply':t.draftLabel||(t.id==='F6'?'Proposed post':'Suggested reply'))+'</div>'
-    h+=msgHtml(t)
+    h+=historyPanel(t)
    }
  }
  let approval=events(t.id).find(e=>e.kind==='approve')
  if(t.state==='approved'&&approval)h+='<div class="meta">'+icon('approved')+'Approved '+timestamp(approval.at)+'</div>'
+ if(t.state==='approved'&&t.preparedBy===author())h+='<p class="sending-note">Finish sending in '+(url(t.destination)?'the original conversation':'your mail app using '+esc(t.sender))+'. Confirm only after it has been sent.</p>'
  if(t.group==='YouTube'&&!hasThread&&url(t.profile))h+='<div class="meta">From '+esc(t.sender)+' · '+link('View channel',t.profile,'')+'</div>'
  return h
 }
@@ -383,8 +407,9 @@ async function sync(){
   if(data&&!busy&&(!store||data.version>store.version)){
    const isOwner=data.role==='admin'
    $('#role').textContent=isOwner?'Paul':'Mark'
-   $('#mode').textContent=isOwner?'Administrator':'Viewer'
+   $('#mode').textContent=isOwner?'Administrator':'Editor'
    $('#badge').textContent=isOwner?'PK':'M'
+   $('#badge').className='me '+(isOwner?'paul':'mark')
    if(editing){if(data.threads.find(t=>t.id===editing.id)?.rev!==editing.rev){$('#notice').hidden=false;$('#notice').textContent='This conversation changed. Cancel editing to review the latest version.'}return}
    const old=currentSafe(),keep=!!store;store=data
    const still=old&&current()?.rev===old.rev&&list().some(row=>idFor(row)===sel)
@@ -399,10 +424,14 @@ async function sync(){
 }
 function currentSafe(){return store&&current()}
 async function perform(op,t){
- if(!t||busy||store?.role!=='admin')return
+ if(!t||busy||!['admin','editor'].includes(store?.role))return
  if(disconnected){await sync();if(disconnected)return}
  if(op==='approve'&&Date.now()-recentApproval<850)return
  const packet={id:t.id,action:op,rev:t.rev}
+ if(op==='confirm'){
+  if(!confirm('Have you sent this exact message to '+t.name+'? Confirming records delivery in the portal.'))return
+  packet.confirmed=true
+ }
  if(op==='edit'){packet.body=$('#body').value;packet.subject=$('#subject')?.value||''}
  busy=true
  const i=list().findIndex(r=>idFor(r)===sel)
@@ -414,8 +443,9 @@ async function perform(op,t){
     sel=idForOrNull(visible[Math.min(i,visible.length-1)]);app.classList.remove('detail')
   }
   render(true)
+  if(op==='prepare'){compose(updated);return}
   const inverse={approve:'undo',hold:'resume',resume:'hold'}[op]
-  say(op==='approve'?'Approved · Nothing sent':titles[op],inverse?()=>perform(inverse,updated):null)
+  say(op==='approve'?'Approved · Nothing sent':op==='confirm'?'Recorded as sent':titles[op],inverse?()=>perform(inverse,updated):null)
  }catch(e){
   say(e.status?e.message:'Could not confirm the save. Check your connection.')
   if(e.status===409){
@@ -445,7 +475,16 @@ reading.onclick=e=>{
  const b=e.target.closest('[data-act]');if(!b||busy)return
  const a=b.dataset.act,t=current()
  if(a==='back'){if(leave()){app.classList.remove('detail');drawReading()}return}
- if(a==='edit'&&store.role==='admin'){editing=t;drawReading();return}
+ if(a==='changes'||a==='text'){
+  const changes=a==='changes'
+  if(changes&&!$('#changes').children.length)$('#changes').innerHTML=revisionList(t)
+  $('#changes').hidden=!changes
+  $('#cleanText').hidden=changes
+  for(const button of reading.querySelectorAll('.switcher button'))button.setAttribute('aria-pressed',String(button===b))
+  return
+ }
+ if(a==='release'){perform('cancel',t);return}
+ if(a==='edit'&&['admin','editor'].includes(store.role)){editing=t;drawReading();return}
  if(a==='cancel'){editing=null;drawReading();sync();return}
  if(a==='prev'||a==='next'){
   const ls=list(),i=ls.findIndex(t=>idFor(t)===sel)+(a==='next'?1:-1);if(ls[i])move(idFor(ls[i]));return

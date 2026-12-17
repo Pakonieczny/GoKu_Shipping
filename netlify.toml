@@ -8,7 +8,6 @@
   node_bundler = "esbuild"
 
 [functions."outreachDesk"]
-  external_node_modules = ["@google-cloud/firestore"]
   included_files = ["outreach/public/**"]
 
 # Native packages and Firestore runtime proto files are copied only to endpoints

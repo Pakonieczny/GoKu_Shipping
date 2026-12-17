@@ -1,22 +1,34 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {createHmac,randomBytes} from 'node:crypto'
+import {createHmac,randomBytes,pbkdf2Sync,createHash} from 'node:crypto'
+import {archive} from '../../outreach/archive.mjs'
 import {serve} from '../../outreach/core.mjs'
 const site='https://outreach.goldenspike.app',api='/.netlify/functions/outreachDesk'
 const h=(key,v)=>createHmac('sha256',key).update(v).digest(),root=randomBytes(32)
 const derive=k=>h(root,'outreach/v1/'+k).toString('base64url')
 const mark=randomBytes(8).toString('hex'),paul=derive('login/admin').slice(0,24)
-const verifier=h(derive('login/viewer').slice(0,24),mark).toString('hex')
+const account=pass=>{const salt=randomBytes(16);return {salt:salt.toString('hex'),proof:pbkdf2Sync(pass,salt,600000,32,'sha256').toString('hex')}}
+const fingerprint=createHash('sha256').update(derive('operator')).digest('hex')
+const access={key:root.toString('hex'),mark:account(mark),paul:account(paul)}
 const worker={Authorization:'Bearer '+derive('operator')}
 const entry={id:'01',rev:1,state:'review',sender:'owner@example.test',destination:'https://example.test/',name:'Test',links:{},body:'Private fixture',subject:'',block:''}
 const fixture={version:1,threads:[entry],events:[{seq:1,kind:'update'}],suppressed:[],sender:entry.sender}
 function setup(){
- let rec,failed=0
- const store={read:async()=>rec,transaction:async f=>f(rec,x=>{rec=x}),locked:async()=>failed>=6,failedLogin:async()=>++failed<=6}
+ const entries=new Map([['access-v1',access]])
+ const store=archive(()=>({
+  get:async k=>entries.get(k),
+  list:async()=>({blobs:[...entries.keys()].map(key=>({key}))}),
+  setJSON:async(k,v,options)=>{
+   assert.equal(options.onlyIfNew,true)
+   if(entries.has(k))return {modified:false}
+   entries.set(k,v)
+   return {modified:true}
+  }
+ }))
  const call=async(body,headers={},path=api,now=21000,host=site)=>{
   const opts={headers:{Origin:site,'X-Outreach':'desk','Content-Type':'application/json',...headers}}
   if(body)Object.assign(opts,{body:JSON.stringify(body),method:'POST'})
-  return serve(new Request(host+path,opts),root.toString('hex'),store,verifier,now)
+  return serve(new Request(host+path,opts),store,fingerprint,now)
  }
  const auth=async(username,password)=>{
   const res=await call({action:'login',username,password})
@@ -38,24 +50,24 @@ test('domain isolation, authentication and private asset boundary',async()=>{
  assert.equal((await call({action:'login',username:'Paul',password:mark})).status,401)
  assert.equal((await call({action:'login',username:'NotMark',password:mark})).status,401)
  const v=await auth('Mark',mark)
- assert.equal((await call(null,{Cookie:v.Cookie.replace('viewer','admin')})).status,401)
+ assert.equal((await call(null,{Cookie:v.Cookie.replace('editor','admin')})).status,401)
  assert.equal((await call(null,v,api,60000)).status,401)
  assert.match((await call({action:'logout'},v)).headers.get('set-cookie'),/Max-Age=0/)
 })
-test('Mark can read, cannot edit, approve, release, import or impersonate Paul',async()=>{
+test('Mark can read but cannot approve, release, import or impersonate Paul',async()=>{
  const {call,auth,store}=setup()
  const init={action:'sync',snapshot:fixture,base:0}
  assert.equal((await call(init,worker)).status,200)
  assert(!JSON.stringify(await store.read()).includes(entry.body))
  const v=await auth('mark',mark)
  const info=await (await call(null,v)).json()
- assert.equal(info.role,'viewer');assert.equal(info.threads[0].body,entry.body)
+ assert.equal(info.role,'editor');assert.equal(info.threads[0].body,entry.body)
  assert.equal(info.suppressed,undefined)
- for(const action of ['edit','approve','undo','resume','hold','sync','sent','received','new']){
+ for(const action of ['approve','undo','resume','hold','sync','sent','received','new']){
   assert.equal((await call({...init,role:'admin',id:'01',rev:1,action},v)).status,403)
  }
  assert.deepEqual(await (await call(null,worker)).json(),fixture)
- assert.equal((await call(null,v,api+'?since=1&as=viewer')).status,204)
+ assert.equal((await call(null,v,api+'?since=1&as=editor')).status,204)
 })
 test('Paul can edit and approve only the latest draft. Approval does not send.',async()=>{
  const {call,auth}=setup()
@@ -82,4 +94,37 @@ test('blocked contacts and suppressed addresses cannot be approved',async()=>{
  await call({action:'sync',snapshot:{...fixture,threads:[hold],suppressed:[entry.destination]},base:0},worker)
  const owner=await auth('Paul',paul)
  assert.equal((await call({action:'resume',id:'01',rev:1},owner)).status,409)
+})
+test('edits identify the authenticated writer, final approval belongs to Paul, sending is manual',async()=>{
+ const {call,auth}=setup()
+ await call({action:'sync',snapshot:fixture,base:0},worker)
+ const v=await auth('Mark',mark),p=await auth('Paul',paul)
+ const change=(action,rev,who,more={})=>call({action,rev,id:'01',...more},who)
+ assert.equal((await change('prepare',1,v)).status,409)
+ const item=await (await change('edit',1,v,{actor:'Paul',body:'By Mark'})).json()
+ assert.equal(item.events[0].actor,'Mark')
+ assert.equal(item.events[0].previous.body,entry.body)
+ const fin=await (await change('edit',2,p,{body:'By Paul'})).json()
+ assert.equal(fin.events[0].actor,'Paul')
+ assert.equal(fin.events[0].previous.body,'By Mark')
+ assert.equal((await change('approve',3,v)).status,403)
+ assert.equal((await change('approve',3,p)).status,200)
+ assert.equal((await change('edit',4,v,{body:'Changed'})).status,409)
+ const prepared=await (await change('prepare',4,v)).json()
+ assert.equal(prepared.threads[0].state,'approved')
+ assert.equal(prepared.threads[0].preparedBy,'Mark')
+ assert.equal((await change('confirm',5,v)).status,409)
+ assert.equal((await change('confirm',5,p,{confirmed:true})).status,409)
+ const sent=await (await change('confirm',5,v,{confirmed:true})).json()
+ assert.equal(sent.events[0].snapshot.body,'By Paul')
+ assert.equal(sent.events[0].actor,'Mark')
+ assert.equal(sent.threads[0].state,'sent')
+ assert.equal((await change('confirm',5,v,{confirmed:true})).status,409)
+})
+test('simultaneous saves cannot replace each other',async()=>{
+ const {call,auth}=setup()
+ await call({action:'sync',snapshot:fixture,base:0},worker)
+ const v=await auth('Mark',mark)
+ const answers=await Promise.all(['A','B'].map(body=>call({action:'edit',id:'01',rev:1,body},v)))
+ assert.deepEqual(answers.map(r=>r.status).sort(),[200,409])
 })

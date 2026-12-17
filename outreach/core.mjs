@@ -1,4 +1,5 @@
-import { createCipheriv,createDecipheriv,createHash,createHmac,randomBytes,timingSafeEqual } from 'node:crypto'
+import { createCipheriv,createDecipheriv,pbkdf2,createHash,createHmac,randomBytes,timingSafeEqual } from 'node:crypto'
+import {promisify} from 'node:util'
 import { gzipSync,gunzipSync } from 'node:zlib'
 import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
@@ -20,7 +21,7 @@ function reply(body,status=200,extra={},type='application/json'){
 const problem=(status,error)=>reply({error},status)
 const expired=()=>problem(401,'Please sign in to continue.')
 const denied=()=>problem(403,'This action requires administrator access.')
-const conflict=()=>problem(409,'This version has changed. Refresh to review the latest draft.')
+export const conflict=()=>problem(409,'This version has changed. Refresh to review the latest draft.')
 function asset(file){
  const types={html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml'}
  return reply(readFileSync(join(process.cwd(),'outreach/public',file)),200,{},types[file.split('.').pop()])
@@ -28,17 +29,22 @@ function asset(file){
 function setCookie(value,seconds){
  return {'Set-Cookie':cookie+'='+value+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+seconds}
 }
-function credentials(root){
- if(!/^[a-f0-9]{64}$/.test(root||''))throw Error('Configuration')
- const derive=label=>keyed(Buffer.from(root,'hex'),'outreach/v1/'+label)
- return {password:r=>derive('login/'+r).toString('base64url').slice(0,24),
-  sync:derive('operator').toString('base64url'), data:derive('data'),sessions:derive('sessions')}
+const derivePassword=promisify(pbkdf2)
+const sha=value=>createHash('sha256').update(value).digest('hex')
+function credentials(profile){
+ const key=Buffer.from(profile.key,'hex')
+ return {data:keyed(key,'desk/records'),sessions:keyed(key,'desk/session')}
+}
+async function matches(profile,login,pass){
+ const account=login==='paul'?profile.paul:profile.mark
+ const proof=await derivePassword(pass,Buffer.from(account.salt,'hex'),600000,32,'sha256')
+ return same(proof.toString('hex'),account.proof)&&['mark','paul'].includes(login)
 }
 function user(req,keys,now){
  const value=(req.headers.get('cookie')||'').split(/;\s*/).find(x=>x.startsWith(cookie+'='))?.slice(cookie.length+1)
  if(!value||value.length>180)return null
  const [role,until,nonce,tag,...extra]=value.split('.')
- if(extra.length||!['admin','viewer'].includes(role)||!(+until>now)||+until>now+life)return null
+ if(extra.length||!['admin','editor'].includes(role)||!(+until>now)||+until>now+life)return null
  return same(tag,keyed(keys.sessions,[role,until,nonce].join('.')).toString('base64url'))?role:null
 }
 function issue(role,keys,now){
@@ -81,25 +87,42 @@ function acceptable(s){
     (!['review','approved'].includes(t.state)||valid(t,s))&&
     (t.state!=='approved'||digest(payload(t))===t.approval))
 }
-function change(s,d){
+function change(s,d,role){
+ const actor=role==='admin'?'Paul':'Mark'
+ if(role!=='admin'&&!['edit','prepare','confirm','cancel'].includes(d.action))return denied()
  const t=s.threads.find(t=>t.id===d.id),a=d.action
  if(!t||t.rev!==d.rev||t.stop)return conflict()
  let meta={}
+ const at=new Date().toISOString()
+ let kind=a
  if(a==='edit'&&['review','held'].includes(t.state)){
   if(!isString(d.body)||(t.subject&&(!isString(d.subject,500)||/[\r\n]/.test(d.subject))))return problem(400,'Check the message and subject.')
+  const previous={subject:t.subject,body:t.body}
   t.body=d.body.trim()
   if(t.subject)t.subject=d.subject.trim()
+  if(t.body===previous.body&&t.subject===previous.subject)return problem(400,'No changes to save.')
+  meta={previous,current:{subject:t.subject,body:t.body}}
   t.links=Object.fromEntries(Object.entries(t.links).filter(([label])=>t.body.includes(label)))
  }else if(a==='approve'&&t.state==='review'&&valid(t,s)){
   const snapshot=payload(t)
   t.approval=digest(snapshot);t.state='approved'
   meta={snapshot,digest:t.approval}
- }else if(a==='undo'&&t.state==='approved'){delete t.approval;t.state='review'}
+ }else if(a==='undo'&&t.state==='approved'){
+  delete t.approval;delete t.preparedBy;t.state='review'
+ }else if(['prepare','cancel','confirm'].includes(a)&&t.state==='approved'&&valid(t,s)&&t.approval===digest(payload(t))){
+  // A handoff only opens a native composer. Nothing here can transmit a message.
+  if(a==='prepare'&&!t.preparedBy)t.preparedBy=actor
+  else if(a==='cancel'&&t.preparedBy===actor)delete t.preparedBy
+  else if(a==='confirm'&&t.preparedBy===actor&&d.confirmed===true){
+   kind='sent';meta={snapshot:payload(t),confirmation:'manual'}
+   t.state='sent';t.lastSent=at;delete t.approval;delete t.preparedBy;delete t.recommendation
+  }else return conflict()
+ }
  else if(a==='hold'&&t.state==='review')t.state='held'
  else if(a==='resume'&&t.state==='held'&&valid(t,s))t.state='review'
  else return conflict()
  t.rev++
- s.events.unshift({id:t.id,seq:++s.version,kind:a,at:new Date().toISOString(),...meta})
+ s.events.unshift({id:t.id,seq:++s.version,kind,actor,at,...meta})
 }
 function visible(s,role){
  // The operator-only suppression list and receipt IDs are never sent to a browser.
@@ -112,44 +135,54 @@ function visible(s,role){
  })
  return {version,sender,threads,events,role}
 }
-export async function serve(req,root,store,viewerVerifier,now=Math.floor(Date.now()/1000)){
+export async function serve(req,store,fingerprint,now=Math.floor(Date.now()/1000)){
  const u=new URL(req.url)
  if(u.origin!==origin||!['GET','POST'].includes(req.method))return problem(404,'Not found.')
- const keys=credentials(root),post=req.method==='POST',role=user(req,keys,now)
+ const post=req.method==='POST'
+ const publicRequest=!post&&req.headers.get('X-Outreach')!=='desk'
+ const file=u.searchParams.get('asset')
+ if(publicRequest&&['mark.svg','login.js','login.css'].includes(file))return asset(file)
+ if(publicRequest&&!file&&!req.headers.get('cookie')?.includes(cookie+'='))return asset('login.html')
+ const token=req.headers.get('authorization')||''
+ const operator=/^Bearer [A-Za-z0-9_-]{43}$/.test(token)&&same(sha(token.slice(7)),fingerprint)
+ if(!operator&&!post&&!publicRequest&&!req.headers.get('cookie')?.includes(cookie+'='))return expired()
+ const profile=await store.profile()
+ const keys=profile&&credentials(profile)
+ const role=keys&&user(req,keys,now)
  if(!post&&req.headers.get('X-Outreach')!=='desk'){
-  const file=u.searchParams.get('asset')
   if(!file)return asset(role?'index.html':'login.html')
-  if(['mark.svg','login.js','login.css'].includes(file))return asset(file)
   if(!role)return expired()
-  return ['ui.css','ui.js'].includes(file)?asset(file):problem(404,'Not found.')
+  return ['ui.css','ui.js','changes.js'].includes(file)?asset(file):problem(404,'Not found.')
  }
  if(req.headers.get('X-Outreach')!=='desk')return denied()
- const operator=same(req.headers.get('Authorization'),'Bearer '+keys.sync)
  if(!operator&&(req.headers.get('sec-fetch-site')||'same-origin')!=='same-origin')return denied()
  let d
  if(post){
   if(!operator&&req.headers.get('origin')!==origin)return denied()
   if(!/^application\/json(?:;|$)/i.test(req.headers.get('Content-Type')||''))return problem(415,'Expected JSON.')
   const body=await req.text()
-  if(body.length>(operator?4400000:role==='admin'?260000:1024))return problem(413,'Request too large.')
+  if(body.length>(operator?4400000:role?260000:1024))return problem(413,'Request too large.')
   try{d=JSON.parse(body)}catch{return problem(400,'Invalid request.')}
   if(!d||typeof d!=='object'||Array.isArray(d))return problem(400,'Invalid request.')
+  if(operator&&d.action==='setup'){
+   const validAccount=t=>t&&/^[0-9a-f]{32}$/.test(t.salt)&&/^[0-9a-f]{64}$/.test(t.proof)
+   if(profile||!validAccount(d.mark)||!validAccount(d.paul))return conflict()
+   const account=t=>({salt:t.salt,proof:t.proof})
+   const added=await store.provision({key:randomBytes(32).toString('hex'),mark:account(d.mark),paul:account(d.paul)})
+   return added?reply({ready:true}):conflict()
+  }
   if(d.action==='login'){
+   if(!profile)return problem(503,'Setting up the workspace.')
    const login=typeof d.username==='string'?d.username.trim().toLowerCase():''
    const pass=typeof d.password==='string'?d.password:''
-   const admin=same(pass,keys.password('admin'))&&login==='paul'
-   const viewer=same(keyed(keys.password('viewer'),pass).toString('hex'),viewerVerifier||'')&&login==='mark'
-   if(!admin&&!viewer){
-    if(!await store.failedLogin(now))return problem(429,'Please wait a few minutes before trying again.')
-    return problem(401,'Check your username and password.')
-   }
-   if(!admin&&await store.locked(now))return problem(429,'Please wait a few minutes before trying again.')
-   return reply({ok:true},200,issue(admin?'admin':'viewer',keys,now))
+   if(!await matches(profile,login,pass))return problem(401,'Check your username and password.')
+   return reply({ok:true},200,issue(login==='paul'?'admin':'editor',keys,now))
   }
   if(d.action==='logout')return reply({ok:true},200,setCookie('',0))
  }
+ if(operator&&!profile)return reply({setup:true})
  if(!role&&!operator)return expired()
- if(post&&role!=='admin'&&!operator)return denied()
+ if(post&&!operator&&role!=='admin'&&!['edit','prepare','cancel','confirm'].includes(d.action))return denied()
  if(!post){
   const s=open(await store.read(),keys.data)
   if(!s)return operator?reply({version:0}):problem(503,'The workspace is being prepared.')
@@ -157,17 +190,22 @@ export async function serve(req,root,store,viewerVerifier,now=Math.floor(Date.no
   if(u.searchParams.get('since')===String(s.version)&&u.searchParams.get('as')===role)return reply(null,204)
   return reply(visible(s,role))
  }
- return store.transaction(async (record,save)=>{
+ return store.append(async (record,save)=>{
   let s=open(record,keys.data)
   if(operator){
    if(d.action!=='sync'||d.base!==(s?.version??0)||!acceptable(d.snapshot)||d.snapshot.version<=d.base)return conflict()
    if(s&&(!s.threads.every(t=>d.snapshot.threads.some(z=>z.id===t.id&&z.rev>=t.rev))||
      !s.suppressed.every(v=>d.snapshot.suppressed.includes(v))||
      stable(d.snapshot.events.filter(e=>e.seq<=d.base))!==stable(s.events)))return conflict()
+   if(s)for(const t of d.snapshot.threads){
+    const prior=s.threads.find(r=>r.id===t.id)
+    if(t.state==='approved'&&(!prior||prior.state!=='approved'||prior.approval!==t.approval))return denied()
+    if(t.state!=='approved')delete t.preparedBy
+   }
    s=d.snapshot
   }else{
    if(!s)return conflict()
-   const err=change(s,d)
+   const err=change(s,d,role)
    if(err)return err
   }
   save(seal(s,keys.data))

@@ -241,3 +241,21 @@ svg.brand-ProductHunt{color:#dc5e36}
 #logout{padding:5px 0 5px 6px;margin-left:auto;color:var(--purple2);font-weight:550;white-space:nowrap}
 #logout:hover{text-decoration:underline}
 .access-note{padding:14px var(--pad);border-top:1px solid var(--line);color:var(--gray);font-size:14px}
+.paul{--writer:#05469a;--tint:#e6efff}
+.mark{--writer:#005736;--tint:#dff5e8}
+.profile .me{background:var(--tint);color:var(--writer);font-size:14px}
+.switcher{display:inline-flex;margin:0 0 20px;border:1px solid #d9dae4;border-radius:9px;background:#f5f5f9;padding:3px;gap:3px}
+.switcher button{color:#454754;border-radius:6px;font-size:14px;font-weight:560;padding:6px 12px}
+.switcher button[aria-pressed=true]{background:#fff;color:#191927;box-shadow:0 1px 4px #19192721}
+.switcher button span{margin-left:3px}
+.revision{border-bottom:1px solid #dedfe7}
+.revision summary{padding:13px 0;cursor:pointer;color:#414451;font-size:14px}
+.revision summary span{display:inline-block;margin:0 6px;color:var(--writer);font-size:15px;font-weight:700}
+.revision summary span:before{content:'';display:inline-block;width:9px;height:9px;margin-right:7px;border-radius:50%;background:currentColor}
+.revisionContent{font-size:16px;color:#282935;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;padding:4px 0 20px}
+.revisionContent ins,.revisionContent del{color:var(--writer);background:var(--tint);font-weight:620;padding:2px 1px;text-decoration-thickness:1.5px}
+.revisionContent ins{text-decoration-line:underline;text-underline-offset:3px}
+.revisionContent del{background:white;text-decoration-line:line-through}
+.revisionContent del+ins{margin-left:.22em}
+.revSubject{margin-bottom:14px;font-weight:600}
+.sending-note{margin-top:18px;font-size:14px;color:#404257}
