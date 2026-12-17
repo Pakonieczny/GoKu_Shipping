@@ -202,3 +202,49 @@ test('replacements, removals, punctuation and repeated saves preserve the exact 
   current=next
  }
 })
+
+test('two drafts share one approval, retain original edits and restore both copies on undo',async()=>{
+ const {call,auth}=setup()
+ const owner=await auth('Paul',paul),editor=await auth('Mark',mark)
+ const second={subject:'Second subject',body:'Second text',title:'New heading',topic:'New topic',why:'New context',links:{Second:'https://example.org/'}}
+ const seed={...fixture,threads:[{...entry,second,subject:'Original subject',title:'Old heading',topic:'Previous',why:'Original context'}]}
+ assert.equal((await call({action:'sync',snapshot:seed,base:0},worker)).status,200)
+ const action=(action,rev,auth,changes={})=>call({id:'01',action,rev,...changes},auth)
+ const original=await (await action('edit',1,editor,{body:'Green text',subject:'First'})).json()
+ assert.deepEqual(original.threads[0].second,second)
+ assert.equal((await action('editSecond',1,editor,{subject:'Stale',body:'Conflict'})).status,409)
+ const edited=await (await action('editSecond',2,editor,{body:'Second revised',subject:'New subject'})).json()
+ assert.equal(edited.threads[0].body,'Green text')
+ assert.equal(edited.threads[0].second.body,'Second revised')
+ assert.equal(edited.events[0].kind,'editSecond')
+ assert.deepEqual(edited.events[1],original.events[0])
+ assert.equal((await action('approveSecond',3,editor)).status,403)
+ const approved=await (await action('approveSecond',3,owner)).json()
+ assert.equal(approved.threads.length,1)
+ assert.equal(approved.threads[0].body,'Second revised')
+ assert.equal(approved.threads[0].subject,'New subject')
+ assert.equal(approved.threads[0].title,second.title)
+ assert.equal(approved.threads[0].destination,entry.destination)
+ assert.equal(approved.threads[0].originalCopy.body,'Green text')
+ assert.equal((await action('approve',4,owner)).status,409)
+ assert.equal((await action('editSecond',4,editor,{body:'Late',subject:'No'})).status,409)
+ const restored=await (await action('undo',4,owner)).json()
+ assert.deepEqual(restored.threads[0],{...edited.threads[0],rev:5})
+ const first=await (await action('approve',5,owner)).json()
+ assert.equal(first.threads[0].body,'Green text')
+ assert.equal(first.threads[0].second.body,'Second revised')
+ assert.equal((await action('approveSecond',6,owner)).status,409)
+ assert.equal(first.events.some(e=>e.kind==='sent'),false)
+})
+test('a second draft cannot lift a hold, grant approval to an editor or override contact fields',async()=>{
+ const {call,auth}=setup()
+ const owner=await auth('Paul',paul)
+ const second={body:'Other draft',subject:'',links:{},destination:'https://bad.example/',state:'approved'}
+ const seed={...fixture,threads:[{...entry,second,state:'held',block:'Needs a destination'}]}
+ assert.equal((await call({action:'sync',snapshot:seed,base:0},worker)).status,200)
+ assert.equal((await call({action:'approveSecond',rev:1,id:'01'},owner)).status,409)
+ const saved=await (await call({action:'editSecond',rev:1,id:'01',body:'Another'},owner)).json()
+ assert.equal(saved.threads[0].state,'held')
+ assert.equal(saved.threads[0].destination,entry.destination)
+ assert.equal(saved.threads[0].block,seed.threads[0].block)
+})

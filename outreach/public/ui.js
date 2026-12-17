@@ -134,17 +134,34 @@ function avatar(t){
  const txt=initials[t.id]||(t.name.startsWith('@')?t.name.slice(1,3):t.name.split(/\s+/).slice(0,2).map(v=>v[0]).join('')).toUpperCase()
  return '<span aria-hidden="true" class="avatar av'+(hues[t.id]??(t.priority%8))+'">'+esc(txt)+'</span>'
 }
-const byid=id=>store.threads.find(t=>t.id===id),events=id=>store.events.filter(e=>e.id===id)
+let cleanEdition=new URLSearchParams(location.search).get('version')==='2'
+function hasSecond(t){
+ return t?.second&&!t.stop&&!t.replyTo&&!t.lastSent&&!t.lastReceived&&['review','held'].includes(t.state)
+}
+function displayed(t){
+ if(!t)return t
+ if(t.originalCopy&&t.state==='approved')return {...t,cleanView:true}
+ if(!cleanEdition||!hasSecond(t))return t
+ const {body,subject,links,title,topic,why}=t.second
+ return {...t,body,subject,links,title,topic,why,cleanView:true}
+}
+function editionPicker(t){
+ if(!hasSecond(t))return ''
+ return '<div class="edition" role="group" aria-label="Draft version">'+
+  '<button data-act="first" aria-pressed="'+(!t.cleanView)+'">Original</button>'+
+  '<button data-act="second" aria-pressed="'+!!t.cleanView+'">Version 2 · Clean</button></div>'
+}
+const byid=id=>displayed(store.threads.find(t=>t.id===id)),events=id=>store.events.filter(e=>e.id===id)
 let recentApproval=0
 let store=null,view=routeView(),sel=null,editing=null,search='',busy=false,timer=null,disconnected=false
 let syncing=false,editingLatest=null
 const initialThread=new URLSearchParams(location.search).get('thread')
 const narrow=()=>matchMedia('(max-width:775px)').matches
-const titles={prepare:'Opened for sending',cancel:'Returned to approved',approve:'Draft approved',undo:'Approval withdrawn',edit:'Draft saved',hold:'Put on hold',resume:'Returned to review',new:'New conversation',block:'On hold',draft:'New draft',received:'Reply received',sent:'Message sent'}
+const titles={editSecond:'Version 2 saved',prepare:'Opened for sending',cancel:'Returned to approved',approve:'Draft approved',undo:'Approval withdrawn',edit:'Draft saved',hold:'Put on hold',resume:'Returned to review',new:'New conversation',block:'On hold',draft:'New draft',received:'Reply received',sent:'Message sent'}
 function title(e){return e.title||(e.actor?e.actor+' · ':'')+(titles[e.kind]||'Update')}
 function pickList(v){
  if(v==='updates')return store.events
- let list=store.threads.filter(t=>v==='received'?t.lastReceived:v==='sent'?t.lastSent:channels.includes(v)?channel(t)===v:t.state===v)
+ let list=store.threads.map(displayed).filter(t=>v==='received'?t.lastReceived:v==='sent'?t.lastSent:channels.includes(v)?channel(t)===v:t.state===v)
  const rec=t=>t.recommendation&&t.state==='review'&&t.lastReceived?1:0
  if(v==='received'||v==='sent'){
    const k=v==='sent'?'lastSent':'lastReceived'
@@ -155,7 +172,7 @@ function pickList(v){
    const order=['Group conversations','Community conversations','Public topic summaries','New group posts','Community posts','Community servers','Moderator inquiries','Our server','Our posts','Skip']
    list.sort((a,b)=>order.indexOf(section(a))-order.indexOf(section(b))||section(a).localeCompare(section(b))||a.priority-b.priority)
  }else if(v==='held'||v==='review'){
-   const rank=t=>v==='review'&&rec(t)?-2:v==='review'&&t.priority<4?-1:channels.indexOf(channel(t))
+   const rank=t=>v==='review'&&rec(t)?-2:channels.indexOf(channel(t))
    list.sort((a,b)=>rank(a)-rank(b)||a.priority-b.priority)
  }else if(v==='approved')list.sort((a,b)=>events(b.id)[0].seq-events(a.id)[0].seq)
  else list.sort((a,b)=>rec(b)-rec(a)||a.priority-b.priority)
@@ -200,7 +217,7 @@ function rowHtml(r){
    status='<span class="fit-score" aria-label="Outreach fit '+esc(score)+' out of 10">'+esc(score)+'<small>/10</small></span>'+status
  }
  const heading=act&&isRevision(r)?writerLabel(r.actor)+' edited':esc(name)
- return '<button class="row" data-item="'+esc(aid)+'" aria-current="'+(sel===aid)+'">'+(t?avatar(t):'<span class="avatar">'+icon('updates')+'</span>')+'<span class="row-info"><span class="row-line"><span class="row-main">'+heading+'</span>'+(when?'<span class="row-time">'+dateTime(when,true)+'</span>':'')+status+'</span><span class="row-sub">'+esc(sub)+'</span>'+(!act?rowChanges(t):'')+'</span></button>'
+ return '<button class="row" data-item="'+esc(aid)+'" aria-current="'+(sel===aid)+'">'+(t?avatar(t):'<span class="avatar">'+icon('updates')+'</span>')+'<span class="row-info"><span class="row-line"><span class="row-main">'+heading+'</span>'+(when?'<span class="row-time">'+dateTime(when,true)+'</span>':'')+status+'</span><span class="row-sub">'+esc(sub)+'</span>'+(!act&&!t.cleanView?rowChanges(t):'')+'</span></button>'
 }
 function drawList(keep){
  const ls=list()
@@ -208,11 +225,11 @@ function drawList(keep){
  let last=''
  rows.innerHTML=ls.map(t=>{
   let group=''
-  if(view==='review')group=t.recommendation?'Suggested replies':t.priority<4?'Planned first':names[channel(t)]
+  if(view==='review')group=t.recommendation?'Suggested replies':names[channel(t)]
   if(view==='held')group=names[channel(t)]
   if(channels.includes(view))group=section(t)
   if(view==='received'&&!search)group=t.recommendation&&t.state==='review'?'Worth replying to':'All other replies'
-  const head=group!==last?'<div class="groupname">'+(group==='Planned first'?icon('star'):'')+esc(group)+'</div>':''
+  const head=group!==last?'<div class="groupname">'+esc(group)+'</div>':''
   last=group
   return head+rowHtml(t)
  }).join('')||'<div class="placeholder">'+(search?'No matching conversations.':descriptions[view]||'No conversations yet.')+'</div>'
@@ -245,11 +262,11 @@ function author(){return store.role==='admin'?'Paul':'Mark'}
 function buttons(t){
  const owner=store.role==='admin'
  let html=''
- if(editing)html=action('cancel','Cancel','','ghost')+action('preview','Preview changes','','')+action('save','Save draft','check','right primary')
+ if(editing)html=action('cancel','Cancel','','ghost')+action('preview',t.cleanView?'Preview':'Preview changes','','')+action('save','Save draft','check','right primary')
  else if(t.state==='review'||(t.state==='held'&&!t.stop)){
   html=action('edit','Edit','edit')
   if(!owner)html+='<span class="spacer statusnote">Paul approves the final version</span>'
-  else if(t.state==='review')html+=action('hold','Hold','held','ghost')+action('approve',t.replyTo?'Approve reply':'Approve draft','check','right primary')
+  else if(t.state==='review')html+=action('hold','Hold','held','ghost')+action('approve',t.replyTo?'Approve reply':t.cleanView?'Approve version 2':t.second?'Approve original':'Approve draft','check','right primary')
   else if(!t.block)html+=action('resume','Return to review','undo','right')
  }else if(t.state==='approved'){
   if(t.preparedBy===author()){
@@ -322,7 +339,7 @@ function assessment(t){
    const vids=data.videos.map((id,i)=>link(compactCount(data.views[i]),'https://www.youtube.com/watch?v='+id,'')).join(' · ')
    sources='<p>'+link('YouTube videos',t.profile.replace('/about','/videos'),'')+' · Newest to oldest · '+esc(data.ages)+'</p><p class="view-links">'+vids+'</p>'
  }
- const summary=yt?data.audience:data.reason
+ const summary=yt?data.audience:t.cleanView&&t.why?t.why:data.reason
  const extra=yt?data.reason:data.audience
  return '<section class="fit" aria-label="Outreach research"><dl>'+metric('Outreach fit',data.score+'/10')+stats+'</dl><p>'+esc(summary)+'</p>'+
    '<details><summary>Why this score <span>· '+esc(d)+'</span></summary><p>'+esc(extra)+'</p><p class="parts">'+esc(scores)+'</p><p>'+esc(rubric)+' '+esc(note)+'</p>'+sources+'</details></section>'
@@ -330,8 +347,8 @@ function assessment(t){
 function detail(t){
  const hasThread=t.lastReceived||t.lastSent
  const who='<div class="who">'+avatar(t)+'<div class="person"><h2>'+esc(t.name)+'</h2>'+route(t)+'</div><span class="badge '+t.state+'">'+esc(t.state==='held'&&t.audit&&t.audit!=='Review'?t.audit:states[t.state])+'</span></div>'
- let h=who+(!hasThread&&!editing?assessment(t):'')
- if((t.group==='Forums'||t.topic)&&!hasThread)h+='<div class="context"><h4>'+esc(t.title)+'</h4><p>'+esc(t.topic)+'</p><p>'+esc(t.why)+'</p></div>'
+ let h=who+(!editing?editionPicker(t):'')+(!hasThread&&!editing?assessment(t):'')
+ if((t.group==='Forums'||t.topic)&&!hasThread)h+='<div class="context"><h4>'+esc(t.title)+'</h4><p>'+esc(t.topic)+'</p>'+(t.cleanView&&t.assessment?'':'<p>'+esc(t.why)+'</p>')+'</div>'
  if(t.id==='S5'&&!t.destination&&!hasThread)h+=context('Our accounts','This draft can be used on X, Threads or Bluesky. No X conversation has been selected.')
  if(t.audit&&!hasThread){
    const l=t.state==='skipped'?'Why skip':t.block?'Reason for hold':'Posting rules'
@@ -345,10 +362,11 @@ function detail(t){
     h+='<div id="incoming" role="status" hidden></div><div class="editor">'+(t.subject?'<label for="subject">Subject</label><input id="subject" maxlength="500" value="'+esc(t.subject)+'">':'')+'<label for="body">Message</label><textarea maxlength="40000" id="body">'+esc(t.body)+'</textarea>'+(t.footer?'<div class="mailfooter">'+esc(t.footer)+'</div>':'')+'</div><div id="preview" hidden></div>'
    }else{
     if(hasThread||t.group==='Forums'||t.draftLabel)h+='<div class="subhead">'+esc(hasThread?'Suggested reply':t.draftLabel||(t.id==='F6'?'Proposed post':'Suggested reply'))+'</div>'
-    h+=historyPanel(t)
+    h+=t.cleanView?msgHtml(t):historyPanel(t)
    }
  }
  if(['sent','received','skipped'].includes(t.state)||t.stop)h+=versionHistory(t)
+ if(t.state==='approved'&&(t.second||t.originalCopy))h+='<div class="minor">'+(t.originalCopy?'Version 2':'Original')+'</div>'
  let approval=events(t.id).find(e=>e.kind==='approve')
  if(t.state==='approved'&&approval)h+='<div class="meta">'+icon('approved')+'Approved '+timestamp(approval.at)+'</div>'
  if(t.state==='approved'&&t.preparedBy===author())h+='<p class="sending-note">Finish sending in '+(url(t.destination)?'the original conversation':'your mail app using '+esc(t.sender))+'. Confirm only after it has been sent.</p>'
@@ -416,9 +434,14 @@ function previewDraft(){
  const panel=$('#preview'),show=panel.hidden
  $('.editor').hidden=show
  panel.hidden=!show
- $('[data-act=preview]').textContent=show?'Keep editing':'Preview changes'
+ $('[data-act=preview]').textContent=show?'Keep editing':editing.cleanView?'Preview':'Preview changes'
  if(!show){$('#body').focus();return}
  const current=draftInput()
+ if(editing.cleanView){
+  panel.innerHTML=msgHtml({...editing,...current})
+  panel.scrollIntoView({block:'start'})
+  return
+ }
  const unsaved={actor:author(),seq:0,previous:editing,current}
  panel.innerHTML='<div class="previewTitle">'+writerLabel(author())+' · Unsaved preview</div>'+
   trackedMessage({...editing,...current},[unsaved,...draftRevisions(editing)])
@@ -429,7 +452,7 @@ function newerDraft(latest){
  editingLatest=latest
  const box=$('#incoming'),revs=draftRevisions(latest)
  const who=revs[0]?writerLabel(revs[0].actor)+' saved a newer draft.':'This conversation has changed.'
- const editable=['held','review'].includes(latest.state)&&!latest.stop
+ const editable=['held','review'].includes(latest.state)&&!latest.stop&&!!latest.cleanView===!!editing.cleanView
  box.innerHTML='<strong>'+who+'</strong> Your unsaved text is still here.'+
   '<details><summary>Review latest version</summary>'+(revs.length?trackedMessage(latest,revs):msgHtml(latest))+
   '<div class="resolve">'+action('latest','Use latest')+(editable?action('keep','Continue with my text'):'')+'</div></details>'
@@ -494,7 +517,7 @@ async function sync(){
     const latest=draftRevisions(current())[0]
     if(latest)jumpToEdit(current(),latest.actor)
    }
-   if(fresh?.length){
+   if(fresh?.length&&!cleanEdition){
     const e=fresh.find(e=>e.id===current()?.id)||fresh[0],thread=byid(e.id)
     if(thread){
      say(e.actor+' edited '+thread.name)
@@ -510,7 +533,8 @@ async function perform(op,t){
  if(!t||busy||!['admin','editor'].includes(store?.role))return
  if(disconnected){await sync();if(disconnected)return}
  if(op==='approve'&&Date.now()-recentApproval<850)return
- const packet={id:t.id,action:op,rev:t.rev}
+ const selectedOp=t.cleanView?({edit:'editSecond',approve:'approveSecond'}[op]||op):op
+ const packet={id:t.id,action:selectedOp,rev:t.rev}
  if(op==='confirm'){
   if(!confirm('Have you sent this exact message to '+t.name+'? Confirming records delivery in the portal.'))return
   packet.confirmed=true
@@ -535,7 +559,7 @@ async function perform(op,t){
     sel=idForOrNull(visible[Math.min(i,visible.length-1)]);app.classList.remove('detail')
   }
   render(true)
-  if(op==='edit'&&current()?.id===updated.id&&view!=='updates')jumpToEdit(updated,author())
+  if(op==='edit'&&!updated.cleanView&&current()?.id===updated.id&&view!=='updates')jumpToEdit(updated,author())
   if(op==='approve')showChanges(false)
   if(op==='prepare'){compose(updated);return}
   const inverse={approve:'undo',hold:'resume',resume:'hold'}[op]
@@ -576,6 +600,20 @@ rows.onclick=e=>{
 reading.onclick=e=>{
  const b=e.target.closest('[data-act]');if(!b||busy)return
  const a=b.dataset.act,t=current()
+ if(a==='first'||a==='second'){
+  if(editing||!hasSecond(t))return
+  cleanEdition=a==='second'
+  const u=new URL(location.href)
+  if(cleanEdition)u.searchParams.set('version','2')
+  else u.searchParams.delete('version')
+  u.searchParams.set('thread',t.id)
+  window.history.replaceState(null,'',u)
+  if(search){search='';$('#query').value='';$('#search').hidden=true}
+  const offset=$('#scroll')?.scrollTop||0
+  render(true)
+  if($('#scroll'))$('#scroll').scrollTop=offset
+  return
+ }
  if(a==='back'){if(leave()){app.classList.remove('detail');drawReading()}return}
  if(a==='changes'||a==='text'){showChanges(a==='changes');return}
  if(a==='jump'){jumpToEdit(t,b.dataset.writer);return}

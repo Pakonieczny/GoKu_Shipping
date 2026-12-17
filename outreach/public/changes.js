@@ -38,6 +38,7 @@ const isRevision=e=>e?.kind==='edit'&&writerClass(e.actor)&&e.previous&&e.curren
 const sameDraft=(a,b)=>['body','subject'].every(key=>(a[key]||'')===(b[key]||''))
 // Stop at a fresh outbound draft or a missing snapshot. Earlier versions stay in history.
 function draftRevisions(t,log=events(t.id)){
+ if(t.cleanView)return []
  const chain=[]
  let expected=t
  for(const e of log){
@@ -152,6 +153,7 @@ function loadVersions(t){
  if(entries&&!entries.children.length)entries.innerHTML=revisionList(events(t.id).filter(isRevision))
 }
 function jumpToEdit(t,actor,seq){
+ if(t.cleanView)return
  const edits=events(t.id).filter(e=>isRevision(e)&&e.actor===actor)
  const wanted=seq||edits[0]?.seq
  if(!wanted)return

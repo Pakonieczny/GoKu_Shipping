@@ -244,6 +244,10 @@ svg.brand-ProductHunt{color:#dc5e36}
 .paul{--writer:#05469a;--tint:#e6efff}
 .mark{--writer:#005736;--tint:#dff5e8}
 .profile .me{background:var(--tint);color:var(--writer);font-size:14px}
+.edition{display:inline-flex;gap:3px;padding:3px;background:#f4f4fa;border:1px solid #dedee9;border-radius:10px;margin:0 0 19px}
+.edition button{font:inherit;font-size:13px;font-weight:600;color:#535366;border-radius:7px;padding:7px 12px}
+.edition button[aria-pressed=true]{background:#fff;color:#3927a5;box-shadow:0 1px 4px #18194821}
+.edition button:hover{color:#2d2093}
 .switcher{display:inline-flex;margin:0 0 20px;border:1px solid #d9dae4;border-radius:9px;background:#f5f5f9;padding:3px;gap:3px}
 .switcher button{color:#454754;border-radius:6px;font-size:14px;font-weight:560;padding:6px 12px}
 .switcher button[aria-pressed=true]{background:#fff;color:#191927;box-shadow:0 1px 4px #19192721}

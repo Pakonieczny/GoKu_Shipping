@@ -91,15 +91,38 @@ function acceptable(s){
     (!['review','approved'].includes(t.state)||valid(t,s))&&
     (t.state!=='approved'||digest(payload(t))===t.approval))
 }
+// Keep one contact and one approval. Only message fields differ between copies.
+function copyFields(t){
+ return Object.fromEntries(['body','subject','links','title','topic','why'].map(k=>[k,t[k]??(k==='links'?{}:'')]))
+}
+function selectSecond(t){
+ const originalCopy=copyFields(t)
+ Object.assign(t,copyFields(t.second),{originalCopy})
+ delete t.second
+}
+function restoreFirst(t){
+ const second=copyFields(t)
+ Object.assign(t,copyFields(t.originalCopy),{second})
+ delete t.originalCopy
+}
 function change(s,d,role){
  const actor=role==='admin'?'Paul':'Mark'
- if(role!=='admin'&&!['edit','prepare','confirm','cancel'].includes(d.action))return denied()
+ if(role!=='admin'&&!['edit','editSecond','prepare','confirm','cancel'].includes(d.action))return denied()
  const t=s.threads.find(t=>t.id===d.id),a=d.action
  if(!t||t.rev!==d.rev||t.stop)return conflict()
  let meta={}
  const at=new Date().toISOString()
  let kind=a
- if(a==='edit'&&['review','held'].includes(t.state)){
+ if(a==='editSecond'&&['review','held'].includes(t.state)){
+  const v=t.second
+  if(!v||t.replyTo||t.lastSent||t.lastReceived)return conflict()
+  if(!isString(d.body)||(v.subject&&(!isString(d.subject,500)||/[\r\n]/.test(d.subject))))return problem(400,'Check the message and subject.')
+  const body=d.body.trim(),subject=v.subject?d.subject.trim():''
+  if(body===v.body&&subject===v.subject)return problem(400,'No changes to save.')
+  v.body=body
+  v.subject=subject
+  v.links=Object.fromEntries(Object.entries(v.links).filter(([label])=>body.includes(label)))
+ }else if(a==='edit'&&['review','held'].includes(t.state)){
   if(!isString(d.body)||(t.subject&&(!isString(d.subject,500)||/[\r\n]/.test(d.subject))))return problem(400,'Check the message and subject.')
   const previous={subject:t.subject,body:t.body}
   t.body=d.body.trim()
@@ -107,12 +130,20 @@ function change(s,d,role){
   if(t.body===previous.body&&t.subject===previous.subject)return problem(400,'No changes to save.')
   meta={previous,current:{subject:t.subject,body:t.body}}
   t.links=Object.fromEntries(Object.entries(t.links).filter(([label])=>t.body.includes(label)))
- }else if(a==='approve'&&t.state==='review'&&valid(t,s)){
+ }else if((a==='approve'||a==='approveSecond')&&t.state==='review'){
+  if(a==='approveSecond'){
+   if(!t.second||t.lastReceived||t.lastSent||t.replyTo)return conflict()
+   selectSecond(t)
+   kind='approve'
+   meta.edition=2
+  }
+  if(!valid(t,s))return conflict()
   const snapshot=payload(t)
   t.approval=digest(snapshot);t.state='approved'
-  meta={snapshot,digest:t.approval}
+  meta={...meta,snapshot,digest:t.approval}
  }else if(a==='undo'&&t.state==='approved'){
   delete t.approval;delete t.preparedBy;t.state='review'
+  if(t.originalCopy)restoreFirst(t)
  }else if(['prepare','cancel','confirm'].includes(a)&&t.state==='approved'&&valid(t,s)&&t.approval===digest(payload(t))){
   // A handoff only opens a native composer. Nothing here can transmit a message.
   if(a==='prepare'&&!t.preparedBy)t.preparedBy=actor
@@ -190,7 +221,7 @@ export async function serve(req,store,fingerprint,now=Math.floor(Date.now()/1000
  }
  if(operator&&!profile)return reply({setup:true})
  if(!role&&!operator)return expired()
- if(post&&!operator&&role!=='admin'&&!['edit','prepare','cancel','confirm'].includes(d.action))return denied()
+ if(post&&!operator&&role!=='admin'&&!['edit','editSecond','prepare','cancel','confirm'].includes(d.action))return denied()
  if(!post){
   const s=open(await store.read(),keys.data)
   if(!s)return operator?reply({version:0}):problem(503,'The workspace is being prepared.')
