@@ -33,8 +33,12 @@ const derivePassword=promisify(pbkdf2)
 const sha=value=>createHash('sha256').update(value).digest('hex')
 function credentials(profile){
  const key=Buffer.from(profile.key,'hex')
- return {data:keyed(key,'desk/records'),sessions:keyed(key,'desk/session')}
+ const editor=keyed(key,'desk/session')
+ const admin=profile.adminTag?keyed(key,'desk/admin/'+profile.paul.proof):editor
+ return {data:keyed(key,'desk/records'),sessions:{admin,editor}}
 }
+const validAccount=t=>t&&typeof t.salt==='string'&&typeof t.proof==='string'&&/^[0-9a-f]{32}$/.test(t.salt)&&/^[0-9a-f]{64}$/.test(t.proof)
+const account=t=>({salt:t.salt,proof:t.proof})
 async function matches(profile,login,pass){
  const account=login==='paul'?profile.paul:profile.mark
  const proof=await derivePassword(pass,Buffer.from(account.salt,'hex'),600000,32,'sha256')
@@ -45,11 +49,11 @@ function user(req,keys,now){
  if(!value||value.length>180)return null
  const [role,until,nonce,tag,...extra]=value.split('.')
  if(extra.length||!['admin','editor'].includes(role)||!(+until>now)||+until>now+life)return null
- return same(tag,keyed(keys.sessions,[role,until,nonce].join('.')).toString('base64url'))?role:null
+ return same(tag,keyed(keys.sessions[role],[role,until,nonce].join('.')).toString('base64url'))?role:null
 }
 function issue(role,keys,now){
  const raw=[role,now+life,randomBytes(24).toString('hex')].join('.')
- return setCookie(raw+'.'+keyed(keys.sessions,raw).toString('base64url'),life)
+ return setCookie(raw+'.'+keyed(keys.sessions[role],raw).toString('base64url'),life)
 }
 function seal(snapshot,key){
  const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key,iv)
@@ -165,11 +169,15 @@ export async function serve(req,store,fingerprint,now=Math.floor(Date.now()/1000
   try{d=JSON.parse(body)}catch{return problem(400,'Invalid request.')}
   if(!d||typeof d!=='object'||Array.isArray(d))return problem(400,'Invalid request.')
   if(operator&&d.action==='setup'){
-   const validAccount=t=>t&&/^[0-9a-f]{32}$/.test(t.salt)&&/^[0-9a-f]{64}$/.test(t.proof)
    if(profile||!validAccount(d.mark)||!validAccount(d.paul))return conflict()
-   const account=t=>({salt:t.salt,proof:t.proof})
    const added=await store.provision({key:randomBytes(32).toString('hex'),mark:account(d.mark),paul:account(d.paul)})
    return added?reply({ready:true}):conflict()
+  }
+  if(d.action==='rotate-paul'){
+   if(!operator||!profile||!isString(d.currentPassword,1024)||!await matches(profile,'paul',d.currentPassword))return denied()
+   if(!validAccount(d.next)||d.next.salt===profile.paul.salt)return problem(400,'Invalid replacement login.')
+   const saved=await store.replaceAdmin(account(d.next),profile.adminTag)
+   return saved?reply({ok:true}):problem(409,'The login has already changed.')
   }
   if(d.action==='login'){
    if(!profile)return problem(503,'Setting up the workspace.')

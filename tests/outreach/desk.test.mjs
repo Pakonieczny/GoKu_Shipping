@@ -15,12 +15,19 @@ const entry={id:'01',rev:1,state:'review',sender:'owner@example.test',destinatio
 const fixture={version:1,threads:[entry],events:[{seq:1,kind:'update'}],suppressed:[],sender:entry.sender}
 function setup(){
  const entries=new Map([['access-v1',access]])
+ let etag
  const store=archive(()=>({
   get:async k=>entries.get(k),
+  getWithMetadata:async k=>entries.has(k)?{data:entries.get(k),etag}:null,
   list:async()=>({blobs:[...entries.keys()].map(key=>({key}))}),
   setJSON:async(k,v,options)=>{
-   assert.equal(options.onlyIfNew,true)
-   if(entries.has(k))return {modified:false}
+   if(k==='admin-login-v1'&&options.onlyIfMatch){
+    if(options.onlyIfMatch!==etag)return {modified:false}
+   }else{
+    assert.equal(options.onlyIfNew,true)
+    if(entries.has(k))return {modified:false}
+   }
+   if(k==='admin-login-v1')etag=randomBytes(16).toString('hex')
    entries.set(k,v)
    return {modified:true}
   }
@@ -39,6 +46,31 @@ function setup(){
  }
  return {call,auth,store}
 }
+test('only the operator with the current Paul login can replace it, preserving Mark and the campaign',async()=>{
+ const {call,auth,store}=setup()
+ await call({action:'sync',snapshot:fixture,base:0},worker)
+ const before=await store.read(),owner=await auth('Paul',paul),editor=await auth('Mark',mark)
+ const next=randomBytes(12).toString('hex')
+ const rotate={action:'rotate-paul',currentPassword:paul,next:account(next)}
+ for(const other of [{},editor,owner])assert.equal((await call(rotate,other)).status,403)
+ assert.equal((await call({...rotate,currentPassword:mark},worker)).status,403)
+ assert.equal((await call({...rotate,next:{}},worker)).status,400)
+ const attempts=await Promise.all([call(rotate,worker),call(rotate,worker)])
+ assert.deepEqual(attempts.map(r=>r.status).sort(),[200,409])
+ assert.equal((await call(null,owner)).status,401)
+ assert.equal((await call({action:'login',username:'Paul',password:paul})).status,401)
+ assert.equal((await call(rotate,worker)).status,403)
+ const signed=await auth('Paul',next)
+ assert.equal((await (await call(null,signed)).json()).role,'admin')
+ const previous=await store.profile()
+ assert.equal((await call({...rotate,currentPassword:next,next:account(randomBytes(12).toString('hex'))},worker)).status,200)
+ assert.equal(await store.replaceAdmin(rotate.next,previous.adminTag),false)
+ assert.equal((await call(null,signed)).status,401)
+ assert.equal((await (await call(null,editor)).json()).role,'editor')
+ assert.deepEqual((await store.profile()).mark,access.mark)
+ assert.deepEqual(await store.read(),before)
+ assert.deepEqual(await (await call(null,worker)).json(),fixture)
+})
 test('domain isolation, authentication and private asset boundary',async()=>{
  const {call,auth}=setup()
  assert.equal((await call()).status,401)
