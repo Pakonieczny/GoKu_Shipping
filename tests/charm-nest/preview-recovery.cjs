@@ -26,6 +26,26 @@ const waitFor=async(check)=>{for(let i=0;i<100;i++){if(check())return;await new 
  await waitFor(()=>sheet.naturalWidth>0);
  assert.equal(rendered,1,'missing sheet PNG is rebuilt from the saved AI page');
  assert.equal(sheet.src,png,'recovered pixels survive enlargement without revoked blob URLs');
+ ctx.CN.api=async()=>({sheet:{outputs:{preview:{url}}}});
+ for(const status of [403,404]){
+   let attempts=0;
+   ctx.fetch=async()=>++attempts===1?new Response('not ready',{status}):new Response(Uint8Array.from(atob(png.split(',')[1]),c=>c.charCodeAt(0)));
+   const card=img({});
+   await ctx.CharmNestAssets.sheetImage(card,'sheet',url);
+   assert.equal(card.src,png);
+   assert.equal(attempts,2,'one retry when the sheet still points at the same preview');
+ }
+ let attempts=0;
+ ctx.fetch=async()=>{attempts++;return new Response('expired',{status:403});};
+ await assert.rejects(ctx.CharmNestAssets.sheetImage(img({}),'sheet',url),/still saving/);
+ assert.equal(attempts,2,'persistent error stops after the retry and attempts artwork fallback');
+ const delayed=img({});
+ const timer=ctx.setTimeout;
+ ctx.setTimeout=(fn,ms)=>{if(ms===250){delayed.src='newer';return timer(fn,0);}return timer(fn,ms);};
+ await ctx.CharmNestAssets.sheetImage(delayed,'sheet',url);
+ ctx.setTimeout=timer;
+ assert.equal(delayed.src,'newer');
+ assert.equal(attempts,3,'a replacement during the delay cancels the retry');
  const offline=img({sheetPreview:'unavailable'});ctx.CN.api=async()=>{throw Error('offline')};images.push(offline);
  listeners.error({target:offline,stopImmediatePropagation(){}});
  await waitFor(()=>offline.dataset.assetFailed==='1');

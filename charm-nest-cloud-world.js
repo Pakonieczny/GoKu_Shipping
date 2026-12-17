@@ -5,7 +5,7 @@
    decision in Firestore, with the Review built from them. This file holds THAT on this page, and nothing else:
      · in memory only: nothing is written to localStorage, IndexedDB or any cache. A reload starts empty and reads the cloud again;
      · read whole once (worldGet { lines }, paged), then only what the cloud wrote after the world this page holds (sinceAt), each time the changes feed
-       names w:world (the server bumps it after every build), when the tab is shown again, when the network comes back, and once a minute as a net (three minutes on a quiet live feed);
+       names w:world (the server bumps it after every build), when the tab is shown again, when the network comes back, and once a minute as a net (two minutes on a quiet live feed);
      · what it holds is the cloud's, as the cloud has it: nothing here reads an order, decides a state or counts a chip.
 
    window.CloudWorld: start() · ready() → Promise · summary() · review() · lines() → Map(key → line) · line(key) · at() · on(fn) → off · refresh(why) · state() */
@@ -40,12 +40,17 @@
     W.at = (W.summary && +W.summary.at) || W.at; W.loadedAt = Date.now(); W.reads++; W.error = null;
     return got;
   }
+  let skippedNet = false;
   async function refresh(why) {
     // A safety tick during a read needs no second trip. A change during
     // that same read still gets its follow-up, even on a slow connection.
     if (W.busy) { if (why !== "net") W.again = true; return W.busy; }
-    if (why === "net" && W.loadedAt && !W.error && Date.now() - W.loadedAt < 3 * NET_MS
-        && safe(() => root.CNSync.quietSince(W.loadedAt, "w"), false)) return;
+    if (why === "net") {
+      // Skip at most one tick. A read finishing just after a tick must not turn two minutes into three.
+      skippedNet = !skippedNet && !!W.loadedAt && !W.error && Date.now() - W.loadedAt < 2 * NET_MS
+        && safe(() => root.CNSync.quietSince(W.loadedAt, "w"), false);
+      if (skippedNet) return;
+    }
     W.busy = (async () => {
       try { await read(why); tell(why); readyRes && readyRes(true); }
       catch (e) { W.fails++; W.error = String((e && e.message) || e).slice(0, 200); if (/unknown op|production only/i.test(W.error)) W.dead = true; }

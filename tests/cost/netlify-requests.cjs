@@ -57,11 +57,14 @@ async function world() {
   const w = ctx.CloudWorld;
   w.start(); await w.ready();
   for (let i=0;i<60;i++) { F.clock.advance(60000); await w.refresh('net'); }
-  assert.equal(count,21);
-  await follow.read(); assert.equal(count,22);
+  assert.equal(count,31);
+  F.clock.advance(750);
+  await follow.read(); assert.equal(count,32);
+  F.clock.advance(59250); await w.refresh('net'); assert.equal(count,32);
+  F.clock.advance(60000); await w.refresh('net'); assert.equal(count,33);
   quiet = false;
-  await w.refresh('net'); assert.equal(count,23);
-  console.log('PASS quiet hour 60 to 20 checks, immediate feed notification and normal fallback');
+  await w.refresh('net'); assert.equal(count,34);
+  console.log('PASS 30 checks per quiet hour, offset read, immediate feed notification and normal fallback');
 }
 
 async function missingAsset() {

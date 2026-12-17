@@ -96,7 +96,14 @@
       if(!sheet)throw error;
       try{const preview=sheet.outputs?.preview?.url;if(!preview)throw error;
         const url=typeof window!=='undefined' && window.picUrl?window.picUrl({preview,previewAt:sheet.previewAt,previewRev:sheet.previewRev}):preview;
-        if(url!==source){await loadImage(img,url);return;}
+        if(url===source){
+          // Library recovery already tried the saved link again. For a recalled sheet,
+          // allow one delayed retry while a newly published picture becomes available.
+          if(known || ![403,404].includes(error.status))throw error;
+          await pause(250);
+          if(replaced())return;
+        }
+        await loadImage(img,url);return;
       }catch{}
       if(replaced())return;
       await CN.ensurePdfJs();
