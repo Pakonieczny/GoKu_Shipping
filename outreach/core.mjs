@@ -23,7 +23,7 @@ const expired=()=>problem(401,'Please sign in to continue.')
 const denied=()=>problem(403,'This action requires administrator access.')
 export const conflict=()=>problem(409,'This version has changed. Refresh to review the latest draft.')
 function asset(file){
- const types={html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml'}
+ const types={html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml',png:'image/png'}
  return reply(readFileSync(join(process.cwd(),'outreach/public',file)),200,{},types[file.split('.').pop()])
 }
 function setCookie(value,seconds){
@@ -73,7 +73,7 @@ function stable(obj){
  return '{'+Object.keys(obj).sort().map(k=>JSON.stringify(k)+':'+stable(obj[k])).join(',')+'}'
 }
 const fields='id name group platform sender destination title subject body footer links topic why replyTo'.split(' ')
-const payload=t=>Object.fromEntries(fields.map(k=>[k,t[k]??'']))
+const payload=t=>Object.fromEntries((t.mailStyle?[...fields,'mailStyle']:fields).map(k=>[k,t[k]??'']))
 const digest=p=>createHash('sha256').update(stable(p)).digest('hex')
 const isString=(s,n=40000)=>typeof s==='string'&&s.trim().length>0&&s.length<=n
 const address=s=>typeof s==='string'&&/^[^\s@<>:/]+@[^\s@<>:/]+\.[^\s@<>:/]+$/.test(s)
@@ -187,7 +187,7 @@ export async function serve(req,store,fingerprint,now=Math.floor(Date.now()/1000
  if(!post&&req.headers.get('X-Outreach')!=='desk'){
   if(!file)return asset(role?'index.html':'login.html')
   if(!role)return expired()
-  return ['ui.css','ui.js','changes.js'].includes(file)?asset(file):problem(404,'Not found.')
+  return ['ui.css','ui.js','changes.js','games.png','cherry.png'].includes(file)?asset(file):problem(404,'Not found.')
  }
  if(req.headers.get('X-Outreach')!=='desk')return denied()
  if(!operator&&(req.headers.get('sec-fetch-site')||'same-origin')!=='same-origin')return denied()

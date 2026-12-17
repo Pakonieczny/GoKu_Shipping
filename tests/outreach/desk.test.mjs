@@ -271,3 +271,18 @@ test('Gmail receives the closing last, keeping links and opt-out intact',()=>{
  assert.equal(changes.composeText({body:letter.body}),letter.body)
  assert.equal(changes.composeText({...letter,body:'Hello'}),'Hello\n\n'+link+'\n\nOpt out')
 })
+
+test('formatted email uses a single signature, keeps the footer last and escapes personal fields',()=>{
+ const js=readFileSync(new URL('../../outreach/public/ui.js',import.meta.url),'utf8')
+ const fn=runInNewContext(js.slice(js.indexOf('function linkedText('),js.indexOf('async function copyLetter('))+';formattedLetter',{esc:s=>s.replaceAll('<','&lt;')})
+ const t={body:'Hello\n\nKind regards,',mailStyle:{name:'Test <Sender>',title:'Writer'},footer:'Office • sender@example.test • Opt out'}
+ const html=fn(t)
+ assert.equal(html.split('Kind regards,').length,2)
+ assert(html.includes('Hello<br><br><br>Kind regards,'))
+ assert(html.includes('Test &lt;Sender>')&&!html.includes('tel:'))
+ assert(html.includes('font-size:16px;line-height:21px;padding:19px'))
+ assert.equal(html.split('<img ').length,3)
+ assert(html.indexOf('Opt out')>html.indexOf('confidential'))
+ assert(!fn(t,true).includes('style='))
+ assert(fn(t,true).includes('asset=games.png'))
+})

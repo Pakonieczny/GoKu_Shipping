@@ -301,3 +301,24 @@ svg.brand-ProductHunt{color:#dc5e36}
  .action:has([data-act=preview]) .btn{font-size:12.5px;padding-inline:9px}
  .action:has([data-act=preview]) .btn svg{display:none}
 }
+
+/* Gmail preview. The same values are inlined for copying. */
+.pg-letter{font:13px/19.5px Arial,sans-serif;color:#222;overflow-wrap:anywhere}
+.pg-logo{display:block;border:0}
+.pg-contact{color:#344056;text-decoration:none}
+.pg-home{color:#171d30;text-decoration:none}
+.pg-dot{color:#9da5b3}
+.pg-mail{color:#525e77;text-decoration:none}
+.pg-signature{border-collapse:collapse;color:#171d30;width:330px;max-width:100%;font-family:Arial,sans-serif}
+.pg-name{font-weight:bold;font-size:16px;line-height:21px;padding:19px 0 2px}
+.pg-role{font-size:13px;line-height:19px;color:#485263;padding:0 0 5px}
+.pg-info{font-size:13px;line-height:20px;padding:0 0 13px}
+.pg-brand{border-top:1px solid #dce0e8;padding:12px 0 0}
+.pg-logos{border-collapse:collapse}
+.pg-mark{vertical-align:middle;padding:0 7px 0 0}
+.pg-word{font-size:15px;line-height:20px;font-weight:bold;letter-spacing:-0.45px;vertical-align:middle;padding:0 13px 0 0;border-right:1px solid #dce0e8}
+.pg-by{font-size:11px;line-height:18px;vertical-align:middle;color:#687082;padding:0 5px 0 12px;white-space:nowrap}
+.pg-emblem{vertical-align:middle;padding:0 4px 0 0}
+.pg-engine{font-weight:bold;font-size:13px;line-height:18px;vertical-align:middle;color:#242938}
+.pg-notice{padding:14px 0 0;color:#737987;font-size:11px;line-height:15px}
+.pg-footer{padding:15px 0 0;color:#636b7c;font-size:11px;line-height:16px}

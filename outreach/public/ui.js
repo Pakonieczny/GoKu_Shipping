@@ -250,7 +250,54 @@ function linkedText(p,links){
   }
   return s+esc(p.slice(start))
 }
+// One layout for the Gmail clipboard and the private review screen.
+// Review uses same-origin images and CSS. Gmail needs HTTPS images and inline styles.
+const sigAssets={games:'https://lh3.googleusercontent.com/d/1YfP9JEd-63C-0mx-_R7HbJ42XxOnNE8V',cherry:'https://cherry3d.com/brand/cherry-emblem.png'}
+function signatureHtml(person,footer='',preview=false){
+ const style=(key,css)=>preview?'class="pg-'+key+'"':'style="'+css+'"'
+ const logo=(key,w,h,alt)=>'<img src="'+(preview?'/.netlify/functions/outreachDesk?asset='+key+'.png':sigAssets[key])+'" width="'+w+'" height="'+h+'" alt="'+alt+'" '+style('logo','display:block;border:0')+'>'
+ const row=(key,css,text)=>'<tr><td '+style(key,css)+'>'+text+'</td></tr>'
+ const company='Cherry Technologies Inc.',email='hello@1promptgames.com'
+ const contact=style('contact','color:#344056;text-decoration:none')
+ const home='<a href="https://1promptgames.com/" '+style('home','color:#171d30;text-decoration:none')+'>'
+ const phone=person.phone?'<a href="tel:'+String(person.phone).replace(/[^+0-9]/g,'')+'" '+contact+'>'+esc(person.phone)+'</a><span '+style('dot','color:#9da5b3')+'>&nbsp;&nbsp;·&nbsp;&nbsp;</span>':''
+ const table='<table cellpadding="0" cellspacing="0" border="0" role="presentation" '
+ const notice='This email and any attachments are confidential and may be privileged. If you received it in error, please notify the sender and delete it.'
+ const parts=footer.split(/\s+•\s+/)
+ const extra=parts.length===3&&/^[\w.+-]+@[\w.-]+$/.test(parts[1])?esc(parts[0])+'<br><a href="mailto:'+esc(parts[1])+'" '+style('mail','color:#525e77;text-decoration:none')+'>'+esc(parts[1])+'</a>&nbsp; · &nbsp;'+esc(parts[2]):esc(footer)
+ return table+style('signature','border-collapse:collapse;color:#171d30;width:330px;max-width:100%;font-family:Arial,sans-serif')+'><tbody>'+
+ row('name','font-weight:bold;font-size:16px;line-height:21px;padding:19px 0 2px',esc(person.name))+
+ row('role','font-size:13px;line-height:19px;color:#485263;padding:0 0 5px',esc(person.title)+'&nbsp; · &nbsp;'+company)+
+ row('info','font-size:13px;line-height:20px;padding:0 0 13px',phone+'<a href="mailto:'+email+'" '+contact+'>'+email+'</a>')+
+ row('brand','border-top:1px solid #dce0e8;padding:12px 0 0',table+style('logos','border-collapse:collapse')+'><tbody><tr>'+
+ '<td '+style('mark','vertical-align:middle;padding:0 7px 0 0')+'>'+home+logo('games',50,20,'1PG')+'</a></td>'+
+ '<td '+style('word','font-size:15px;line-height:20px;font-weight:bold;letter-spacing:-0.45px;vertical-align:middle;padding:0 13px 0 0;border-right:1px solid #dce0e8')+'>'+home+'1PromptGames</a></td>'+
+ '<td '+style('by','font-size:11px;line-height:18px;vertical-align:middle;color:#687082;padding:0 5px 0 12px;white-space:nowrap')+'>Powered&nbsp;by</td>'+
+ '<td '+style('emblem','vertical-align:middle;padding:0 4px 0 0')+'>'+logo('cherry',17,17,'')+'</td>'+
+ '<td '+style('engine','font-weight:bold;font-size:13px;line-height:18px;vertical-align:middle;color:#242938')+'>Cherry</td></tr></tbody></table>')+
+ row('notice','padding:14px 0 0;color:#737987;font-size:11px;line-height:15px',notice)+
+ (footer?row('footer','padding:15px 0 0;color:#636b7c;font-size:11px;line-height:16px',extra):'')+'</tbody></table>'
+}
+function formattedLetter(t,preview=false){
+ const links=Object.entries(t.links||{}).filter(([s,u])=>s&&url(u))
+ const main=t.body.trimEnd().replace(/(?:^|\n+)(?:Kind|Best) regards,?$/i,'')
+ const text=linkedText(main,links).replaceAll('\n','<br>')
+ return '<div '+(preview?'class="pg-letter"':'style="font:13px/19.5px Arial,sans-serif;color:#222"')+'>'+text+'<br><br><br>Kind regards,</div>'+signatureHtml(t.mailStyle,t.footer,preview)
+}
+async function copyLetter(t,open){
+ try{
+  const html=formattedLetter(t)
+  const box=document.createElement('div')
+  box.innerHTML=html.replace(/<img [^>]*>/g,'').replaceAll('<br>','\n').replaceAll('</tr>','\n').replaceAll('</td>',' ')
+  const plain=box.textContent+'\n'+[...new Set(Object.values(t.links||{}))].join('\n')
+  const item=new ClipboardItem({'text/html':new Blob([html],{type:'text/html'}),'text/plain':new Blob([plain],{type:'text/plain'})})
+  await navigator.clipboard.write([item])
+  if(open)location.href='mailto:'+encodeURIComponent(t.destination).replace('%40','@')+'?subject='+encodeURIComponent(t.subject)
+  say('Copied. Select the entire Gmail message body and paste once, replacing the automatic signature.')
+ }catch{say('Copy failed. Allow clipboard access and use Copy email again.')}
+}
 function msgHtml(t){
+ if(t.mailStyle&&t.footer&&!url(t.destination))return (t.subject?'<h3 class="subject">'+esc(t.subject)+'</h3>':'')+formattedLetter(t,true)
  const links=Object.entries(t.links||{}).filter(([s,u])=>s&&url(u))
  const para=p=>'<p>'+linkedText(p,links)+'</p>'
  return (t.subject?'<h3 class="subject">'+esc(t.subject)+'</h3>':'')+'<div class="message">'+(t.body||'').split(/\n\n/).map(para).join('')+'</div>'+(t.footer?'<div class="mailfooter">'+esc(t.footer)+'</div>':'')
@@ -270,16 +317,18 @@ function buttons(t){
   else if(!t.block)html+=action('resume','Return to review','undo','right')
  }else if(t.state==='approved'){
   if(t.preparedBy===author()){
-   html=action('release','Cancel','','ghost')+action('confirm','Confirm sent','check','right primary')
+   if(t.mailStyle&&t.footer&&!url(t.destination))html=action('copyLetter','Copy email','','ghost')+'<span class="statusnote">In Gmail, select the whole message body and paste once.</span>'
+   html+=action('release','Cancel','','ghost')+action('confirm','Confirm sent','check','right primary')
   }else{
    if(owner)html=action('undo','Undo approval','undo','ghost')
    if(t.preparedBy)html+='<span class="spacer statusnote">Open with '+esc(t.preparedBy)+'</span>'
-   else html+=action('prepare',url(t.destination)?'Copy & open':'Open email','ext','right primary')
+   else html+=action('prepare',url(t.destination)||t.mailStyle?'Copy & open':'Open email','ext','right primary')
   }
  }
  return html?'<div class="action">'+html+'</div>':''
 }
 function compose(t){
+ if(t.mailStyle&&t.footer&&!url(t.destination))return copyLetter(t,true)
  const text=composeText(t)
  if(url(t.destination)){
   navigator.clipboard.writeText(text).then(()=>say('Copied. Paste in the original conversation.')).catch(()=>say('Copy the final version before posting.'))
@@ -599,6 +648,7 @@ rows.onclick=e=>{
 reading.onclick=e=>{
  const b=e.target.closest('[data-act]');if(!b||busy)return
  const a=b.dataset.act,t=current()
+ if(a==='copyLetter'&&t.state==='approved'&&t.preparedBy===author()&&t.mailStyle){copyLetter(t,false);return}
  if(a==='first'||a==='second'){
   if(editing||!hasSecond(t))return
   cleanEdition=a==='second'
