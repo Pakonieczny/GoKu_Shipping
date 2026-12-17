@@ -259,3 +259,41 @@ svg.brand-ProductHunt{color:#dc5e36}
 .revisionContent del+ins{margin-left:.22em}
 .revSubject{margin-bottom:14px;font-weight:600}
 .sending-note{margin-top:18px;font-size:14px;color:#404257}
+/* Authorship follows each saved word. A name and line style accompany colour. */
+.writer{display:inline-flex;align-items:center;gap:6px;color:var(--writer);font-weight:650}
+.writer::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor;flex:none}
+.row-edit{display:block;font-size:12px;font-weight:520;line-height:17px;color:var(--writer);margin-top:4px}
+.row-edit .writer{gap:5px}
+.row-edit .writer::before{width:7px;height:7px}
+.changebar{display:flex;align-items:center;justify-content:space-between;gap:7px 14px;flex-wrap:wrap;position:sticky;top:0;z-index:2;background:#fff;padding:10px 0;margin:-10px 0 22px;border-bottom:1px solid var(--line)}
+.changebar .switcher{margin:0}
+.writers{display:flex;gap:6px}
+.writers button{display:flex;align-items:center;gap:5px;padding:6px 8px;border-radius:7px;font-size:13px}
+.writers button:hover{background:#f3f4f7}
+.writers svg{width:14px;height:14px;color:#585966}
+.tracked ins,.tracked del{font-weight:630;background:var(--tint);color:var(--writer);text-decoration-thickness:1.5px;box-decoration-break:clone;-webkit-box-decoration-break:clone;border-radius:3px;padding:1px 0}
+.tracked ins{text-decoration:underline;text-underline-offset:3px}
+.tracked del{text-decoration:line-through;background:transparent}
+.tracked del+ins{margin-left:.23em}
+.tracked ins a{color:inherit}
+.tracked [data-revision]{scroll-margin-block:85px 30px}
+.tracked [data-jump]{animation:locate 1.3s ease-out}
+@keyframes locate{from{box-shadow:0 0 0 3px var(--writer)}to{box-shadow:0 0 0 0 transparent}}
+@media(prefers-reduced-motion:reduce){.tracked [data-jump]{animation:none}}
+.versions{border-top:1px solid var(--line);margin-top:24px}
+.versions>summary,#incoming summary{font-weight:570;color:var(--purple2);font-size:13.5px;cursor:pointer;padding:12px 0}
+.versions .revision .writer{display:inline-flex;margin:0 10px 0 4px}
+.revision summary .writer::before{margin:0}
+#preview,.previewTitle{margin-top:12px}
+.previewTitle{margin-bottom:16px;color:#535565;font-size:13px}
+#incoming{border:1px solid #ddddeb;padding:13px 16px 0;margin:0 0 20px;border-radius:10px}
+.resolve{display:flex;flex-wrap:wrap;gap:8px;padding-block:12px}
+@media(max-width:580px){
+ .changebar{margin-bottom:15px;gap:4px}
+ .switcher button{font-size:13px;padding:6px 9px}
+ .writers{gap:0}
+ .writers button{padding:5px 6px}
+ .action:has([data-act=preview]){padding-inline:10px;gap:5px}
+ .action:has([data-act=preview]) .btn{font-size:12.5px;padding-inline:9px}
+ .action:has([data-act=preview]) .btn svg{display:none}
+}

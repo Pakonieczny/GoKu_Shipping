@@ -33,16 +33,154 @@ function diffWords(before,after){
 function showDiff(previous,current){
  return diffWords(previous,current).map(x=>x.kind?'<'+x.kind+'>'+esc(x.text)+'</'+x.kind+'>':esc(x.text)).join('')
 }
-function historyPanel(t){
- const revisions=events(t.id).filter(e=>e.kind==='edit'&&e.previous&&e.current&&e.actor)
- if(!revisions.length)return msgHtml(t)
- return '<div class="switcher"><button data-act="text" aria-pressed="true">Final version</button>'+
-  '<button data-act="changes" aria-pressed="false">Changes <span>'+revisions.length+'</span></button></div>'+
-  '<div id="cleanText">'+msgHtml(t)+'</div><div id="changes" hidden></div>'
+const writerClass=name=>name==='Paul'?'paul':name==='Mark'?'mark':''
+const isRevision=e=>e?.kind==='edit'&&writerClass(e.actor)&&e.previous&&e.current
+const sameDraft=(a,b)=>['body','subject'].every(key=>(a[key]||'')===(b[key]||''))
+// Stop at a fresh outbound draft or a missing snapshot. Earlier versions stay in history.
+function draftRevisions(t,log=events(t.id)){
+ const chain=[]
+ let expected=t
+ for(const e of log){
+  if(['draft','received','new'].includes(e.kind))break
+  if(e.kind!=='edit')continue
+  if(!isRevision(e)||!sameDraft(e.current,expected))break
+  chain.push(e)
+  expected=e.previous
+ }
+ return chain
 }
-function revisionList(t){
- return events(t.id).filter(e=>e.kind==='edit'&&e.previous&&e.current&&e.actor).map((r,i)=>{
-  const subject=r.previous.subject!==r.current.subject?'<div class="revSubject">'+showDiff(r.previous.subject,r.current.subject)+'</div>':''
-  return '<details class="revision '+(r.actor==='Paul'?'paul':'mark')+'"'+(i===0?' open':'')+'><summary><span>'+esc(r.actor)+'</span> '+timestamp(r.at)+'</summary><div class="revisionContent">'+subject+showDiff(r.previous.body,r.current.body)+'</div></details>'
+// Preserve the author of unchanged words through later saves. Deleted original
+// words stay visible. Superseded insertions are kept only in their own revision.
+function trackedParts(revisions,field){
+ if(!revisions.length)return []
+ let parts=[{text:revisions.at(-1).previous[field]||'',kind:''}]
+ for(const r of [...revisions].reverse()){
+  const before=r.previous[field]||'',after=r.current[field]||''
+  if(before===after)continue
+  const out=[]
+  function push(kind,text,actor,seq){
+   if(!text)return
+   const last=out.at(-1)
+   if(last&&last.kind===kind&&last.seq===seq)last.text+=text
+   else out.push({kind,text,actor,seq})
+  }
+  let i=0,offset=0
+  function carry(){
+   while(parts[i]?.kind==='del')out.push({...parts[i++]})
+  }
+  for(const piece of diffWords(before,after)){
+   carry()
+   if(piece.kind==='ins'){
+    push('ins',piece.text,r.actor,r.seq)
+    continue
+   }
+   let left=piece.text.length
+   while(left){
+    carry()
+    const p=parts[i],n=Math.min(left,p.text.length-offset)
+    const text=p.text.slice(offset,offset+n)
+    if(!piece.kind)push(p.kind,text,p.actor,p.seq)
+    else if(!p.kind)push('del',text,r.actor,r.seq)
+    left-=n
+    offset+=n
+    if(offset===p.text.length){i++;offset=0}
+   }
+  }
+  carry()
+  parts=out
+ }
+ return parts
+}
+function markedText(parts,links){
+ return parts.map(p=>{
+  const html=p.kind==='del'?esc(p.text):linkedText(p.text,links)
+  if(!p.kind)return html
+  const label=p.actor+(p.kind==='ins'?' added':' removed')
+  return '<'+p.kind+' class="'+writerClass(p.actor)+'" data-revision="'+p.seq+'" title="'+label+'" aria-label="'+label+'">'+html+'</'+p.kind+'>'
  }).join('')
+}
+function trackedMessage(t,revisions){
+ const subject=markedText(trackedParts(revisions,'subject'),[])
+ const body=markedText(trackedParts(revisions,'body'),Object.entries(t.links||{}).filter(([s,u])=>s&&url(u)))
+ return '<div class="tracked">'+(subject?'<h3 class="subject">'+subject+'</h3>':'')+'<div class="message">'+body+'</div>'+
+  (t.footer?'<div class="mailfooter">'+esc(t.footer)+'</div>':'')+'</div>'
+}
+function writerLabel(actor){
+ return '<span class="writer '+writerClass(actor)+'">'+esc(actor)+'</span>'
+}
+function rowChanges(t){
+ const latest=draftRevisions(t)[0]
+ if(!latest)return ''
+ return '<span class="row-edit '+writerClass(latest.actor)+'">'+writerLabel(latest.actor)+' edited · '+dateTime(latest.at,true)+'</span>'
+}
+function revisionList(revisions){
+ return revisions.map(r=>{
+  const subject=r.previous.subject!==r.current.subject?'<div class="revSubject">'+showDiff(r.previous.subject,r.current.subject)+'</div>':''
+  const body=r.previous.body!==r.current.body?showDiff(r.previous.body,r.current.body):''
+  return '<details data-log="'+r.seq+'" class="revision '+writerClass(r.actor)+'"><summary>'+writerLabel(r.actor)+timestamp(r.at)+'</summary><div class="revisionContent">'+subject+body+'</div></details>'
+ }).join('')
+}
+function versionHistory(t){
+ const count=events(t.id).filter(isRevision).length
+ return count?'<details class="versions"><summary>Version history · '+count+'</summary><div class="entries"></div></details>':''
+}
+function historyPanel(t){
+ const history=versionHistory(t)
+ if(!history)return msgHtml(t)
+ const revisions=draftRevisions(t)
+ if(!revisions.length)return msgHtml(t)+history
+ const writers=[...new Set(revisions.map(e=>e.actor))]
+ const bar='<div class="changebar"><div class="switcher" role="group" aria-label="Draft view">'+
+  '<button data-act="changes" aria-pressed="true">Changes</button>'+
+  '<button data-act="text" aria-pressed="false">Final version</button></div>'+
+  '<div class="writers">'+writers.map(actor=>{
+   const e=revisions.find(r=>r.actor===actor)
+   const label='Jump to '+actor+'’s edits'
+   return '<button data-act="jump" data-writer="'+actor+'" aria-label="'+label+'" title="'+label+' · '+dateTime(e.at)+'">'+writerLabel(actor)+icon('next')+'</button>'
+  }).join('')+'</div></div>'
+ return bar+'<div id="changes">'+trackedMessage(t,revisions)+'</div><div id="cleanText" hidden>'+msgHtml(t)+'</div>'+history
+}
+function showChanges(changes){
+ if(!$('#changes'))return
+ $('#changes').hidden=!changes
+ $('#cleanText').hidden=changes
+ for(const b of reading.querySelectorAll('.switcher button'))b.setAttribute('aria-pressed',String(b.dataset.act===(changes?'changes':'text')))
+ if(!changes&&$('.versions'))$('.versions').open=false
+}
+function loadVersions(t){
+ const entries=$('.entries')
+ if(entries&&!entries.children.length)entries.innerHTML=revisionList(events(t.id).filter(isRevision))
+}
+function jumpToEdit(t,actor,seq){
+ const edits=events(t.id).filter(e=>isRevision(e)&&e.actor===actor)
+ const wanted=seq||edits[0]?.seq
+ if(!wanted)return
+ showChanges(true)
+ const versions=$('.versions')
+ const marks=[...reading.querySelectorAll('#changes [data-revision]')].filter(el=>el.classList.contains(writerClass(actor)))
+ let target=marks.find(m=>m.dataset.revision===String(wanted))
+ if(!seq&&marks.length&&target){
+  const previous=marks.findIndex(m=>m.hasAttribute('data-jump'))
+  if(previous!==-1)target=marks[(previous+1)%marks.length]
+ }
+ for(const el of reading.querySelectorAll('[data-jump]'))el.removeAttribute('data-jump')
+ if(versions&&(!target||(seq&&draftRevisions(t)[0]?.seq!==seq))){
+  loadVersions(t)
+  versions.open=true
+  const item=$('[data-log="'+wanted+'"]')
+  if(!item)return
+  item.open=true
+  target=item.querySelector('ins,del')||item
+ }
+ if(!target)return
+ target.dataset.jump=''
+ const scroller=$('#scroll'),bar=$('.changebar'),body=$('#changes')
+ if(!scroller||!scroller.clientHeight)return
+ const top=scroller.getBoundingClientRect().top
+ const rect=target.getClientRects()[0]||target.getBoundingClientRect()
+ const height=bar?.offsetHeight||0
+ // Keep the toolbar and subject fully visible if the change fits underneath.
+ const start=body?.getBoundingClientRect().top-height-22
+ const fits=body?.contains(target)&&rect.bottom-start<scroller.clientHeight-36
+ scroller.scrollTop+=fits?start-top:rect.top-top-(scroller.clientHeight+height)/2
 }

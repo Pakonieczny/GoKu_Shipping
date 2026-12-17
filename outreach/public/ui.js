@@ -137,6 +137,8 @@ function avatar(t){
 const byid=id=>store.threads.find(t=>t.id===id),events=id=>store.events.filter(e=>e.id===id)
 let recentApproval=0
 let store=null,view=routeView(),sel=null,editing=null,search='',busy=false,timer=null,disconnected=false
+let syncing=false,editingLatest=null
+const initialThread=new URLSearchParams(location.search).get('thread')
 const narrow=()=>matchMedia('(max-width:775px)').matches
 const titles={prepare:'Opened for sending',cancel:'Returned to approved',approve:'Draft approved',undo:'Approval withdrawn',edit:'Draft saved',hold:'Put on hold',resume:'Returned to review',new:'New conversation',block:'On hold',draft:'New draft',received:'Reply received',sent:'Message sent'}
 function title(e){return e.title||(e.actor?e.actor+' · ':'')+(titles[e.kind]||'Update')}
@@ -197,7 +199,8 @@ function rowHtml(r){
    const score=t.assessment.score
    status='<span class="fit-score" aria-label="Outreach fit '+esc(score)+' out of 10">'+esc(score)+'<small>/10</small></span>'+status
  }
- return '<button class="row" data-item="'+esc(aid)+'" aria-current="'+(sel===aid)+'">'+(t?avatar(t):'<span class="avatar">'+icon('updates')+'</span>')+'<span class="row-info"><span class="row-line"><span class="row-main">'+esc(name)+'</span>'+(when?'<span class="row-time">'+dateTime(when,true)+'</span>':'')+status+'</span><span class="row-sub">'+esc(sub)+'</span></span></button>'
+ const heading=act&&isRevision(r)?writerLabel(r.actor)+' edited':esc(name)
+ return '<button class="row" data-item="'+esc(aid)+'" aria-current="'+(sel===aid)+'">'+(t?avatar(t):'<span class="avatar">'+icon('updates')+'</span>')+'<span class="row-info"><span class="row-line"><span class="row-main">'+heading+'</span>'+(when?'<span class="row-time">'+dateTime(when,true)+'</span>':'')+status+'</span><span class="row-sub">'+esc(sub)+'</span>'+(!act?rowChanges(t):'')+'</span></button>'
 }
 function drawList(keep){
  const ls=list()
@@ -216,9 +219,7 @@ function drawList(keep){
  if(channels.includes(view))rows.insertAdjacentHTML('beforeend',communityLinks())
  if(!keep)rows.scrollTop=0
 }
-function msgHtml(t){
- const links=Object.entries(t.links||{}).filter(([s,u])=>s&&url(u))
- const para=p=>{
+function linkedText(p,links){
   let s='',start=0
   for(;;){
    let i=-1,match
@@ -230,8 +231,11 @@ function msgHtml(t){
    s+=esc(p.slice(start,i))+link(match[0],match[1],'')
    start=i+match[0].length
   }
-  return '<p>'+s+esc(p.slice(start))+'</p>'
- }
+  return s+esc(p.slice(start))
+}
+function msgHtml(t){
+ const links=Object.entries(t.links||{}).filter(([s,u])=>s&&url(u))
+ const para=p=>'<p>'+linkedText(p,links)+'</p>'
  return (t.subject?'<h3 class="subject">'+esc(t.subject)+'</h3>':'')+'<div class="message">'+(t.body||'').split(/\n\n/).map(para).join('')+'</div>'+(t.footer?'<div class="mailfooter">'+esc(t.footer)+'</div>':'')
 }
 function action(code,label,ico,cls=''){
@@ -241,7 +245,7 @@ function author(){return store.role==='admin'?'Paul':'Mark'}
 function buttons(t){
  const owner=store.role==='admin'
  let html=''
- if(editing)html=action('cancel','Cancel','','ghost')+action('save','Save draft','check','right primary')
+ if(editing)html=action('cancel','Cancel','','ghost')+action('preview','Preview changes','','')+action('save','Save draft','check','right primary')
  else if(t.state==='review'||(t.state==='held'&&!t.stop)){
   html=action('edit','Edit','edit')
   if(!owner)html+='<span class="spacer statusnote">Paul approves the final version</span>'
@@ -338,12 +342,13 @@ function detail(t){
  if(t.recommendation)h+=context('Why reply',t.recommendation,'reason')
  if(!['sent','received','skipped'].includes(t.state)&&!t.stop){
    if(editing){
-    h+='<div class="editor">'+(t.subject?'<label for="subject">Subject</label><input id="subject" maxlength="500" value="'+esc(t.subject)+'">':'')+'<label for="body">Message</label><textarea maxlength="40000" id="body">'+esc(t.body)+'</textarea>'+(t.footer?'<div class="mailfooter">'+esc(t.footer)+'</div>':'')+'</div>'
+    h+='<div id="incoming" role="status" hidden></div><div class="editor">'+(t.subject?'<label for="subject">Subject</label><input id="subject" maxlength="500" value="'+esc(t.subject)+'">':'')+'<label for="body">Message</label><textarea maxlength="40000" id="body">'+esc(t.body)+'</textarea>'+(t.footer?'<div class="mailfooter">'+esc(t.footer)+'</div>':'')+'</div><div id="preview" hidden></div>'
    }else{
     if(hasThread||t.group==='Forums'||t.draftLabel)h+='<div class="subhead">'+esc(hasThread?'Suggested reply':t.draftLabel||(t.id==='F6'?'Proposed post':'Suggested reply'))+'</div>'
     h+=historyPanel(t)
    }
  }
+ if(['sent','received','skipped'].includes(t.state)||t.stop)h+=versionHistory(t)
  let approval=events(t.id).find(e=>e.kind==='approve')
  if(t.state==='approved'&&approval)h+='<div class="meta">'+icon('approved')+'Approved '+timestamp(approval.at)+'</div>'
  if(t.state==='approved'&&t.preparedBy===author())h+='<p class="sending-note">Finish sending in '+(url(t.destination)?'the original conversation':'your mail app using '+esc(t.sender))+'. Confirm only after it has been sent.</p>'
@@ -361,13 +366,19 @@ function drawReading(){
    h+='<div class="empty"><span class="illustration">'+icon(view)+'</span><b>'+esc(search?'No matches':({sent:'Nothing sent yet',received:'No replies yet',approved:'No approved drafts',review:'All caught up',held:'Nothing on hold'}[view]||'No messages yet'))+'</b><p>'+esc(msg)+'</p></div>'
  }else{
    h+='<div class="scroll" id="scroll"><article class="paper">'
-   if(event)h+='<div class="meta">'+timestamp(event.at)+'</div><br>'
+   if(event)h+='<div class="meta">'+timestamp(event.at)+(event.kind==='edit'&&!isRevision(event)?' · Earlier save. No author or text comparison was recorded.':'')+'</div><br>'
    if(t)h+=detail(t)
    else if(event)h+='<h3 class="subject">'+esc(title(event))+'</h3><div class="message"><p>'+esc(event.text)+'</p></div>'
    h+='</article></div>'+(t?buttons(t):'')
  }
  reading.innerHTML=h
  if(editing)$('#body').focus()
+ else if(t){
+  const versions=$('.versions')
+  if(versions)versions.ontoggle=()=>{if(versions.open)loadVersions(t)}
+  if(isRevision(event))jumpToEdit(t,event.actor,event.seq)
+  else if(t.state==='approved')showChanges(false)
+ }
 }
 function render(keep=false){drawNav();drawList(keep);drawReading()}
 function move(id){
@@ -378,7 +389,7 @@ function move(id){
 function leave(){
  if(busy)return false
  if(editing&&($('#body').value!==editing.body||($('#subject')&&$('#subject').value!==editing.subject))&&!confirm('Discard your unsaved changes?'))return false
- editing=null;return true
+ editing=null;editingLatest=null;return true
 }
 function say(s,offer){
  clearTimeout(timer);let toast=$('#toast');toast.hidden=false;toast.textContent=s
@@ -398,8 +409,53 @@ async function request(payload){
  if(!res.ok){const data=await res.json().catch(()=>({}));throw Object.assign(Error(data.error||'Unable to update outreach.'),{status:res.status})}
  return res.json()
 }
+function draftInput(){
+ return {subject:$('#subject')?.value||'',body:$('#body').value}
+}
+function previewDraft(){
+ const panel=$('#preview'),show=panel.hidden
+ $('.editor').hidden=show
+ panel.hidden=!show
+ $('[data-act=preview]').textContent=show?'Keep editing':'Preview changes'
+ if(!show){$('#body').focus();return}
+ const current=draftInput()
+ const unsaved={actor:author(),seq:0,previous:editing,current}
+ panel.innerHTML='<div class="previewTitle">'+writerLabel(author())+' · Unsaved preview</div>'+
+  trackedMessage({...editing,...current},[unsaved,...draftRevisions(editing)])
+ panel.scrollIntoView({block:'start'})
+}
+function newerDraft(latest){
+ if(!editing||editingLatest?.rev===latest.rev)return
+ editingLatest=latest
+ const box=$('#incoming'),revs=draftRevisions(latest)
+ const who=revs[0]?writerLabel(revs[0].actor)+' saved a newer draft.':'This conversation has changed.'
+ const editable=['held','review'].includes(latest.state)&&!latest.stop
+ box.innerHTML='<strong>'+who+'</strong> Your unsaved text is still here.'+
+  '<details><summary>Review latest version</summary>'+(revs.length?trackedMessage(latest,revs):msgHtml(latest))+
+  '<div class="resolve">'+action('latest','Use latest')+(editable?action('keep','Continue with my text'):'')+'</div></details>'
+ box.hidden=false
+ $('[data-act=save]').textContent='Review update'
+ box.scrollIntoView({block:'nearest'})
+}
+function reconcile(useLatest){
+ if(!editingLatest)return
+ if(useLatest){
+  if(!leave())return
+  render(true)
+  return
+ }
+ // Continue only after an explicit comparison. Saving is still a separate action.
+ if(!confirm('Keep your text in the editor? Your next save will replace the latest draft.'))return
+ editing=editingLatest
+ editingLatest=null
+ $('#incoming').hidden=true
+ $('[data-act=save]').textContent='Save draft'
+ if(!$('#preview').hidden)previewDraft()
+ $('#body').focus()
+}
 async function sync(){
- if(busy||document.hidden)return
+ if(busy||syncing||document.hidden)return
+ syncing=true
  try{
   const data=await request()
   $('#notice').hidden=true;disconnected=false
@@ -410,17 +466,44 @@ async function sync(){
    $('#mode').textContent=isOwner?'Administrator':'Editor'
    $('#badge').textContent=isOwner?'PK':'M'
    $('#badge').className='me '+(isOwner?'paul':'mark')
-   if(editing){if(data.threads.find(t=>t.id===editing.id)?.rev!==editing.rev){$('#notice').hidden=false;$('#notice').textContent='This conversation changed. Cancel editing to review the latest version.'}return}
-   const old=currentSafe(),keep=!!store;store=data
+   const old=currentSafe(),keep=!!store,prior=store?.version??0
+   const fresh=keep&&data.events.filter(e=>e.seq>prior&&isRevision(e)&&e.actor!==author())
+   store=data
+   if(!keep&&initialThread&&view!=='updates'&&list().some(t=>t.id===initialThread)){
+    sel=initialThread;app.classList.add('detail')
+   }
+   if(editing){
+    const latest=byid(editing.id)
+    if(latest&&latest.rev!==editing.rev)newerDraft(latest)
+    drawNav()
+    if(list().some(r=>idFor(r)===sel))drawList(true)
+    return
+   }
    const still=old&&current()?.rev===old.rev&&list().some(row=>idFor(row)===sel)
    if(still){
      drawNav();drawList(true)
      const pos=$('.position'),which=list().findIndex(r=>idFor(r)===sel)
      if(pos){pos.textContent=(which+1)+' of '+list().length; $('[data-act=prev]').disabled=which===0; $('[data-act=next]').disabled=which===list().length-1}
    }
-   else render(keep)
+   else{
+    const offset=$('#scroll')?.scrollTop||0
+    render(keep)
+    if(old&&old.id===current()?.id&&$('#scroll')&&view!=='updates')$('#scroll').scrollTop=offset
+   }
+   if(!keep&&initialThread&&current()?.id===initialThread){
+    const latest=draftRevisions(current())[0]
+    if(latest)jumpToEdit(current(),latest.actor)
+   }
+   if(fresh?.length){
+    const e=fresh.find(e=>e.id===current()?.id)||fresh[0],thread=byid(e.id)
+    if(thread){
+     say(e.actor+' edited '+thread.name)
+     if(current()?.id===e.id&&view!=='updates'&&draftRevisions(thread)[0]?.seq===e.seq)jumpToEdit(thread,e.actor)
+    }
+   }
   }
  }catch(e){disconnected=true;$('#notice').hidden=false;$('#notice').textContent='Outreach is unavailable. Reconnecting…'}
+ finally{syncing=false}
 }
 function currentSafe(){return store&&current()}
 async function perform(op,t){
@@ -432,24 +515,35 @@ async function perform(op,t){
   if(!confirm('Have you sent this exact message to '+t.name+'? Confirming records delivery in the portal.'))return
   packet.confirmed=true
  }
- if(op==='edit'){packet.body=$('#body').value;packet.subject=$('#subject')?.value||''}
+ if(op==='edit'){
+  if(editingLatest){
+   $('#incoming details').open=true
+   $('#incoming').scrollIntoView({block:'start'})
+   return
+  }
+  if(!editing||editing.id!==t.id)return
+  Object.assign(packet,draftInput(),{rev:editing.rev})
+ }
  busy=true
  const i=list().findIndex(r=>idFor(r)===sel)
  try{
-  const data=await request(packet);if(!data)return;store=data;editing=null
+  const data=await request(packet);if(!data)return;store=data;editing=null;editingLatest=null
   if(op==='approve')recentApproval=Date.now()
   const updated=byid(t.id),visible=list()
+  if(op==='edit'&&view==='updates')sel=String(data.version)
   if(!visible.some(r=>idFor(r)===sel)){
     sel=idForOrNull(visible[Math.min(i,visible.length-1)]);app.classList.remove('detail')
   }
   render(true)
+  if(op==='edit'&&current()?.id===updated.id&&view!=='updates')jumpToEdit(updated,author())
+  if(op==='approve')showChanges(false)
   if(op==='prepare'){compose(updated);return}
   const inverse={approve:'undo',hold:'resume',resume:'hold'}[op]
   say(op==='approve'?'Approved · Nothing sent':op==='confirm'?'Recorded as sent':titles[op],inverse?()=>perform(inverse,updated):null)
  }catch(e){
   say(e.status?e.message:'Could not confirm the save. Check your connection.')
   if(e.status===409){
-   if(editing){$('#notice').textContent='This conversation changed. Copy any edits to keep, then cancel to reload.';$('#notice').hidden=false}
+   if(editing){busy=false;await sync()}
    else {busy=false;await sync();render(true)}
   }
  }finally{busy=false}
@@ -462,7 +556,8 @@ function selectView(key){
  app.classList.remove('drawer','detail');render()
 }
 function historyReplace(key){
- window.history.replaceState(null,'','#'+slug(key))
+ const u=new URL(location.href);u.searchParams.delete('thread');u.hash=slug(key)
+ window.history.replaceState(null,'',u)
 }
 nav.onclick=e=>{
  const b=e.target.closest('[data-view]');if(!b)return
@@ -470,26 +565,29 @@ nav.onclick=e=>{
  historyReplace(view)
 }
 window.addEventListener('hashchange',()=>selectView(routeView()))
-rows.onclick=e=>{const b=e.target.closest('[data-item]');if(b)move(b.dataset.item)}
+rows.onclick=e=>{
+ const b=e.target.closest('[data-item]');if(!b)return
+ move(b.dataset.item)
+ if(view!=='updates'&&!editing&&sel===b.dataset.item&&current()){
+  const latest=draftRevisions(current())[0]
+  if(latest)jumpToEdit(current(),latest.actor)
+ }
+}
 reading.onclick=e=>{
  const b=e.target.closest('[data-act]');if(!b||busy)return
  const a=b.dataset.act,t=current()
  if(a==='back'){if(leave()){app.classList.remove('detail');drawReading()}return}
- if(a==='changes'||a==='text'){
-  const changes=a==='changes'
-  if(changes&&!$('#changes').children.length)$('#changes').innerHTML=revisionList(t)
-  $('#changes').hidden=!changes
-  $('#cleanText').hidden=changes
-  for(const button of reading.querySelectorAll('.switcher button'))button.setAttribute('aria-pressed',String(button===b))
-  return
- }
+ if(a==='changes'||a==='text'){showChanges(a==='changes');return}
+ if(a==='jump'){jumpToEdit(t,b.dataset.writer);return}
+ if(a==='preview'){previewDraft();return}
+ if(a==='latest'||a==='keep'){reconcile(a==='latest');return}
  if(a==='release'){perform('cancel',t);return}
  if(a==='edit'&&['admin','editor'].includes(store.role)){editing=t;drawReading();return}
- if(a==='cancel'){editing=null;drawReading();sync();return}
+ if(a==='cancel'){editing=null;editingLatest=null;render(true);sync();return}
  if(a==='prev'||a==='next'){
   const ls=list(),i=ls.findIndex(t=>idFor(t)===sel)+(a==='next'?1:-1);if(ls[i])move(idFor(ls[i]));return
  }
- perform(a==='save'?'edit':a,t)
+ perform(a==='save'?'edit':a,a==='save'?editing:t)
 }
 for(const k of ['menu','close','find'])$('#'+k).innerHTML=icon(k)
 $('#menu').onclick=()=>app.classList.add('drawer')
@@ -519,5 +617,6 @@ $('#logout').onclick=async()=>{
 }
 window.addEventListener('pageshow',e=>{if(e.persisted)exitDesk()})
 document.addEventListener('visibilitychange',sync)
+window.addEventListener('focus',sync)
 sync()
-setInterval(sync,15000)
+setInterval(sync,6000)

@@ -160,3 +160,45 @@ test('simultaneous saves cannot replace each other',async()=>{
  const answers=await Promise.all(['A','B'].map(body=>call({action:'edit',id:'01',rev:1,body},v)))
  assert.deepEqual(answers.map(r=>r.status).sort(),[200,409])
 })
+
+import {readFileSync} from 'node:fs'
+import {runInNewContext} from 'node:vm'
+const changes=runInNewContext(readFileSync(new URL('../../outreach/public/changes.js',import.meta.url),'utf8')+
+ '\n;({draftRevisions,trackedParts})')
+const draft=(body,subject='')=>({body,subject})
+const saved=(seq,actor,previous,current)=>({kind:'edit',seq,actor,previous,current})
+const textOf=parts=>parts.filter(p=>p.kind!=='del').map(p=>p.text).join('')
+test('both writers remain visible in a single draft while clean text matches the last save',()=>{
+ const a=draft('Play my game.','Invitation'),b=draft('Play my new game.','Invitation')
+ const c=draft('Try my new game.','Quick invitation')
+ const edits=[saved(3,'Paul',b,c),saved(2,'Mark',a,b)]
+ const chain=changes.draftRevisions(c,edits)
+ const body=changes.trackedParts(chain,'body'),subject=changes.trackedParts(chain,'subject')
+ assert.equal(textOf(body),c.body)
+ assert.equal(textOf(subject),c.subject)
+ assert(body.some(p=>p.kind==='ins'&&p.actor==='Mark'&&p.text.includes('new')))
+ assert(body.some(p=>p.kind==='ins'&&p.actor==='Paul'&&p.text==='Try'))
+ assert(body.some(p=>p.kind==='del'&&p.actor==='Paul'&&p.text==='Play'))
+ assert(subject.some(p=>p.kind==='ins'&&p.actor==='Paul'))
+})
+test('new drafts, legacy saves and mismatching text are never attributed to an earlier editor',()=>{
+ const a=draft('Original'),b=draft('New')
+ const edit=saved(2,'Mark',a,b)
+ for(const e of [{kind:'draft'},{kind:'received'},{kind:'edit'},saved(3,'unknown',a,b)]){
+  assert.equal(changes.draftRevisions(b,[e,edit]).length,0)
+ }
+ assert.equal(changes.draftRevisions(a,[edit]).length,0)
+ assert.equal(changes.draftRevisions(b,[{kind:'approve'},edit]).length,1)
+})
+test('replacements, removals, punctuation and repeated saves preserve the exact latest text',()=>{
+ const log=[]
+ let current=draft('Try this game!\n\nHave fun.')
+ for(const text of ['Try this new game!\n\nHave fun.','Try this game!\n\nHave fun.','Try it.','Try it 🎮', '🎮', 'New draft.','z '.repeat(1000),'a '.repeat(1000)]){
+  const next=draft(text)
+  log.unshift(saved(log.length+1,log.length%2?'Paul':'Mark',current,next))
+  const parts=changes.trackedParts(log,'body')
+  assert.equal(textOf(parts),text)
+  assert.equal(parts.filter(p=>p.kind!=='ins').map(p=>p.text).join(''),log.at(-1).previous.body)
+  current=next
+ }
+})
