@@ -280,8 +280,7 @@ function buttons(t){
  return html?'<div class="action">'+html+'</div>':''
 }
 function compose(t){
- const linkLines=Object.values(t.links||{}).filter(u=>url(u)&&!t.body.includes(u))
- const text=[t.body,...new Set(linkLines),t.footer].filter(Boolean).join('\n\n')
+ const text=composeText(t)
  if(url(t.destination)){
   navigator.clipboard.writeText(text).then(()=>say('Copied. Paste in the original conversation.')).catch(()=>say('Copy the final version before posting.'))
   window.open(url(t.destination),'_blank','noopener,noreferrer')

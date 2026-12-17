@@ -164,7 +164,7 @@ test('simultaneous saves cannot replace each other',async()=>{
 import {readFileSync} from 'node:fs'
 import {runInNewContext} from 'node:vm'
 const changes=runInNewContext(readFileSync(new URL('../../outreach/public/changes.js',import.meta.url),'utf8')+
- '\n;({draftRevisions,trackedParts})')
+ '\n;({draftRevisions,trackedParts,composeText})',{url:u=>u.startsWith('https://')})
 const draft=(body,subject='')=>({body,subject})
 const saved=(seq,actor,previous,current)=>({kind:'edit',seq,actor,previous,current})
 const textOf=parts=>parts.filter(p=>p.kind!=='del').map(p=>p.text).join('')
@@ -247,4 +247,27 @@ test('a second draft cannot lift a hold, grant approval to an editor or override
  assert.equal(saved.threads[0].state,'held')
  assert.equal(saved.threads[0].destination,entry.destination)
  assert.equal(saved.threads[0].block,seed.threads[0].block)
+})
+
+test('moving to an automatic signature preserves edits and original history',()=>{
+ const old='\n\nTest Sender\nCo-founder, 1PromptGames'
+ const a=draft('Play'+old),b=draft('Try\n\nBest regards,'+old.slice(1))
+ const current={...draft('Try\n\nKind regards,'),signoffThrough:4}
+ const log=[saved(3,'Mark',a,b)]
+ const next={...current,body:'Try it\n\nKind regards,'}
+ const chain=changes.draftRevisions(next,[saved(5,'Paul',current,next),...log])
+ assert.equal(chain.length,2)
+ const parts=changes.trackedParts(chain,'body')
+ assert.equal(textOf(parts),next.body)
+ assert(parts.some(p=>p.actor==='Mark'&&p.text==='Try'))
+ assert(parts.some(p=>p.actor==='Paul'&&p.kind==='ins'))
+ assert(!parts.some(p=>p.actor&&/Sender|regards/.test(p.text)))
+ assert.equal(log[0].previous.body,'Play'+old)
+ assert.equal(changes.draftRevisions({...current,signoffThrough:2},log).length,0)
+})
+test('Gmail receives the closing last, keeping links and opt-out intact',()=>{
+ const link='https://example.test/',letter={body:'Hello\n\nKind regards,',links:{site:link,again:link},footer:'Opt out'}
+ assert.equal(changes.composeText(letter),'Hello\n\n'+link+'\n\nOpt out\n\nKind regards,')
+ assert.equal(changes.composeText({body:letter.body}),letter.body)
+ assert.equal(changes.composeText({...letter,body:'Hello'}),'Hello\n\n'+link+'\n\nOpt out')
 })

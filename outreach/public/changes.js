@@ -36,6 +36,18 @@ function showDiff(previous,current){
 const writerClass=name=>name==='Paul'?'paul':name==='Mark'?'mark':''
 const isRevision=e=>e?.kind==='edit'&&writerClass(e.actor)&&e.previous&&e.current
 const sameDraft=(a,b)=>['body','subject'].every(key=>(a[key]||'')===(b[key]||''))
+// Project only the old typed sign-off for comparisons. Leave the audit log intact.
+function withoutTypedSignature(snapshot){
+ const body=snapshot.body.replace(/\n\n(?:Best regards,\n)?[^\n]+(?:\n|, )Co-founder, 1PromptGames\s*$/, '\n\nKind regards,')
+ return {...snapshot,body}
+}
+// Gmail adds the sender's signature after the mailto body.
+function composeText(t){
+ const links=new Set(Object.values(t.links||{}).filter(u=>url(u)&&!t.body.includes(u)))
+ const closing=t.body.match(/\n\n(Kind regards,)\s*$/i)
+ const body=closing?t.body.slice(0,closing.index):t.body
+ return [body,...links,t.footer,closing?.[1]].filter(Boolean).join('\n\n')
+}
 // Stop at a fresh outbound draft or a missing snapshot. Earlier versions stay in history.
 function draftRevisions(t,log=events(t.id)){
  if(t.cleanView)return []
@@ -44,9 +56,11 @@ function draftRevisions(t,log=events(t.id)){
  for(const e of log){
   if(['draft','received','new'].includes(e.kind))break
   if(e.kind!=='edit')continue
-  if(!isRevision(e)||!sameDraft(e.current,expected))break
-  chain.push(e)
-  expected=e.previous
+  if(!isRevision(e))break
+  const step=e.seq<=t.signoffThrough?{...e,previous:withoutTypedSignature(e.previous),current:withoutTypedSignature(e.current)}:e
+  if(!sameDraft(step.current,expected))break
+  chain.push(step)
+  expected=step.previous
  }
  return chain
 }
