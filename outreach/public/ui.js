@@ -43,7 +43,7 @@ function dateTime(t,short=false){
  return short?(same?time:date):(same?'Today':date)+' · '+time
 }
 function timestamp(t){return '<time datetime="'+esc(t)+'" title="'+esc(new Date(t).toString())+'">'+dateTime(t)+'</time>'}
-const boxes={review:'To review',approved:'Approved',sent:'Sent',received:'Replies',held:'On hold',updates:'Updates'}
+const boxes={received:'Replies',review:'To review',approved:'Approved',sent:'Sent',held:'On hold',updates:'Updates'}
 const groups={
  YouTube:'YouTube',Reddit:'Reddit',Facebook:'Facebook groups',Discord:'Discord',X:'X',Twitch:'Twitch',
  Forums:'Other forums',Press:'Press & blogs',Shorts:'Short video',Pages:'Page posts',ProductHunt:'Product Hunt'
@@ -162,7 +162,7 @@ function title(e){return e.title||(e.actor?e.actor+' · ':'')+(titles[e.kind]||'
 function pickList(v){
  if(v==='updates')return store.events
  let list=store.threads.map(displayed).filter(t=>v==='received'?t.lastReceived:v==='sent'?t.lastSent:channels.includes(v)?channel(t)===v:t.state===v)
- const rec=t=>t.recommendation&&t.state==='review'&&t.lastReceived?1:0
+ const rec=t=>pendingReply(t)?1:0
  if(v==='received'||v==='sent'){
    const k=v==='sent'?'lastSent':'lastReceived'
    list.sort((a,b)=>(v==='received'?rec(b)-rec(a):0)||b[k].localeCompare(a[k]))
@@ -188,13 +188,27 @@ function list(){
 }
 const idFor=t=>view==='updates'?String(t.seq):t.id
 function current(){return view==='updates'?byid(store.events.find(e=>String(e.seq)===sel)?.id):byid(sel)}
+function latestReply(t){
+ return events(t.id).filter(e=>e.kind==='received').sort((a,b)=>b.at.localeCompare(a.at)||b.seq-a.seq)[0]
+}
+function pendingReply(t){return t.lastReceived&&t.state==='review'&&!t.stop}
 function drawNav(){
  const tab=k=>{
-  let count=pickList(k).length
+  let count=k==='received'?store.threads.filter(pendingReply).length:pickList(k).length
+  if(!count&&channels.includes(k)&&view!==k)return ''
   return '<button data-view="'+k+'" aria-label="'+names[k]+(k==='updates'?'':' ('+count+')')+'" class="'+(k===view?'chosen':'')+'" '+(k===view?'aria-current="page"':'')+'>'+icon(k)+names[k]+(k==='updates'?'':'<b>'+count+'</b>')+'</button>'
  }
  nav.innerHTML='<div class="navcap">Outreach</div>'+Object.keys(boxes).map(tab).join('')+'<div class="navbreak"></div><div class="navcap">Channels</div>'+channels.map(tab).join('')
  $('#heading').textContent=names[view]
+ $('#replyShortcut')?.remove()
+ if(view!=='received'&&store.threads.some(t=>t.lastReceived)){
+  const shortcut=document.createElement('button')
+  shortcut.id='replyShortcut'
+  shortcut.className='mobile btn ghost'
+  shortcut.textContent='Replies '+store.threads.filter(pendingReply).length
+  shortcut.onclick=()=>{selectView('received');historyReplace(view)}
+  $('#find').before(shortcut)
+ }
 }
 function rowHtml(r){
  let act=view==='updates',t=act?byid(r.id):r,name=act?title(r):r.name
@@ -204,10 +218,13 @@ function rowHtml(r){
    sub=subtitle(t)
    if(view==='sent'){when=r.lastSent;sub=names[channel(t)]+' · '+(t.title||t.subject||t.label)}
    else if(view==='received'){
-    when=r.lastReceived;sub=events(t.id).filter(e=>e.kind==='received').sort((a,b)=>b.at.localeCompare(a.at))[0]?.text
+    const incoming=latestReply(t)
+    when=r.lastReceived
+    sub=(url(t.destination)?names[channel(t)]:'Email')+' · '+(incoming?.author||t.name).split(' · ')[0]
+    if(!pendingReply(t))sub+=' · '+states[t.state]
    }else if(view==='approved')when=events(t.id).find(e=>e.kind==='approve')?.at
    else if(channels.includes(view)&&t.state!=='review')status='<span class="row-flag '+(['skipped','held'].includes(t.state)?'idle':'success')+'">'+esc(t.state==='held'&&t.audit&&t.audit!=='Review'?t.audit:states[t.state])+'</span>'
-   if(t.recommendation&&t.state==='review'&&view!=='sent'){status='<span title="Suggested reply" class="row-flag">'+icon('flag')+'</span>';if(view==='review')sub=t.recommendation}
+   if(t.recommendation&&t.state==='review'&&view!=='sent'&&view!=='received'){status='<span title="Suggested reply" class="row-flag">'+icon('flag')+'</span>';if(view==='review')sub=t.recommendation}
    if(view==='approved')sub=names[channel(t)]+' · '+subtitle(t)
    if(!channels.includes(view)&&view!=='received'&&view!=='sent'&&view!=='approved'&&t.recommendation)sub=t.recommendation
  }else when=r.at
@@ -217,7 +234,7 @@ function rowHtml(r){
    status='<span class="fit-score" aria-label="Outreach fit '+esc(score)+' out of 10">'+esc(score)+'<small>/10</small></span>'+status
  }
  const heading=act&&isRevision(r)?writerLabel(r.actor)+' edited':esc(name)
- return '<button class="row" data-item="'+esc(aid)+'" aria-current="'+(sel===aid)+'">'+(t?avatar(t):'<span class="avatar">'+icon('updates')+'</span>')+'<span class="row-info"><span class="row-line"><span class="row-main">'+heading+'</span>'+(when?'<span class="row-time">'+dateTime(when,true)+'</span>':'')+status+'</span><span class="row-sub">'+esc(sub)+'</span>'+(!act&&!t.cleanView?rowChanges(t):'')+'</span></button>'
+ return '<button class="row" data-item="'+esc(aid)+'" aria-current="'+(sel===aid)+'">'+(t?avatar(t):'<span class="avatar">'+icon('updates')+'</span>')+'<span class="row-info"><span class="row-line"><span class="row-main">'+heading+'</span>'+(when?'<span class="row-time">'+dateTime(when,true)+'</span>':'')+status+'</span><span class="row-sub">'+esc(sub)+'</span>'+(!act&&view!=='received'&&!t.cleanView?rowChanges(t):'')+'</span></button>'
 }
 function drawList(keep){
  const ls=list()
@@ -228,7 +245,7 @@ function drawList(keep){
   if(view==='review')group=t.recommendation?'Suggested replies':names[channel(t)]
   if(view==='held')group=names[channel(t)]
   if(channels.includes(view))group=section(t)
-  if(view==='received'&&!search)group=t.recommendation&&t.state==='review'?'Worth replying to':'All other replies'
+  if(view==='received'&&!search)group=pendingReply(t)?'Needs your review':'Other conversations'
   const head=group!==last?'<div class="groupname">'+esc(group)+'</div>':''
   last=group
   return head+rowHtml(t)
@@ -292,7 +309,7 @@ async function copyLetter(t,open){
   const plain=box.textContent+'\n'+[...new Set(Object.values(t.links||{}))].join('\n')
   const item=new ClipboardItem({'text/html':new Blob([html],{type:'text/html'}),'text/plain':new Blob([plain],{type:'text/plain'})})
   await navigator.clipboard.write([item])
-  if(open)location.href='mailto:'+encodeURIComponent(t.destination).replace('%40','@')+'?subject='+encodeURIComponent(t.subject)
+  if(open&&!t.lastReceived)location.href='mailto:'+encodeURIComponent(t.destination).replace('%40','@')+'?subject='+encodeURIComponent(t.subject)
   say('Copied. Select the entire Gmail message body and paste once, replacing the automatic signature.')
  }catch{say('Copy failed. Allow clipboard access and use Copy email again.')}
 }
@@ -328,6 +345,19 @@ function buttons(t){
  return html?'<div class="action">'+html+'</div>':''
 }
 function compose(t){
+ const original=t.lastReceived&&latestReply(t)?.url
+ if(url(original)){
+  if(url(t.destination)&&new URL(original).hostname===new URL(t.destination).hostname){
+   navigator.clipboard.writeText(composeText(t)).then(()=>say('Copied. Reply in the original thread.')).catch(()=>say('Copy the final version before posting.'))
+   window.open(original,'_blank','noopener,noreferrer')
+   return
+  }
+  if(t.mailStyle&&t.footer&&!url(t.destination)&&new URL(original).origin==='https://mail.google.com'){
+   copyLetter(t,false)
+   window.open(original,'_blank','noopener,noreferrer')
+   return
+  }
+ }
  if(t.mailStyle&&t.footer&&!url(t.destination))return copyLetter(t,true)
  const text=composeText(t)
  if(url(t.destination)){
@@ -343,14 +373,16 @@ function context(h,s,cls=''){
 }
 function threadHistory(t){
  const h=events(t.id).filter(e=>['sent','received'].includes(e.kind)).sort((a,b)=>a.at.localeCompare(b.at)||a.seq-b.seq)
- return h.map((e,i)=>{
+ const items=h.map((e,i)=>{
   let incoming=e.kind==='received',body=incoming?'<div class="message inbound"><p>'+esc(e.text)+'</p></div>':msgHtml(e.snapshot)
   const head=incoming?'From '+e.author:'Sent by '+e.snapshot.sender
   let article='<div class="history-title"><span>'+esc(head)+'</span>'+timestamp(e.at)+'</div>'
-  article+=i<h.length-1?'<details><summary>'+(incoming?'Earlier reply':'Sent message')+'</summary>'+body+'</details>':body
+  article+=body
   if(url(e.url))article+=link('Open original',e.url)
   return '<section class="history">'+article+'</section>'
- }).join('')
+ })
+ const latest=items.pop()||''
+ return latest+(items.length?'<details class="history"><summary>Earlier messages · '+items.length+'</summary>'+items.join('')+'</details>':'')
 }
 function route(t){
  if(t.destination?.includes('@')&&!url(t.destination))return link(t.destination,t.source)
@@ -402,9 +434,10 @@ function detail(t){
    const l=t.state==='skipped'?'Why skip':t.block?'Reason for hold':'Posting rules'
    h+=context(l+' · Dec 17, 2026',t.block||t.hint,t.block?'hold':'')
    if(t.rules?.length)h+='<div class="routes">'+t.rules.map(([label,src])=>link(label,src)).join(' ')+'</div>'
- }else if(t.block||t.hint)h+=context(t.block?'On hold':'Before sending',t.block||t.hint,t.block?'hold':'')
+ }else if(t.block||(!t.lastReceived&&t.hint))h+=context(t.block?'On hold':'Before sending',t.block||t.hint,t.block?'hold':'')
  if(hasThread)h+=threadHistory(t)
- if(t.recommendation)h+=context('Why reply',t.recommendation,'reason')
+ if(t.recommendation&&!t.lastReceived)h+=context('Why reply',t.recommendation,'reason')
+ if(pendingReply(t)&&t.recommendation)h+='<p class="minor">'+esc(t.recommendation)+'</p>'
  if(!['sent','received','skipped'].includes(t.state)&&!t.stop){
    if(editing){
     h+='<div id="incoming" role="status" hidden></div><div class="editor">'+(t.subject?'<label for="subject">Subject</label><input id="subject" maxlength="500" value="'+esc(t.subject)+'">':'')+'<label for="body">Message</label><textarea maxlength="40000" id="body">'+esc(t.body)+'</textarea>'+(t.footer?'<div class="mailfooter">'+esc(t.footer)+'</div>':'')+'</div><div id="preview" hidden></div>'
@@ -443,7 +476,7 @@ function drawReading(){
   const versions=$('.versions')
   if(versions)versions.ontoggle=()=>{if(versions.open)loadVersions(t)}
   if(isRevision(event))jumpToEdit(t,event.actor,event.seq)
-  else if(t.state==='approved')showChanges(false)
+  else if(t.state==='approved'||t.lastReceived)showChanges(false)
  }
 }
 function render(keep=false){drawNav();drawList(keep);drawReading()}
@@ -540,6 +573,7 @@ async function sync(){
    const old=currentSafe(),keep=!!store,prior=store?.version??0
    const fresh=keep&&data.events.filter(e=>e.seq>prior&&isRevision(e)&&e.actor!==author())
    store=data
+   if(!keep&&!initialThread&&!location.hash&&data.threads.some(pendingReply))view='received'
    if(!keep&&initialThread&&view!=='updates'&&list().some(t=>t.id===initialThread)){
     sel=initialThread;app.classList.add('detail')
    }
@@ -563,7 +597,7 @@ async function sync(){
    }
    if(!keep&&initialThread&&current()?.id===initialThread){
     const latest=draftRevisions(current())[0]
-    if(latest)jumpToEdit(current(),latest.actor)
+    if(latest&&!current().lastReceived)jumpToEdit(current(),latest.actor)
    }
    if(fresh?.length&&!cleanEdition){
     const e=fresh.find(e=>e.id===current()?.id)||fresh[0],thread=byid(e.id)
@@ -642,7 +676,7 @@ rows.onclick=e=>{
  move(b.dataset.item)
  if(view!=='updates'&&!editing&&sel===b.dataset.item&&current()){
   const latest=draftRevisions(current())[0]
-  if(latest)jumpToEdit(current(),latest.actor)
+  if(latest&&!current().lastReceived)jumpToEdit(current(),latest.actor)
  }
 }
 reading.onclick=e=>{
