@@ -191,7 +191,7 @@ function current(){return view==='updates'?byid(store.events.find(e=>String(e.se
 function latestReply(t){
  return events(t.id).filter(e=>e.kind==='received').sort((a,b)=>b.at.localeCompare(a.at)||b.seq-a.seq)[0]
 }
-function pendingReply(t){return t.lastReceived&&t.state==='review'&&!t.stop}
+function pendingReply(t){return t.lastReceived&&['review','received'].includes(t.state)&&!t.stop}
 function drawNav(){
  const tab=k=>{
   let count=k==='received'?store.threads.filter(pendingReply).length:pickList(k).length
@@ -242,7 +242,7 @@ function drawList(keep){
  let last=''
  rows.innerHTML=ls.map(t=>{
   let group=''
-  if(view==='review')group=t.recommendation?'Suggested replies':names[channel(t)]
+  if(view==='review')group=t.lastReceived?'Suggested replies':names[channel(t)]
   if(view==='held')group=names[channel(t)]
   if(channels.includes(view))group=section(t)
   if(view==='received'&&!search)group=pendingReply(t)?'Needs your review':'Other conversations'
@@ -309,7 +309,7 @@ async function copyLetter(t,open){
   const plain=box.textContent+'\n'+[...new Set(Object.values(t.links||{}))].join('\n')
   const item=new ClipboardItem({'text/html':new Blob([html],{type:'text/html'}),'text/plain':new Blob([plain],{type:'text/plain'})})
   await navigator.clipboard.write([item])
-  if(open&&!t.lastReceived)location.href='mailto:'+encodeURIComponent(t.destination).replace('%40','@')+'?subject='+encodeURIComponent(t.subject)
+  if(open)location.href='mailto:'+encodeURIComponent(t.destination).replace('%40','@')+'?subject='+encodeURIComponent(t.subject)
   say('Copied. Select the entire Gmail message body and paste once, replacing the automatic signature.')
  }catch{say('Copy failed. Allow clipboard access and use Copy email again.')}
 }
@@ -326,6 +326,8 @@ function author(){return store.role==='admin'?'Paul':'Mark'}
 function buttons(t){
  const owner=store.role==='admin'
  let html=''
+ if(!editing&&['received','sent'].includes(t.state)&&!t.stop&&!t.block&&(t.lastReceived||t.lastSent))
+  return '<div class="action">'+action('reply','Reply','received','right primary')+'</div>'
  if(editing)html=action('cancel','Cancel','','ghost')+action('preview',t.cleanView?'Preview':'Preview changes','','')+action('save','Save draft','check','right primary')
  else if(t.state==='review'||(t.state==='held'&&!t.stop)){
   html=action('edit','Edit','edit')
@@ -345,7 +347,7 @@ function buttons(t){
  return html?'<div class="action">'+html+'</div>':''
 }
 function compose(t){
- const original=t.lastReceived&&latestReply(t)?.url
+ const original=latestReply(t)?.url||events(t.id).find(e=>e.kind==='sent'&&url(e.url))?.url
  if(url(original)){
   if(url(t.destination)&&new URL(original).hostname===new URL(t.destination).hostname){
    navigator.clipboard.writeText(composeText(t)).then(()=>say('Copied. Reply in the original thread.')).catch(()=>say('Copy the final version before posting.'))
@@ -447,7 +449,7 @@ function detail(t){
    }
  }
  if(['sent','received','skipped'].includes(t.state)||t.stop)h+=versionHistory(t)
- if(t.state==='approved'&&(t.second||t.originalCopy))h+='<div class="minor">'+(t.originalCopy?'Version 2':'Original')+'</div>'
+ if(t.state==='approved'&&!hasThread&&(t.second||t.originalCopy))h+='<div class="minor">'+(t.originalCopy?'Version 2':'Original')+'</div>'
  let approval=events(t.id).find(e=>e.kind==='approve')
  if(t.state==='approved'&&approval)h+='<div class="meta">'+icon('approved')+'Approved '+timestamp(approval.at)+'</div>'
  if(t.state==='approved'&&t.preparedBy===author())h+='<p class="sending-note">Finish sending in '+(url(t.destination)?'the original conversation':'your mail app using '+esc(t.sender))+'. Confirm only after it has been sent.</p>'
@@ -466,7 +468,7 @@ function drawReading(){
  }else{
    h+='<div class="scroll" id="scroll"><article class="paper">'
    if(event)h+='<div class="meta">'+timestamp(event.at)+(event.kind==='edit'&&!isRevision(event)?' · Earlier save. No author or text comparison was recorded.':'')+'</div><br>'
-   if(t)h+=detail(t)
+   if(t)h+=detail(editing?.newReply?editing:t)
    else if(event)h+='<h3 class="subject">'+esc(title(event))+'</h3><div class="message"><p>'+esc(event.text)+'</p></div>'
    h+='</article></div>'+(t?buttons(t):'')
  }
@@ -615,7 +617,7 @@ async function perform(op,t){
  if(!t||busy||!['admin','editor'].includes(store?.role))return
  if(disconnected){await sync();if(disconnected)return}
  if(op==='approve'&&Date.now()-recentApproval<850)return
- const selectedOp=t.cleanView?({edit:'editSecond',approve:'approveSecond'}[op]||op):op
+ const selectedOp=t.newReply&&op==='edit'?'reply':t.cleanView?({edit:'editSecond',approve:'approveSecond'}[op]||op):op
  const packet={id:t.id,action:selectedOp,rev:t.rev}
  if(op==='confirm'){
   if(!confirm('Have you sent this exact message to '+t.name+'? Confirming records delivery in the portal.'))return
@@ -641,7 +643,7 @@ async function perform(op,t){
     sel=idForOrNull(visible[Math.min(i,visible.length-1)]);app.classList.remove('detail')
   }
   render(true)
-  if(op==='edit'&&!updated.cleanView&&current()?.id===updated.id&&view!=='updates')jumpToEdit(updated,author())
+  if(op==='edit'&&!t.newReply&&!updated.cleanView&&current()?.id===updated.id&&view!=='updates')jumpToEdit(updated,author())
   if(op==='approve')showChanges(false)
   if(op==='prepare'){compose(updated);return}
   const inverse={approve:'undo',hold:'resume',resume:'hold'}[op]
@@ -703,6 +705,12 @@ reading.onclick=e=>{
  if(a==='preview'){previewDraft();return}
  if(a==='latest'||a==='keep'){reconcile(a==='latest');return}
  if(a==='release'){perform('cancel',t);return}
+ if(a==='reply'&&t&&!t.stop&&!t.block&&['sent','received'].includes(t.state)){
+  const subject=url(t.destination)?'':/^re:/i.test(t.subject)?t.subject:'Re: '+t.subject
+  editing={...t,newReply:true,cleanView:true,state:'review',body:'',links:{},subject,recommendation:''}
+  drawReading()
+  return
+ }
  if(a==='edit'&&['admin','editor'].includes(store.role)){editing=t;drawReading();return}
  if(a==='cancel'){editing=null;editingLatest=null;render(true);sync();return}
  if(a==='prev'||a==='next'){

@@ -107,13 +107,25 @@ function restoreFirst(t){
 }
 function change(s,d,role){
  const actor=role==='admin'?'Paul':'Mark'
- if(role!=='admin'&&!['edit','editSecond','prepare','confirm','cancel'].includes(d.action))return denied()
+ if(role!=='admin'&&!['edit','editSecond','reply','prepare','confirm','cancel'].includes(d.action))return denied()
  const t=s.threads.find(t=>t.id===d.id),a=d.action
  if(!t||t.rev!==d.rev||t.stop)return conflict()
  let meta={}
  const at=new Date().toISOString()
  let kind=a
- if(a==='editSecond'&&['review','held'].includes(t.state)){
+ if(a==='reply'&&['sent','received'].includes(t.state)&&!t.block&&(t.lastSent||t.lastReceived)){
+  if(!isString(d.body)|| (address(t.destination)&&(!isString(d.subject,500)||/[\r\n]/.test(d.subject))))return problem(400,'Check the message and subject.')
+  t.body=d.body.trim()
+  t.subject=address(t.destination)?d.subject.trim():''
+  t.links={}
+  t.replyTo=t.replyTo||'sent:'+t.lastSent
+  delete t.recommendation
+  delete t.originalCopy
+  delete t.second
+  t.state='review'
+  if(!valid(t,s))return conflict()
+  kind='draft'
+ }else if(a==='editSecond'&&['review','held'].includes(t.state)){
   const v=t.second
   if(!v||t.replyTo||t.lastSent||t.lastReceived)return conflict()
   if(!isString(d.body)||(v.subject&&(!isString(d.subject,500)||/[\r\n]/.test(d.subject))))return problem(400,'Check the message and subject.')
@@ -143,7 +155,7 @@ function change(s,d,role){
   meta={...meta,snapshot,digest:t.approval}
  }else if(a==='undo'&&t.state==='approved'){
   delete t.approval;delete t.preparedBy;t.state='review'
-  if(t.originalCopy)restoreFirst(t)
+  if(t.originalCopy&&!t.lastReceived&&!t.lastSent)restoreFirst(t)
  }else if(['prepare','cancel','confirm'].includes(a)&&t.state==='approved'&&valid(t,s)&&t.approval===digest(payload(t))){
   // A handoff only opens a native composer. Nothing here can transmit a message.
   if(a==='prepare'&&!t.preparedBy)t.preparedBy=actor
@@ -221,7 +233,7 @@ export async function serve(req,store,fingerprint,now=Math.floor(Date.now()/1000
  }
  if(operator&&!profile)return reply({setup:true})
  if(!role&&!operator)return expired()
- if(post&&!operator&&role!=='admin'&&!['edit','editSecond','prepare','cancel','confirm'].includes(d.action))return denied()
+ if(post&&!operator&&role!=='admin'&&!['edit','editSecond','reply','prepare','cancel','confirm'].includes(d.action))return denied()
  if(!post){
   const s=open(await store.read(),keys.data)
   if(!s)return operator?reply({version:0}):problem(503,'The workspace is being prepared.')

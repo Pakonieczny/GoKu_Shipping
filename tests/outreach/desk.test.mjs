@@ -286,3 +286,21 @@ test('formatted email uses a single signature, keeps the footer last and escapes
  assert(!fn(t,true).includes('style='))
  assert(fn(t,true).includes('asset=games.png'))
 })
+
+test('Reply saves a new draft without rewriting the sent message or inheriting approval',async()=>{
+ const {call,auth}=setup()
+ const owner=await auth('Paul',paul),editor=await auth('Mark',mark)
+ const sent={...entry,state:'sent',lastSent:'2026-01-01T00:00:00Z',originalCopy:{body:'Older wording'}}
+ const first={seq:1,id:entry.id,kind:'sent',snapshot:entry}
+ assert.equal((await call({action:'sync',base:0,snapshot:{...fixture,threads:[sent],events:[first]}},worker)).status,200)
+ const send=(action,rev,extra={},user=owner)=>call({action,id:entry.id,rev,...extra},user)
+ assert.equal((await send('reply',1,{body:' '})).status,400)
+ const saved=await (await send('reply',1,{body:'New text'},editor)).json()
+ assert.equal(saved.threads[0].state,'review')
+ assert.equal(saved.events[1].snapshot.body,entry.body)
+ assert.equal((await send('reply',1,{body:'Stale'})).status,409)
+ assert.equal((await send('approve',2,{},editor)).status,403)
+ assert.equal((await send('approve',2)).status,200)
+ const undone=await (await send('undo',3)).json()
+ assert.equal(undone.threads[0].body,'New text')
+})
