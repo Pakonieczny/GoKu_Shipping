@@ -107,9 +107,9 @@ function restoreFirst(t){
 }
 function change(s,d,role){
  const actor=role==='admin'?'Paul':'Mark'
- if(role!=='admin'&&!['edit','editSecond','reply','prepare','confirm','cancel'].includes(d.action))return denied()
+ if(role!=='admin'&&!['edit','editSecond','reply'].includes(d.action))return denied()
  const t=s.threads.find(t=>t.id===d.id),a=d.action
- if(!t||t.rev!==d.rev||t.stop)return conflict()
+ if(!t||t.rev!==d.rev||t.stop||t.preparedBy==='Sending'||(t.preparedBy==='Queued'&&a!=='unqueue'))return conflict()
  let meta={}
  const at=new Date().toISOString()
  let kind=a
@@ -156,14 +156,12 @@ function change(s,d,role){
  }else if(a==='undo'&&t.state==='approved'){
   delete t.approval;delete t.preparedBy;t.state='review'
   if(t.originalCopy&&!t.lastReceived&&!t.lastSent)restoreFirst(t)
- }else if(['prepare','cancel','confirm'].includes(a)&&t.state==='approved'&&valid(t,s)&&t.approval===digest(payload(t))){
-  // A handoff only opens a native composer. Nothing here can transmit a message.
-  if(a==='prepare'&&!t.preparedBy)t.preparedBy=actor
-  else if(a==='cancel'&&t.preparedBy===actor)delete t.preparedBy
-  else if(a==='confirm'&&t.preparedBy===actor&&d.confirmed===true){
-   kind='sent';meta={snapshot:payload(t),confirmation:'manual'}
-   t.state='sent';t.lastSent=at;delete t.approval;delete t.preparedBy;delete t.recommendation
-  }else return conflict()
+ }else if(a==='queue'&&t.state==='approved'&&!t.preparedBy&&valid(t,s)&&t.approval===digest(payload(t))){
+  // Only a new, explicit Paul action can authorize this exact revision.
+  t.preparedBy='Queued'
+  meta={digest:t.approval,revision:t.rev+1}
+ }else if(a==='unqueue'&&t.state==='approved'&&t.preparedBy==='Queued'){
+  delete t.preparedBy
  }
  else if(a==='hold'&&t.state==='review')t.state='held'
  else if(a==='resume'&&t.state==='held'&&valid(t,s))t.state='review'
@@ -248,10 +246,14 @@ export async function serve(req,store,fingerprint,now=Math.floor(Date.now()/1000
    if(s&&(!s.threads.every(t=>d.snapshot.threads.some(z=>z.id===t.id&&z.rev>=t.rev))||
      !s.suppressed.every(v=>d.snapshot.suppressed.includes(v))||
      stable(d.snapshot.events.filter(e=>e.seq<=d.base))!==stable(s.events)))return conflict()
+   if(d.snapshot.events.some(e=>e.seq>d.base&&e.kind==='queue'))return denied()
    if(s)for(const t of d.snapshot.threads){
     const prior=s.threads.find(r=>r.id===t.id)
     if(t.state==='approved'&&(!prior||prior.state!=='approved'||prior.approval!==t.approval))return denied()
     if(t.state!=='approved')delete t.preparedBy
+    else if(t.preparedBy==='Queued'&&(prior.preparedBy!=='Queued'||t.rev!==prior.rev))return denied()
+    else if(t.preparedBy==='Sending'&&prior.preparedBy!=='Sending'&&
+      !(prior.preparedBy==='Queued'&&t.rev===prior.rev+1&&d.snapshot.events.some(e=>e.seq>d.base&&e.kind==='pickup'&&e.id===t.id)))return denied()
    }
    s=d.snapshot
   }else{

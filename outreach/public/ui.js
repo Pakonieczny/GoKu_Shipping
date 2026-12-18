@@ -53,6 +53,7 @@ const channels=Object.keys(groups)
 const hashes={Facebook:'facebook-groups',Shorts:'short-video',Pages:'page-posts',ProductHunt:'product-hunt',received:'replies',held:'on-hold'}
 const slug=k=>hashes[k]||k.toLowerCase()
 const routeView=()=>Object.keys(names).find(k=>slug(k)===location.hash.slice(1).toLowerCase())||'review'
+const stateLabel=t=>t.state==='approved'&&t.preparedBy?t.preparedBy:states[t.state]
 const states={skipped:'Skip',review:'Needs review',approved:'Approved',sent:'Sent',received:'Received',held:'On hold'}
 const descriptions={review:'Drafts and suggested replies will appear here.',approved:'Messages you approve will wait here until a send is confirmed.',sent:'Confirmed messages will appear here with their send times.',received:'When replies come in, you’ll see the conversation and any suggested response here.',held:'Drafts waiting on a decision or a contact will appear here.',updates:'Outreach updates will appear here.'}
 const types={YouTube:'Creator invitation',Forums:'Forum reply',Facebook:'Group reply',Reddit:'Subreddit reply',Discord:'Server outreach',X:'Post',Twitch:'Creator invitation',Press:'Editorial pitch',Shorts:'Video script',Pages:'Launch post',ProductHunt:'Product listing'}
@@ -157,7 +158,7 @@ let store=null,view=routeView(),sel=null,editing=null,search='',busy=false,timer
 let syncing=false,editingLatest=null
 const initialThread=new URLSearchParams(location.search).get('thread')
 const narrow=()=>matchMedia('(max-width:775px)').matches
-const titles={editSecond:'Version 2 saved',prepare:'Opened for sending',cancel:'Returned to approved',approve:'Draft approved',undo:'Approval withdrawn',edit:'Draft saved',hold:'Put on hold',resume:'Returned to review',new:'New conversation',block:'On hold',draft:'New draft',received:'Reply received',sent:'Message sent'}
+const titles={queue:'Queued for next check',pickup:'Sending',unqueue:'Send cancelled',editSecond:'Version 2 saved',prepare:'Opened for sending',cancel:'Returned to approved',approve:'Draft approved',undo:'Approval withdrawn',edit:'Draft saved',hold:'Put on hold',resume:'Returned to review',new:'New conversation',block:'On hold',draft:'New draft',received:'Reply received',sent:'Message sent'}
 function title(e){return e.title||(e.actor?e.actor+' · ':'')+(titles[e.kind]||'Update')}
 function pickList(v){
  if(v==='updates')return store.events
@@ -221,11 +222,11 @@ function rowHtml(r){
     const incoming=latestReply(t)
     when=r.lastReceived
     sub=(url(t.destination)?names[channel(t)]:'Email')+' · '+(incoming?.author||t.name).split(' · ')[0]
-    if(!pendingReply(t))sub+=' · '+states[t.state]
+    if(!pendingReply(t))sub+=' · '+stateLabel(t)
    }else if(view==='approved')when=events(t.id).find(e=>e.kind==='approve')?.at
-   else if(channels.includes(view)&&t.state!=='review')status='<span class="row-flag '+(['skipped','held'].includes(t.state)?'idle':'success')+'">'+esc(t.state==='held'&&t.audit&&t.audit!=='Review'?t.audit:states[t.state])+'</span>'
+   else if(channels.includes(view)&&t.state!=='review')status='<span class="row-flag '+(['skipped','held'].includes(t.state)?'idle':'success')+'">'+esc(t.state==='held'&&t.audit&&t.audit!=='Review'?t.audit:stateLabel(t))+'</span>'
    if(t.recommendation&&t.state==='review'&&view!=='sent'&&view!=='received'){status='<span title="Suggested reply" class="row-flag">'+icon('flag')+'</span>';if(view==='review')sub=t.recommendation}
-   if(view==='approved')sub=names[channel(t)]+' · '+subtitle(t)
+   if(view==='approved')sub=stateLabel(t)+' · '+names[channel(t)]+' · '+subtitle(t)
    if(!channels.includes(view)&&view!=='received'&&view!=='sent'&&view!=='approved'&&t.recommendation)sub=t.recommendation
  }else when=r.at
  const aid=idFor(r)
@@ -301,18 +302,6 @@ function formattedLetter(t,preview=false){
  const text=linkedText(main,links).replaceAll('\n','<br>')
  return '<div '+(preview?'class="pg-letter"':'style="font:13px/19.5px Arial,sans-serif;color:#222"')+'>'+text+'<br><br><br>Kind regards,</div>'+signatureHtml(t.mailStyle,t.footer,preview)
 }
-async function copyLetter(t,open){
- try{
-  const html=formattedLetter(t)
-  const box=document.createElement('div')
-  box.innerHTML=html.replace(/<img [^>]*>/g,'').replaceAll('<br>','\n').replaceAll('</tr>','\n').replaceAll('</td>',' ')
-  const plain=box.textContent+'\n'+[...new Set(Object.values(t.links||{}))].join('\n')
-  const item=new ClipboardItem({'text/html':new Blob([html],{type:'text/html'}),'text/plain':new Blob([plain],{type:'text/plain'})})
-  await navigator.clipboard.write([item])
-  if(open)location.href='mailto:'+encodeURIComponent(t.destination).replace('%40','@')+'?subject='+encodeURIComponent(t.subject)
-  say('Copied. Select the entire Gmail message body and paste once, replacing the automatic signature.')
- }catch{say('Copy failed. Allow clipboard access and use Copy email again.')}
-}
 function msgHtml(t){
  if(t.mailStyle&&t.footer&&!url(t.destination))return (t.subject?'<h3 class="subject">'+esc(t.subject)+'</h3>':'')+formattedLetter(t,true)
  const links=Object.entries(t.links||{}).filter(([s,u])=>s&&url(u))
@@ -335,40 +324,15 @@ function buttons(t){
   else if(t.state==='review')html+=action('hold','Hold','held','ghost')+action('approve',t.replyTo?'Approve reply':t.cleanView?'Approve version 2':t.second?'Approve original':'Approve draft','check','right primary')
   else if(!t.block)html+=action('resume','Return to review','undo','right')
  }else if(t.state==='approved'){
-  if(t.preparedBy===author()){
-   if(t.mailStyle&&t.footer&&!url(t.destination))html=action('copyLetter','Copy email','','ghost')+'<span class="statusnote">In Gmail, select the whole message body and paste once.</span>'
-   html+=action('release','Cancel','','ghost')+action('confirm','Confirm sent','check','right primary')
-  }else{
-   if(owner)html=action('undo','Undo approval','undo','ghost')
-   if(t.preparedBy)html+='<span class="spacer statusnote">Open with '+esc(t.preparedBy)+'</span>'
-   else html+=action('prepare',url(t.destination)||t.mailStyle?'Copy & open':'Open email','ext','right primary')
-  }
+  if(t.preparedBy==='Queued'){
+   html='<span class="spacer">Queued · Next check</span>'+(owner?action('unqueue','Cancel send','','right'):'')
+  }else if(t.preparedBy==='Sending'){
+   html='<span>Sending · Awaiting confirmation</span>'
+  }else if(owner){
+   html=action('undo','Undo approval','undo','ghost')+'<span class="spacer statusnote">Next 30-minute check</span>'+action('queue','Send','sent','right primary')
+  }else html='<span>Only Paul can send</span>'
  }
  return html?'<div class="action">'+html+'</div>':''
-}
-function compose(t){
- const original=latestReply(t)?.url||events(t.id).find(e=>e.kind==='sent'&&url(e.url))?.url
- if(url(original)){
-  if(url(t.destination)&&new URL(original).hostname===new URL(t.destination).hostname){
-   navigator.clipboard.writeText(composeText(t)).then(()=>say('Copied. Reply in the original thread.')).catch(()=>say('Copy the final version before posting.'))
-   window.open(original,'_blank','noopener,noreferrer')
-   return
-  }
-  if(t.mailStyle&&t.footer&&!url(t.destination)&&new URL(original).origin==='https://mail.google.com'){
-   copyLetter(t,false)
-   window.open(original,'_blank','noopener,noreferrer')
-   return
-  }
- }
- if(t.mailStyle&&t.footer&&!url(t.destination))return copyLetter(t,true)
- const text=composeText(t)
- if(url(t.destination)){
-  navigator.clipboard.writeText(text).then(()=>say('Copied. Paste in the original conversation.')).catch(()=>say('Copy the final version before posting.'))
-  window.open(url(t.destination),'_blank','noopener,noreferrer')
- }else{
-  const recipient=encodeURIComponent(t.destination).replace('%40','@')
-  location.href='mailto:'+recipient+'?subject='+encodeURIComponent(t.subject)+'&body='+encodeURIComponent(text.replace(/\n/g,'\r\n'))
- }
 }
 function context(h,s,cls=''){
  return s?'<div class="context '+cls+'"><h4>'+esc(h)+'</h4><p>'+esc(s)+'</p></div>':''
@@ -428,7 +392,7 @@ function assessment(t){
 }
 function detail(t){
  const hasThread=t.lastReceived||t.lastSent
- const who='<div class="who">'+avatar(t)+'<div class="person"><h2>'+esc(t.name)+'</h2>'+route(t)+'</div><span class="badge '+t.state+'">'+esc(t.state==='held'&&t.audit&&t.audit!=='Review'?t.audit:states[t.state])+'</span></div>'
+ const who='<div class="who">'+avatar(t)+'<div class="person"><h2>'+esc(t.name)+'</h2>'+route(t)+'</div><span class="badge '+t.state+'">'+esc(t.state==='held'&&t.audit&&t.audit!=='Review'?t.audit:stateLabel(t))+'</span></div>'
  let h=who+(!editing?editionPicker(t):'')+(!hasThread&&!editing?assessment(t):'')
  if((t.group==='Forums'||t.topic)&&!hasThread)h+='<div class="context"><h4>'+esc(t.title)+'</h4><p>'+esc(t.topic)+'</p>'+(t.cleanView&&t.assessment?'':'<p>'+esc(t.why)+'</p>')+'</div>'
  if(t.id==='S5'&&!t.destination&&!hasThread)h+=context('Our accounts','This draft can be used on X, Threads or Bluesky. No X conversation has been selected.')
@@ -444,7 +408,7 @@ function detail(t){
    if(editing){
     h+='<div id="incoming" role="status" hidden></div><div class="editor">'+(t.subject?'<label for="subject">Subject</label><input id="subject" maxlength="500" value="'+esc(t.subject)+'">':'')+'<label for="body">Message</label><textarea maxlength="40000" id="body">'+esc(t.body)+'</textarea>'+(t.footer?'<div class="mailfooter">'+esc(t.footer)+'</div>':'')+'</div><div id="preview" hidden></div>'
    }else{
-    if(hasThread||t.group==='Forums'||t.draftLabel)h+='<div class="subhead">'+esc(hasThread?'Suggested reply':t.draftLabel||(t.id==='F6'?'Proposed post':'Suggested reply'))+'</div>'
+    if(hasThread||t.group==='Forums'||t.draftLabel)h+='<div class="subhead">'+esc(hasThread?(t.state==='approved'?'Your reply':'Suggested reply'):t.draftLabel||(t.id==='F6'?'Proposed post':'Suggested reply'))+'</div>'
     h+=t.cleanView?msgHtml(t):historyPanel(t)
    }
  }
@@ -452,7 +416,6 @@ function detail(t){
  if(t.state==='approved'&&!hasThread&&(t.second||t.originalCopy))h+='<div class="minor">'+(t.originalCopy?'Version 2':'Original')+'</div>'
  let approval=events(t.id).find(e=>e.kind==='approve')
  if(t.state==='approved'&&approval)h+='<div class="meta">'+icon('approved')+'Approved '+timestamp(approval.at)+'</div>'
- if(t.state==='approved'&&t.preparedBy===author())h+='<p class="sending-note">Finish sending in '+(url(t.destination)?'the original conversation':'your mail app using '+esc(t.sender))+'. Confirm only after it has been sent.</p>'
  if(t.group==='YouTube'&&!hasThread&&url(t.profile))h+='<div class="meta">From '+esc(t.sender)+' · '+link('View channel',t.profile,'')+'</div>'
  return h
 }
@@ -617,12 +580,9 @@ async function perform(op,t){
  if(!t||busy||!['admin','editor'].includes(store?.role))return
  if(disconnected){await sync();if(disconnected)return}
  if(op==='approve'&&Date.now()-recentApproval<850)return
+ if(op==='queue'&&Date.now()-recentApproval<700){say('Approved. Click Send when ready.');return}
  const selectedOp=t.newReply&&op==='edit'?'reply':t.cleanView?({edit:'editSecond',approve:'approveSecond'}[op]||op):op
  const packet={id:t.id,action:selectedOp,rev:t.rev}
- if(op==='confirm'){
-  if(!confirm('Have you sent this exact message to '+t.name+'? Confirming records delivery in the portal.'))return
-  packet.confirmed=true
- }
  if(op==='edit'){
   if(editingLatest){
    $('#incoming details').open=true
@@ -644,10 +604,16 @@ async function perform(op,t){
   }
   render(true)
   if(op==='edit'&&!t.newReply&&!updated.cleanView&&current()?.id===updated.id&&view!=='updates')jumpToEdit(updated,author())
-  if(op==='approve')showChanges(false)
-  if(op==='prepare'){compose(updated);return}
+  if(op==='approve'){
+   if(updated?.state==='approved'&&current()?.id!==updated.id){
+    view='approved';sel=updated.id;search='';$('#query').value='';$('#search').hidden=true
+    historyReplace(view);app.classList.add('detail');render()
+   }
+   showChanges(false)
+  }
+  if(op==='queue'){say('Queued for the next 30-minute check');return}
   const inverse={approve:'undo',hold:'resume',resume:'hold'}[op]
-  say(op==='approve'?'Approved · Nothing sent':op==='confirm'?'Recorded as sent':titles[op],inverse?()=>perform(inverse,updated):null)
+  say(op==='approve'?'Approved · Nothing sent':titles[op],inverse?()=>perform(inverse,updated):null)
  }catch(e){
   say(e.status?e.message:'Could not confirm the save. Check your connection.')
   if(e.status===409){
@@ -684,7 +650,6 @@ rows.onclick=e=>{
 reading.onclick=e=>{
  const b=e.target.closest('[data-act]');if(!b||busy)return
  const a=b.dataset.act,t=current()
- if(a==='copyLetter'&&t.state==='approved'&&t.preparedBy===author()&&t.mailStyle){copyLetter(t,false);return}
  if(a==='first'||a==='second'){
   if(editing||!hasSecond(t))return
   cleanEdition=a==='second'
@@ -704,7 +669,6 @@ reading.onclick=e=>{
  if(a==='jump'){jumpToEdit(t,b.dataset.writer);return}
  if(a==='preview'){previewDraft();return}
  if(a==='latest'||a==='keep'){reconcile(a==='latest');return}
- if(a==='release'){perform('cancel',t);return}
  if(a==='reply'&&t&&!t.stop&&!t.block&&['sent','received'].includes(t.state)){
   const subject=url(t.destination)?'':/^re:/i.test(t.subject)?t.subject:'Re: '+t.subject
   editing={...t,newReply:true,cleanView:true,state:'review',body:'',links:{},subject,recommendation:''}
